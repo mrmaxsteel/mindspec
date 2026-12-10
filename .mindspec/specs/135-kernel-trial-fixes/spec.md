@@ -79,7 +79,8 @@ Git holds code only; kernel state and records live in bd.
 
 1. Each command reads only what it needs. It reads through label-scoped lists and keyed single-record reads.
    It never runs a list without the spec label. It reads each item at most once.
-   One exemption applies: under the phase lock, each write pass re-reads the records that it will write (R1.5).
+   Two exemptions apply. The keyed reads that resolve the slug before the first list (R1.3b, R1.3c) may return items that the scoped list returns again.
+   Under the phase lock, each write pass re-reads the records that it will write (R1.5).
    All lookups in a command use the in-memory index of its reads. Between `--apply` passes, the command updates
    the index from its own writes. It does not list again.
 2. Every item in a spec subtree carries the bd label `spec:<full spec slug>` in addition to `mindspec`, from its creation. This includes:
@@ -155,6 +156,7 @@ Git holds code only; kernel state and records live in bd.
 ### R5. Agent briefs do not require the completion check (D5)
 
 1. Implement, readiness-review and fix briefs, and the `fix:` hint (`cmd/mindspec/panel_next_block.go:228`), do not tell the agent to run `mindspec complete ... --check`.
+   The user guides do not tell the user to run it after an implement or fix commit: `project-docs/user/guides/autonomy.md` (the fix-step brief text) and `project-docs/user/guides/review-panels.md` (the step before the bead panel).
 2. These briefs name the plan's verification commands for the bead and tell the agent to run them and make its commit.
 3. The implement or fix step's `submit` closes the step. The next `next-action --apply` then runs the completion check as an action under the lease. It is not a new step kind.
    The check uses the command's scoped and keyed reads only. It reads an override reason from the bead's bd metadata (R6.6).
@@ -177,7 +179,7 @@ Git holds code only; kernel state and records live in bd.
 ### R7. Agents submit through a launch-bound submission (D7)
 
 1. Every agent result goes through a launch-bound submission. Agent results are slot verdicts (process and harness slots) and the implement, fix, lens, verify and change-judge records.
-   The orchestrator records a decision with its own verb, `submit <decision>` with its lease token, as today (`internal/next/kernel/lease.go:263-265`). No agent is dispatched for a decision, so no submission token applies to it.
+   The orchestrator records a decision with its own verb, `submit <decision>` with its lease token, as today (`internal/next/kernel/lease.go:263-265`). No agent is dispatched for a decision, so no submission token applies to it. The tool server refuses a decision record and stores nothing.
    A mindspec tool server (MCP over stdio, new verb `mindspec tool-server`) serves the tool call. It runs host-side with the user's rights, outside the agent's command sandbox.
    It uses no new Go module: it implements the MCP stdio subset it needs (`initialize`, `tools/list`, `tools/call`) as JSON-RPC 2.0 with `encoding/json`.
 2. The tool calls the same validation and storage code as `panel submit` for slot verdicts (`panel.Submit`, `cmd/mindspec/panel_submit.go:193`) and as `submit` for other step records.
@@ -187,25 +189,40 @@ Git holds code only; kernel state and records live in bd.
 4. Authority comes from a submission token that mindspec mints at launch. No file grants authority.
    a. Each launch mints a random 256-bit token for one target: `panel launch <slug> <slot>` (process slot), `panel checkout --slot <slot> --dispatch` (harness slot) and `lease <step>` for an agent step kind.
       A slot target is one panel, round, slot and attempt. A step target is one step and lease generation.
-      The store keeps only the token's sha256, in the attempt's dispatch record or the lease record. No file, log or process argv holds the token.
+      The store keeps only the token's sha256, in the attempt's dispatch record or the lease record. No file, log or process argv that mindspec writes holds the token.
+      `lease <step>` prints the submission token once, on its own line, apart from the lease token. `panel checkout --dispatch` prints it once, on its own line after the slot directory line.
    b. A token is valid only while its target is current. For a slot: the attempt is the latest dispatched attempt, it has no ended outcome, and the round has not landed.
       For a step: the lease generation is current, and the lease is not released or expired (R10.6 pauses expiry during a halt). A new attempt or a new lease generation makes the earlier token invalid.
    c. Process slot: `panel launch` passes the token to the tool server in the MCP attach entry that it builds, through the server's environment variable `MINDSPEC_TOOL_TOKEN`.
       The server args name the target and hold no token. The agent does not need the token.
+      A server started with `MINDSPEC_TOOL_TOKEN` takes its token only from that variable and its target only from its args. It refuses a call that carries a token or names a target, and stores nothing.
    d. Harness slot and step: the dispatch verb prints the token once. The orchestrator puts it only into that agent's prompt.
-      The agent passes the token in its tool call when its harness attaches the tool server. Otherwise it runs `panel submit` or `submit` with `--token -` and the token on stdin.
-      This second route is also launch-bound and target-bound: the verb checks the token and runs the same validation as the server. For an agent record kind, the submission token replaces the lease token in `submit`.
-      `panel submit` and `submit` refuse an agent result for a dispatched attempt or a leased step when the token is absent or belongs to another target.
-   e. For steps in tool-server mode, `lease <step> --tool-binding` also prints the MCP attach entry (command, args and the variable name) and, for codex, the R7.5 `-c` entries. The orchestrator sets `MINDSPEC_TOOL_TOKEN` on the process that it launches.
-   f. On every call, under the submission lock, the server and the submit verbs compare the token's sha256 with the stored hash of the named target. Then they check that the target is current (R7.4b).
+      The agent passes the token and the target in its tool call when its harness attaches the tool server (started without `MINDSPEC_TOOL_TOKEN`).
+      Otherwise it runs `panel submit` or `submit` with `--token -` and the token on stdin.
+      With `--token -`, the verdict or record comes from a path (`--file <path>`, `--record <path>`). `panel submit --token - --file -` is refused.
+      This second route is also launch-bound and target-bound: the verb checks the token and runs the same validation as the server.
+   e. No agent result is stored without a valid submission token for its target. `panel submit` refuses every slot verdict that has no valid token for the slot's current dispatched attempt.
+      A slot with no dispatched attempt is refused. The recovery line names `panel checkout --slot <slot> --dispatch` for a harness slot and `panel launch <slug> <slot>` for a process slot.
+      `submit` refuses an agent record kind (implement, fix, lens, verify, change-judge, review-slot) without a valid submission token for the step's current lease. The lease token never authorises an agent record kind:
+      `submit` of an agent record kind with `--lease` or `--lease-file` refuses, and its recovery line names `--token -` with the submission token that `lease <step>` printed. A step with no current lease is refused, and the recovery line names `lease <step>`.
+      `submit <decision>` takes the lease token, as today.
+   f. For steps in tool-server mode, `lease <step> --tool-binding` also prints the MCP attach entry (command, args and the variable name) and, for codex, the R7.5 `-c` entries. The orchestrator sets `MINDSPEC_TOOL_TOKEN` on the process that it launches.
+   g. On every call, the server and the submit verbs compare the token's sha256 with the stored hash of the named target. Then they check that the target is current (R7.4b).
+      These checks and the writes run under one lock: for a slot verdict, the panel disposition lock that `panel.Submit` takes (`internal/panel/submit.go:58`); for a step record, the phase lock of the compare-and-set re-read (R1.5).
+      Schema, model and hygiene validation run before the lock (R1.8).
       The payload's slot, round, step and lease must equal the target. A token for target A never stores a result for target B. On any failed check, the call refuses and writes no record, no receipt and no state.
-   g. When a payload equals the record already stored for the same target, the call returns the stored result. It completes the missing writes when the receipt is missing (R1.6) and writes nothing else.
-      This holds after that submission ended the attempt or closed the step. Every other payload must pass R7.4b.
-   h. Threat model: bd and the panel ledger are outside a sandboxed agent's writable roots, and its sandbox is assumed to stop it reading another process's environment. So it cannot reach the store or another target's token, and a stored hash does not give a token.
-      An agent without a sandbox has the user's rights. For that agent, the token prevents mistakes (a wrong slot, a stale attempt), not attacks.
+   h. When a payload equals the record already stored for the same target, the call returns success with the same result as the first call, on both routes. It completes the missing writes when the receipt is missing (R1.6) and writes nothing else.
+      This holds while the target is current, after that submission ended the attempt as submitted, and after the step closed with its receipt. Every other payload must pass R7.4b.
+   i. Threat model. The codex sandbox limits writes, not reads. A sandboxed agent can read the host's files, prompt files and session transcripts included. So it can read a token that the orchestrator put into a harness prompt.
+      The token defends against a sandboxed process-slot agent for two reasons. Its tool server takes its token and its target only from its launch environment and args, never from the tool call (R7.4c).
+      The sandbox cannot write bd, the panel ledger or the disposition lock, so the agent cannot store a result through `panel submit` or `submit`.
+      Harness agents and step agents run without a sandbox, with the user's rights. For them, the token prevents mistakes (a wrong slot, a stale attempt), not attacks.
 5. A process runner selects its tool attach with the new runner key `tool_attach` (`internal/config/runners.go`, `Runner`). The only value is `codex`.
    For `tool_attach: codex` the launcher adds `-c mcp_servers.<name>.command=...`, `-c mcp_servers.<name>.args=[...]`, `-c mcp_servers.<name>.env_vars=["MINDSPEC_TOOL_TOKEN"]` and `-c mcp_servers.<name>.default_tools_approval_mode="approve"`.
-   The `env_vars` entry makes codex pass the variable to the server; the spike did not test it. Without the approval entry, exec mode fails every tool call ("requires approval, but approval policy is never").
+   The `env_vars` entry makes codex pass the variable to the server; the spike did not test it. A Validation Proof tests it on the real launcher.
+   When the server starts in process mode without the variable, it answers every call with an error that names `MINDSPEC_TOOL_TOKEN` and stores nothing.
+   It records that state in the attempt directory, with no token bytes. The slot then ends with no result (R7.7), and the recovery line says that the tool server got no `MINDSPEC_TOOL_TOKEN`.
+   If codex does not forward the variable through `env_vars`, the plan stops and returns to the spec owner. The token must not go into argv (R7.4a). Without the approval entry, exec mode fails every tool call ("requires approval, but approval policy is never").
    It also adds `-c sandbox_workspace_write.exclude_slash_tmp=true` and `-c sandbox_workspace_write.exclude_tmpdir_env_var=true`. Without them, workspace-write lets shell commands write `/tmp` and `$TMPDIR`.
    Config load accepts a process runner without `tool_attach` and prints one warning that names the runner. `panel launch` refuses a slot on that runner, because the runner has no result path.
    The recovery line says to add `tool_attach: codex` for a codex runner, or to change the runner to `kind: harness`.
@@ -213,14 +230,22 @@ Git holds code only; kernel state and records live in bd.
 6. The mode follows the runner. A process runner slot is in tool-server mode. A harness runner slot is in harness mode (R7.4d).
    A step is in tool-server mode when its current lease was taken with `--tool-binding`. Otherwise it is in harness mode (R7.4d).
 7. The verdict-file hand-off is removed. `panel launch` must not read `verdict.json` or a stdout verdict block, and must not submit a verdict (today `internal/panellaunch/launch.go:176-178`, `cmd/mindspec/panel_launch.go:360`).
-   After the process exits, `panel launch` reads the store. When the bound attempt has a submission, the attempt ends as submitted. Otherwise it ends with no result, and the recovery line names `panel checkout --slot <slot> --dispatch --replace`.
+   After the process exits, `panel launch` reads the store. When the bound attempt has a submission, the attempt ends as submitted. Otherwise it ends with no result, and the recovery line names `mindspec panel launch <slug> <slot>` in the form that starts a new attempt in that state.
    `panel recover` reads the same hand-off (`cmd/mindspec/panel_recover.go:78`) and is removed, with its `recover` submission source in `panel.Submit`.
 8. The slot brief and the conduct rule `panel.submit` (`internal/rules/rules.yaml:9`) name the submit tool in tool-server mode and `panel submit --token -` in harness mode. No brief and no rule says "output channel".
    Every shipped surface that names `panel recover`, the `recover` source or the "output channel" changes to the R7 routes and the R7.7 outcomes:
    the panel-run skill (`plugins/mindspec/skills/ms-panel-run/SKILL.md`: its slot-state table and recovery line), the panel workflow (`plugins/mindspec/workflows/ms-panel.js`: its allow-list and recover branch),
    the process-slot refusal in `internal/panel/submit.go` (today it names `panel recover`), the plugin README (`plugins/mindspec/README.md:132`), the user guide `project-docs/user/guides/review-panels.md` and `.mindspec/domains/workflow/interfaces.md`.
    The README and user guide runner examples show a codex process runner with `tool_attach: codex` and no `output`, and a harness runner for any other tool.
-   Setup writes the copies under `.claude/` from the plugin sources. They follow from the plugin edits and are not edited by hand.
+   Every shipped surface that tells an agent or orchestrator how to submit an agent result changes to the R7.4 routes:
+   - the loop skills `ms-bead-impl`, `ms-bead-fix`, `ms-bead-cycle`, `ms-panel-tally` and `ms-spec-autopilot` (step 3 submits with the lease token after the agent returns). The orchestrator puts the submission token into the agent's prompt, and the agent submits;
+   - the `ms-panel-run` harness steps (the prompt gives the token and `panel submit --file <path> --token -`);
+   - `dispatch()` in `plugins/mindspec/workflows/ms-panel.js`: it reads the slot directory and the token from `panel checkout --dispatch`, puts the token only into the agent prompt, and builds the `--token -` submit command;
+   - the slot prompt (`internal/panel/prompt.go:83-86`), the action `submit` argv (`internal/next/kernel/reducer.go:389`) and the record brief's submit line (`internal/next/kernel/brief.go:146`), which name `--lease` today;
+   - `project-docs/user/guides/autonomy.md` (the `submit <step> --lease <token>` examples) and `project-docs/user/guides/review-panels.md` (the harness `panel submit --file` lines).
+   Setup writes the copies under `.claude/` from the plugin sources. They are not edited by hand.
+   Setup refreshes an installed skill or workflow only when it equals the shipped content or a byte-exact snapshot under `internal/setup/historical_skills/<name>.<tag>.md` or `internal/setup/historical_workflows/<stem>.<tag>.js` (`internal/setup/skills.go:29`).
+   So each edited skill or workflow whose current content has no snapshot gets one before the edit.
 
 Feasibility evidence (spike, macOS only; Linux is untested): Codex 0.163 in `-s workspace-write` started the stdio MCP server outside its command sandbox.
 The shell could not write outside the slot or connect to localhost. The tool server wrote a file and opened a localhost TCP connection.
@@ -265,6 +290,9 @@ An invalid payload got an error, and the agent retried in-session about 3 s late
 - The submission token minted by `panel launch`, `panel checkout --dispatch` and `lease`; the tool attach printed by `lease --tool-binding`; the token check in `panel submit` and `submit`; the removal of `panel recover` and its `recover` source.
 - Every shipped surface that names `panel recover` or the "output channel" (R7.8): `plugins/mindspec/skills/ms-panel-run/SKILL.md`, `plugins/mindspec/workflows/ms-panel.js`, the refusal in `internal/panel/submit.go`, `plugins/mindspec/README.md`, `project-docs/user/guides/review-panels.md` and `.mindspec/domains/workflow/interfaces.md`.
   The README and user guide runner examples. The `.claude/` copies follow from setup and are not edited.
+- Every shipped surface that tells an agent or orchestrator how to submit (R7.8): the five loop skills, the `ms-panel-run` harness steps, `dispatch()` in `ms-panel.js`, the slot prompt, the action `submit` argv, the record brief, `autonomy.md` and `review-panels.md`.
+  A pre-change snapshot under `internal/setup/historical_skills/` or `historical_workflows/` for each edited skill or workflow that has none.
+- The `complete --check` passages of `autonomy.md` and `review-panels.md` (R5.1).
 - This repo's `.mindspec/config.yaml`: its codex process runner gets `tool_attach: codex`.
 - `internal/complete/` and `internal/executor/` merge order, resolve-merge, override source, coverage manifest rule.
 - `internal/validate/` and `internal/approve/` plan domain check, bead design field, labels at creation, fork SHA.
@@ -293,7 +321,7 @@ An invalid payload got an error, and the agent retried in-session about 3 s late
 ## Acceptance Criteria
 
 - [ ] R1: A recording bd stub runs `submit` for each record kind (review-slot, lens, verify, implement, fix, change-judge, decision), `panel create`, `next-action`, and `next-action --apply` for each Ordinary and Halt rule in `RuleContracts` (`internal/next/kernel/contract.go`) and for the completion check, on stores of 50 and 2000 records.
-  No `list` call lacks `--label spec:<slug>`. No id appears in two read results (list or keyed) of one command, except one keyed re-read per write pass of an id that the pass writes. The write calls are the same for both store sizes. The receipt is the last write.
+  No `list` call lacks `--label spec:<slug>`. No id appears in two read results (list or keyed) of one command, except: an id that a slug-resolution keyed read returned before the first list, and one keyed re-read per write pass of an id that the pass writes. After the first list, no keyed read returns an id that the list returned, except that re-read. The write calls are the same for both store sizes. The receipt is the last write.
 - [ ] R1: `spec approve`, `plan approve`, `lease`, `submit` and `next-action --apply`, run against the recording stub, pass `spec:<slug>` on every `create` they send. No test fixture seeds the label.
 - [ ] R1: On a store that holds two specs, the scoped read returns only the target spec's items.
 - [ ] R1: `next-action --spec <short id>` run from the main checkout (spec directory absent there, local spec branch present), `next-action <step key>`, `next-action <bd id that is not a step key>` and `next-action` from a spec worktree each resolve the slug before the first list. Outside a spec worktree with no spec, the command refuses and names `--spec`.
@@ -320,6 +348,7 @@ An invalid payload got an error, and the agent retried in-session about 3 s late
 - [ ] R5: Rendered implement, readiness and fix briefs and the `fix:` hint contain no `complete` command, and the briefs name the plan's verification commands.
 - [ ] R5: A failing check after the implement `submit` opens a fix step on the next `--apply`. A store failure in the check records UNVERIFIED, and the next `--apply` retries it. A bead with an override stored by `bead override-adr` passes the kernel-run check.
 - [ ] R5: A readiness run whose store call fails returns UNVERIFIED, not NOT READY.
+- [ ] R5: A scan of `project-docs/user/**` finds no `mindspec complete` command with `--check`.
 - [ ] R6: A clean `complete` produces the merge commit before the close (recorded call order). A merge conflict leaves the bead open. After resolve, `--resolve-merge` completes without `--override-adr` again and without a coverage manifest. A second `--resolve-merge` exits 0 with no change. The recorded calls show that `--resolve-merge` does not re-run the stored gates, and that the domain and ADR checks get only the resolution commit's paths.
 - [ ] R6: A resolution commit that adds a path in a domain missing from `## Impacted Domains` makes `--resolve-merge` exit non-zero and name the path.
 - [ ] R6: `complete --check --override-adr x` exits 0 on a bead that needs the override, and writes nothing (store and git unchanged).
@@ -329,12 +358,21 @@ An invalid payload got an error, and the agent retried in-session about 3 s late
 - [ ] R7: For each state below, a valid payload that is not yet stored, sent with the token through the tool server and through the submit verb, is refused, and no record, receipt or state changes:
   (a) attempt 2 is dispatched while the attempt-1 server stays alive; (b) the round has landed; (c) the attempt ended with no result; (d) the lease is released; (e) a new lease generation exists; (f) a fake clock is past the lease TTL with no halt. After (a), the attempt-2 server stores its payload.
 - [ ] R7: A harness `panel submit` for a dispatched attempt and a `submit` of an implement record for a leased step, each with no token, are refused, and no record, receipt or state changes.
-- [ ] R7: An identical retry of a stored payload through the tool server writes nothing. With the receipt write failed on the first tool call, an identical retry through the tool server completes the missing writes, and the store equals the no-failure run.
-- [ ] R7: For each refusal class of `panel submit` and `submit` (schema, model, `reviewed_sha`, path hygiene for the R4.2 kinds), the tool server returns the same refusal for the same payload and stores nothing. For a valid payload, the stored record equals the one `panel submit` (or `submit` for a step record) stores.
+- [ ] R7: A `panel submit` with no token for a slot that has no dispatched attempt is refused, and nothing changes. The recovery line names `panel checkout --slot <slot> --dispatch` for a harness slot and `panel launch` for a process slot.
+- [ ] R7: For each agent record kind (implement, fix, lens, verify, change-judge, review-slot), `submit` with the current lease token and no submission token exits non-zero, and no record, receipt or state changes. `submit <decision>` with the lease token passes.
+- [ ] R7: A tool server started with slot A's token, called with slot B's valid token and slot B's target and payload, refuses, and nothing changes. The same server refuses a call that carries slot A's own token or target. A decision payload through the tool server is refused.
+- [ ] R7: `panel submit --token - --file -` is refused.
+- [ ] R7: An identical retry of a stored payload returns success with a result equal to the first call's. This holds through the tool server and through `panel submit --token -` (or `submit --token -` for a step), in three states: the target is current, the attempt ended as submitted, and the step closed with its receipt.
+  With the receipt write failed on the first tool call, an identical retry through the tool server completes the missing writes, and the store equals the no-failure run.
+- [ ] R7: For each refusal class of `panel submit` and `submit` (schema, model, `reviewed_sha`, path hygiene for implement, fix, lens, verify and change-judge), the tool server returns the same refusal for the same payload and stores nothing. For a valid payload, the stored record equals the one `panel submit` (or `submit` for a step record) stores.
 - [ ] R7: The codex runner argv that `panel launch` builds holds the six `-c` entries of R7.5: `mcp_servers.<name>.command`, `mcp_servers.<name>.args`, `mcp_servers.<name>.env_vars=["MINDSPEC_TOOL_TOKEN"]`, `mcp_servers.<name>.default_tools_approval_mode="approve"`, `sandbox_workspace_write.exclude_slash_tmp=true` and `sandbox_workspace_write.exclude_tmpdir_env_var=true`.
 - [ ] R7: A config with a process runner that has no `tool_attach` loads with exit 0 and one warning that names the runner. `panel launch` on that runner exits non-zero, and its recovery line names `tool_attach: codex` and `kind: harness`. A runner with any `output` value loads with one warning that names `output`.
-- [ ] R7: A process slot whose agent writes `verdict.json` and a stdout verdict block but makes no tool call ends with no result. No verdict is stored. A process slot whose agent makes a valid tool call ends as submitted. `panel recover` is not a command.
-- [ ] R7: A test scans the shipped surface (non-test Go files under `cmd/` and `internal/`, `internal/rules/rules.yaml`, `plugins/mindspec/**`, `project-docs/user/**` and `.mindspec/domains/workflow/interfaces.md`) and finds no `panel recover` and no "output channel". No rendered slot brief contains "output channel".
+- [ ] R7: A process slot whose agent writes `verdict.json` and a stdout verdict block but makes no tool call ends with no result. No verdict is stored. Its recovery line names `panel launch`, and running that line starts a new attempt. A process slot whose agent makes a valid tool call ends as submitted. `panel recover` is not a command.
+- [ ] R7: A process-mode tool server started without `MINDSPEC_TOOL_TOKEN` refuses a valid payload with an error that names the variable. The slot ends with no result, and its recovery line names the variable.
+- [ ] R7: A workflow fixture (`plugins/mindspec/workflow_fixture_test.go`) with one harness slot reads the token from `panel checkout --dispatch`, puts it only into the agent prompt, and ends with the slot submitted through `panel submit --token -`.
+- [ ] R7: A scan of `plugins/mindspec/**` and `project-docs/user/**` finds no `submit` command that passes `--lease` with `--commit`, `--record` or `--artifact`. A rendered implement, fix and record brief, a slot prompt and an action `submit` argv name `--token -` and no `--lease`.
+- [ ] R7: `mindspec setup claude` over an install equal to the pre-change plugin content refreshes every edited skill and workflow, with no user-modified notice.
+- [ ] R7: A test scans the shipped surface (string literals in non-test Go files under `cmd/` and `internal/`, `internal/rules/rules.yaml`, `plugins/mindspec/**`, `project-docs/user/**` and `.mindspec/domains/workflow/interfaces.md`) and finds no `panel recover` and no "output channel". No rendered slot brief contains "output channel".
 - [ ] R8: From a spec worktree whose config differs from main, `config show` prints the worktree values and one warning that names both files. With equal configs it prints no warning.
 - [ ] R8: `panel checkout` and `panel create` in a repo with no isolation root create it and succeed. The not-ignored hint names the ignore entry, not `mindspec init`.
 - [ ] R9: `plan approve` and `validate plan` on a plan with a path owned by a domain missing from `## Impacted Domains` exit non-zero and name the path and domain. A test path whose domain is missing is refused the same way. An unowned path gives a warning and exit 0.
@@ -355,6 +393,9 @@ An invalid payload got an error, and the agent retried in-session about 3 s late
 - `go test ./internal/next/... ./internal/panel/... ./internal/panellaunch/... ./internal/complete/... ./internal/executor/... ./internal/validate/... ./internal/approve/... ./internal/config/... ./internal/workspace/... ./internal/phase/... ./internal/bead/... ./internal/guard/... ./internal/rules/... ./internal/setup/... ./cmd/mindspec/...`: all pass, including the new R1-R10 tests.
 - `go test ./cmd/mindspec/ -run ScopedRead -v`: prints each bd call per command and action for 50 and 2000 records. It lives in `cmd/mindspec` so it can drive `panel create` (`tryKernelPanelCreate`, `cmd/mindspec/panel_kernel.go:262`).
 - `make build && ./bin/mindspec brief <final step>` on a test spec with a stale local `main`: the brief size is under 300 KiB and the diff base is not local `main`.
+- Real codex launcher (macOS, codex 0.163, `-s workspace-write`): `panel launch` of a codex process slot whose agent makes one valid tool call stores a result bound to that attempt, and the attempt ends as submitted.
+  No file under the repo, the slot dir or the panel dir holds the token bytes. Two mutations must each make the run end with no result: a wrong variable name in the `env_vars` entry, and a codex child environment without `MINDSPEC_TOOL_TOKEN`.
+  The plan names the env-gated test that runs this proof. A missing codex binary fails the proof; it does not skip.
 - `golangci-lint run`: no new findings.
 
 ## Open Questions
