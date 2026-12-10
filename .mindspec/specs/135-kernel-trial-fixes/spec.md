@@ -1,7 +1,7 @@
 ---
-status: Draft
-approved_at: ""
-approved_by: ""
+approved_at: "2026-12-10T23:19:33Z"
+approved_by: user
+status: Approved
 ---
 # Spec 135-kernel-trial-fixes: Kernel fixes from the first end-to-end trial
 
@@ -451,7 +451,7 @@ Notes on candidate follow-ups (not requirements here):
 
 ## Approval
 
-- **Status**: DRAFT
-- **Approved By**: -
-- **Approval Date**: -
-- **Notes**: -
+- **Status**: APPROVED
+- **Approved By**: user
+- **Approval Date**: 2026-12-10
+- **Notes**: Approved via mindspec approve spec
