@@ -41,9 +41,9 @@ Each one cites source at `1e569dba`:
   (plan domain check, bead design field, labels at creation, fork SHA), `internal/guard/**` (worktree redirect source),
   `internal/rules/**` (submit conduct rule), `internal/setup/**` (surface scan), `plugins/mindspec/**` (README submit text),
   `cmd/mindspec/**` (`submit`, `lease`, `brief`, `next-action`, `panel create`, `panel checkout`, `panel submit`,
-  `panel schema`, `panel launch`, `complete`, `spec create`, `spec approve`, `plan approve`, `validate plan`, `config show`,
+  `panel schema`, `panel launch`, `panel recover` (removed), `complete`, `spec create`, `spec approve`, `plan approve`, `validate plan`, `config show`,
   `repair`, `bead`, `instruct`, and the new tool server verb).
-- **core**: `internal/workspace/**` (spec worktree root), `internal/config/**` (config source), `internal/phase/**`
+- **core**: `internal/workspace/**` (spec worktree root), `internal/config/**` (config source, runner `tool_attach` key), `internal/phase/**`
   (lock scope).
 - **execution**: `internal/executor/**` (merge before close, resume), `internal/bead/**` (keyed bd calls; read only if bd
   already supports them).
@@ -77,8 +77,10 @@ The whole store on disk was 202 MB. The 17-38 GB figure was the Dolt server's me
 Git holds code only; kernel state and records live in bd.
 
 1. Each command reads only what it needs. It reads through label-scoped lists and keyed single-record reads.
-   It never runs a list without the spec label. It never reads the same item again in a loop.
-   All lookups in a command use the in-memory index of its reads.
+   It never runs a list without the spec label. It reads each item at most once.
+   One exemption applies: under the phase lock, each write pass re-reads the records that it will write (R1.5).
+   All lookups in a command use the in-memory index of its reads. Between `--apply` passes, the command updates
+   the index from its own writes. It does not list again.
 2. Every item in a spec subtree carries the bd label `spec:<full spec slug>` in addition to `mindspec`, from its creation. This includes:
    the epic (`spec approve`, `internal/approve/spec.go:167`), the beads and gates (`internal/approve/enrol.go:141`, and the epic relabel at `enrol.go:386`), and every kernel step (`internal/next/kernel/store.go:324`).
    `spec create` makes no bd item (`internal/spec/create.go`: epic creation moved to `spec approve`).
@@ -86,12 +88,13 @@ Git holds code only; kernel state and records live in bd.
    Reason: bd indexes labels, the match is exact, and it composes with the `mindspec` label. The bd `--spec` filter matches by prefix and takes one value.
    `bd list --parent` returns direct children only, and kernel steps nest up to three levels.
 3. The command resolves the full slug before its first list, without a full-store scan:
-   a. `--spec <id>`: match against the spec directory names under `.mindspec/specs/` (exact first, then a unique prefix or suffix, as today). No bd call.
+   a. `--spec <id>`: match against the local spec branch names (`refs/heads/spec/<slug>`), exact first, then a unique prefix or suffix, as today. No bd call.
+      The main checkout's `.mindspec/specs/` is not the source: it holds only merged specs.
    b. A target step key: `kernelid.Parse` gives the epic id. One keyed read of the epic gives its `spec_id`.
    c. A target bd id that is not a key: keyed reads up the parent chain to the epic.
    d. No spec and no target: the spec worktree or `spec/<slug>` branch of the cwd. Outside a spec worktree, the command refuses with a recovery line that names `--spec <id>`.
 4. When the scoped read finds no epic, the command refuses with "no epic found for spec <slug>". The recovery line names `mindspec spec approve <slug>` for an unapproved spec. For a spec started before this change, it says to finish the spec with the release that started it.
-5. The compare-and-set re-read under the phase lock reads only the records the command will write.
+5. The compare-and-set re-read under the phase lock reads only the records the command will write, with keyed reads.
 6. The receipt is always the last write. Writes may scale with roster size and link count. They never scale with store size.
    bd `update` accepts many ids and repeated `--set-metadata`, but it is not atomic across ids.
    When a write fails, the command exits non-zero and writes no receipt. A closed step or attempt with no receipt is the resumable state:
@@ -104,13 +107,17 @@ Git holds code only; kernel state and records live in bd.
 9. Submit makes each record smaller before it stores it. Records stay in bd. Submit applies these rules itself; it does not refuse.
    a. Each `commands_run` entry keeps only `cmd` (capped at 160 bytes) and `exit`. No output tail is stored, for any exit code. The schema limit of 4096 bytes per tail (`internal/panel/verdict_v2.go:322`) stays.
    b. `inputs_read` is not stored.
-   c. APPROVE and VOID: `rationale` is capped at 500 bytes. REQUEST_CHANGES, REJECT and any verdict with `hard_block`: `rationale` and `concrete_changes_required` are stored whole.
+   c. REQUEST_CHANGES, REJECT and any verdict with `hard_block`: `rationale` and `concrete_changes_required` are stored whole.
+      `hard_block` takes precedence over the cap: an APPROVE or VOID verdict with `hard_block` is stored whole.
+      Other APPROVE and VOID verdicts: `rationale` is capped at 500 bytes.
       The rule that REQUEST_CHANGES needs a non-empty change list (`verdict_v2.go:316`) stays.
    d. A capped value, marker included, is at most the cap and is valid UTF-8. The cut is on a rune boundary. The marker is ` [truncated]` at the end.
    e. Path redaction (`RedactFindingPaths`) runs on the full submitted text, before any cap. Slot verdict bodies are redacted, not refused by the hygiene check: absolute slot paths in `cmd` strings are expected.
    f. Submit makes the record smaller before it computes the record hash that the receipt binds. The stored record matches its receipt.
-   g. Finding identity survives slimming. A REQUEST_CHANGES item keeps its per-item hash (`internal/panel/finding.go:61-64`, `:84`).
-      The veto identity (REJECT or `hard_block`) is the sha256 of the joined rationale and change-list text. Today it hashes the whole verdict file (`internal/next/kernel/verify.go:97`).
+   g. Finding identity survives slimming. Every finding identity hashes the redacted text before any cap (R1.9e): the per-item hash
+      (`internal/panel/finding.go:68`, today over the raw text), the whole-list hash (`finding.go:84`) and the veto identity.
+      The veto identity (REJECT or `hard_block`) is the sha256 of the joined redacted rationale and change-list text. Today it hashes the whole verdict file (`internal/next/kernel/verify.go:97`).
+      Text with no path token keeps its current item hash. Identity-bearing text is stored whole (R1.9c), so the identity computed from the stored record equals the one computed from the payload.
    h. Lens text is stored once. The round record refers to the lens record and does not copy its lens list. Today `internal/next/kernel/lens.go:244` copies it.
    On the trial spec this makes records about 64% smaller (3.78 MB to about 1.35 MB). The lens rule removes about 0.13 MB more of round metadata.
 
@@ -139,7 +146,7 @@ Git holds code only; kernel state and records live in bd.
 3. `mindspec repair lens <step> --reason <text>` reopens a closed lens step that is unused. A lens step is used when a panel round record names it in its `lens` field (`internal/next/kernel/lens.go:256`).
    The verb refuses a used step, and the step stays closed. It stores the reason and the prior record digest in the step's bd metadata.
 4. The lens brief states the hygiene rule in one line.
-5. A refusal's recovery line never names a command that gives the same refusal in the same state. The refusal set is every `actorFailure`, `termsafe.NewFailure`, `termsafe.NewWrappedFailure` and `guard.NewFailure` call site in non-test files of `internal/next/kernel/` and of the kernel verb files `cmd/mindspec/{submit,lease,brief,next_action,next_kernel,state,panel_kernel,repair}.go`.
+5. A refusal's recovery line never names a command that gives the same refusal in the same state. The refusal set is every `actorFailure`, `termsafe.NewFailure`, `termsafe.NewWrappedFailure` and `guard.NewFailure` call site in non-test files of `internal/next/kernel/` and of the kernel verb files `cmd/mindspec/{submit,lease,brief,next_action,next_kernel,state,panel_kernel,repair}.go`, and of the file that holds the new `tool-server` verb.
    "Same state" means the store and git tree as they were at the refusal, unchanged.
 
 ### R5. Agent briefs do not require the completion check (D5)
@@ -166,17 +173,33 @@ Git holds code only; kernel state and records live in bd.
 
 ### R7. Agents submit through a slot-bound tool call (D7)
 
-1. Every agent result (slot verdict, implement and fix result, lens, verify, change-judge and decision record) can be submitted through a tool call.
-   A mindspec tool server (MCP over stdio, new verb `mindspec tool-server`) serves the call. It runs host-side, outside the agent's command sandbox.
+1. A sandboxed agent must submit its result through a tool call. This covers slot verdicts and the implement, fix, lens, verify and change-judge records.
+   A decision record is not an agent result: the orchestrator answers a decision with `submit <decision>`, as today (`internal/next/kernel/lease.go:263-265`).
+   A mindspec tool server (MCP over stdio, new verb `mindspec tool-server --binding <path>`) serves the call. It runs host-side with the user's rights, outside the agent's command sandbox.
+   It uses no new Go module: it implements the MCP stdio subset it needs (`initialize`, `tools/list`, `tools/call`) as JSON-RPC 2.0 with `encoding/json`.
 2. The tool calls the same validation and storage code as `panel submit` for slot verdicts (`panel.Submit`, `cmd/mindspec/panel_submit.go:193`) and as `submit` for other step records.
-   This includes schema, model and hygiene checks and R1.9 slimming. It takes the same locks and writes to bd.
+   This includes the schema, model, `reviewed_sha` and hygiene checks and R1.9 slimming. For each refusal that `panel submit` or `submit` gives, the tool gives the same refusal and stores nothing.
+   It takes the same locks and writes to bd.
 3. A validation error returns to the agent as the tool result. The agent can retry in the same session. There is no relaunch and no new step.
-4. The launcher binds the server to one spec, gate, round, slot and attempt (or one step and lease) at launch. It writes the binding to a host-side file outside the slot dir and passes only that path to the server.
-   The tool input is the payload only. The server trusts nothing the agent sends: a payload whose slot, round or step differs from the binding is refused.
-5. For a codex process runner the launcher adds `-c mcp_servers.<name>.command=...`, `-c mcp_servers.<name>.args=[...]` and `-c mcp_servers.<name>.default_tools_approval_mode="approve"`. Without the last entry, exec mode fails every tool call ("requires approval, but approval policy is never").
+4. The binding is made at launch, on the host, by a mindspec verb:
+   a. `panel launch <slug> <slot>` binds one spec, gate, round, slot and attempt.
+   b. `mindspec lease <step> --tool-binding` binds one spec, step, lease generation and lease token. It prints the MCP attach entry (command and args) and, for codex, the R7.5 `-c` entries. The orchestrator launches the step agent with them.
+   c. The binding file is under `<git common dir>/mindspec/tool-bindings/`. It is never under the slot dir, the agent's working root or a root that the launcher passes as writable. The server gets only the file path.
+   d. The tool input is the payload only. The server trusts nothing the agent sends. It refuses a payload whose slot, round, step or lease differs from the binding.
+   e. Under the submission lock, the server checks that the bound authority is still current. For a slot: the bound attempt is the latest dispatched attempt, it has no ended outcome, and the round has not landed.
+      The superseded-attempt and ended-attempt checks that `panel.Submit` runs today only for direct submissions (`internal/panel/submit.go`, the block `if via == "direct" {`) run for tool submissions with the bound attempt.
+      For a step: the bound lease generation is the step's current lease, and it is not released or expired. Otherwise the server refuses and writes no record, no receipt and no step state.
+   f. A retry of an identical stored payload returns the stored result and writes nothing. When its receipt is missing, the retry completes the missing writes (R1.6).
+5. A process runner selects its tool attach with the new runner key `tool_attach` (`internal/config/runners.go`, `Runner`). The only value is `codex`.
+   A process runner without `tool_attach` is refused at config load, and the recovery line names the key.
+   For `tool_attach: codex` the launcher adds `-c mcp_servers.<name>.command=...`, `-c mcp_servers.<name>.args=[...]` and `-c mcp_servers.<name>.default_tools_approval_mode="approve"`. Without the last entry, exec mode fails every tool call ("requires approval, but approval policy is never").
    It also adds `-c sandbox_workspace_write.exclude_slash_tmp=true` and `-c sandbox_workspace_write.exclude_tmpdir_env_var=true`. Without them, workspace-write lets shell commands write `/tmp` and `$TMPDIR`.
-6. `panel submit --file` and stdin stay for harness agents that can reach bd.
-7. The slot brief and the conduct rule `panel.submit` (`internal/rules/rules.yaml:9`) name the submit tool in tool-server mode and `panel submit` in harness mode. No brief and no rule says "output channel".
+6. The mode follows the runner. A process runner slot is in tool-server mode. A harness runner slot is in harness mode: the agent runs `panel submit --file` or stdin itself, because it can reach bd.
+   A step is in tool-server mode when its current lease has a binding from `lease --tool-binding`. Otherwise it is in harness mode, and the agent runs `submit` itself.
+7. The verdict-file hand-off is removed. `panel launch` must not read `verdict.json` or a stdout verdict block, and must not submit a verdict (today `internal/panellaunch/launch.go:176-178`, `cmd/mindspec/panel_launch.go:360`).
+   After the process exits, `panel launch` reads the store. When the bound attempt has a submission, the attempt ends as submitted. Otherwise it ends with no result, and the recovery line names `panel checkout --slot <slot> --dispatch --replace`.
+   `panel recover` reads the same hand-off (`cmd/mindspec/panel_recover.go:78`) and is removed. The runner key `output` has no effect; config load prints one warning that names it.
+8. The slot brief and the conduct rule `panel.submit` (`internal/rules/rules.yaml:9`) name the submit tool in tool-server mode and `panel submit` in harness mode. No brief and no rule says "output channel".
    The plugin README (`plugins/mindspec/README.md:132`) says the same.
 
 Feasibility evidence (spike, macOS only; Linux is untested): Codex 0.163 in `-s workspace-write` started the stdio MCP server outside its command sandbox.
@@ -210,7 +233,7 @@ An invalid payload got an error, and the agent retried in-session about 3 s late
 6. **Lease TTL during a halt.** The lease TTL clock pauses while the spec has the kernel's `halted` status. It restarts when the halt clears. Source: `internal/next/kernel/lease.go:81-104`.
 7. **Brief selector.** `brief` accepts `--spec <id>` like the other kernel verbs. Source: `cmd/mindspec/brief.go:13`.
 8. **Closed bead.** `next-action` does not list `complete <id>` for a bead that is closed and merged. This holds after `--override-adr` and `--resolve-merge`. No code cite.
-9. **Brief wording.** A brief contains only the submit rule for its mode (R7.7). No code cite beyond R7.7.
+9. **Brief wording.** A brief contains only the submit rule for its mode (R7.6, R7.8). No code cite beyond R7.8.
 10. **Spec create redirect.** `spec create` prints a redirect only to the worktree of the spec it just created. It never prints another spec's worktree.
     Source: `worktreeRedirect` (`cmd/mindspec/instruct_tail.go:42-47`) prints `guard.ActiveWorktreePath` (`internal/guard/guard.go:177`), the active worktree from state. It does not take the new spec's id.
 
@@ -218,11 +241,12 @@ An invalid payload got an error, and the agent retried in-session about 3 s late
 
 ### In Scope
 - `internal/next/kernel/` store, state, lease, brief, record submit, completion check and reducer code.
-- `internal/panel/` brief regions, verdict schema and slimming, submit tool server, checkout prune; `internal/panellaunch/` tool server attach.
+- `internal/panel/` brief regions, verdict schema and slimming, submit tool server, checkout prune; `internal/panellaunch/` tool server attach and removal of the verdict-file read.
+- The step-and-lease binding written by `lease --tool-binding`, and the removal of `panel recover`.
 - `internal/complete/` and `internal/executor/` merge order, resolve-merge, override source, coverage manifest rule.
 - `internal/validate/` and `internal/approve/` plan domain check, bead design field, labels at creation, fork SHA.
 - `internal/workspace/`, `internal/config/` and `internal/phase/` worktree root, config source and lock scope.
-- `internal/guard/` redirect source; `internal/rules/rules.yaml` submit rule; `plugins/mindspec/README.md` submit text.
+- `internal/bead/` keyed bd calls; `internal/setup/` surface scan; `internal/guard/` redirect source; `internal/rules/rules.yaml` submit rule; `plugins/mindspec/README.md` submit text.
 - `cmd/mindspec/` verbs listed under Impacted Domains, and the new verbs `tool-server`, `repair lens`, `repair requirements-digest` and `bead override-adr`.
 - Tests for each requirement, including the scoped-read test (R1).
 
@@ -235,7 +259,8 @@ An invalid payload got an error, and the agent retried in-session about 3 s late
 
 ## Non-Goals
 
-- No change to the kernel's state model, step kinds or gate rules except: the completion check as an `--apply` action with an UNVERIFIED result (R5.3), the lease TTL pause during a halt (R10.6), the lens reopen transition (R4.3), the epic fork SHA field (R2.1) and merge-before-close (R6.1).
+- No change to the kernel's state model, step kinds or gate rules except: the completion check as an `--apply` action with an UNVERIFIED result (R5.3), the lease TTL pause during a halt (R10.6), the lens reopen transition (R4.3), the epic fork SHA field (R2.1), merge-before-close (R6.1),
+  the closed-without-receipt resumable state (R1.6), the redacted-text finding and veto identity (R1.9g), the new `panel create` refusals on kernel gates (R3.2, R3.3), the wider hygiene refusal at `submit` (R4.2), and the tool submission source with its current-authority checks (R7.4).
 - Kernel specs started before this change are not supported. There is no label migration or backfill. Such a spec gets "no epic found" (R1.4).
 - No change to bd itself. When bd lacks a keyed call, the kernel uses the smallest set of existing calls that meets R1.1.
 - No new review personas or panel sizes.
@@ -243,15 +268,16 @@ An invalid payload got an error, and the agent retried in-session about 3 s late
 
 ## Acceptance Criteria
 
-- [ ] R1: A recording bd stub runs `submit` for each record kind (review-slot, lens, verify, implement), `panel create`, `next-action`, and `next-action --apply` for each action (advance, round open, verify, completion check), on stores of 50 and 2000 records. No `list` call lacks `--label spec:<slug>`. No id gets a second keyed read in one command. The write calls are the same for both store sizes. The receipt is the last write.
+- [ ] R1: A recording bd stub runs `submit` for each record kind (review-slot, lens, verify, implement, fix, change-judge, decision), `panel create`, `next-action`, and `next-action --apply` for each Ordinary and Halt rule in `RuleContracts` (`internal/next/kernel/contract.go`) and for the completion check, on stores of 50 and 2000 records.
+  No `list` call lacks `--label spec:<slug>`. No id appears in two read results (list or keyed) of one command, except one keyed re-read per write pass of an id that the pass writes. The write calls are the same for both store sizes. The receipt is the last write.
 - [ ] R1: `spec approve`, `plan approve`, `lease`, `submit` and `next-action --apply`, run against the recording stub, pass `spec:<slug>` on every `create` they send. No test fixture seeds the label.
 - [ ] R1: On a store that holds two specs, the scoped read returns only the target spec's items.
-- [ ] R1: `next-action --spec <short id>`, `next-action <step key>` and `next-action` from a spec worktree each resolve the slug before the first list. Outside a spec worktree with no spec, the command refuses and names `--spec`.
-- [ ] R1: On a spec whose items lack the label, a kernel command exits non-zero with "no epic found" and a recovery line.
+- [ ] R1: `next-action --spec <short id>` run from the main checkout (spec directory absent there, local spec branch present), `next-action <step key>`, `next-action <bd id that is not a step key>` and `next-action` from a spec worktree each resolve the slug before the first list. Outside a spec worktree with no spec, the command refuses and names `--spec`.
+- [ ] R1: On a spec whose items lack the label, a kernel command exits non-zero with "no epic found" and a recovery line. For a spec with a spec branch and no epic, the recovery line names `mindspec spec approve <slug>`.
 - [ ] R1: A test fails each non-receipt write of a command in turn. For each, the exit is non-zero, no receipt exists, and a rerun exits 0 with a store equal to the no-failure run. A second case fails the receipt write itself, with the same checks.
-- [ ] R1: A REQUEST_CHANGES slot record with 100 commands, each with a 4096-byte tail and a 4 KB `cmd`, stores no tail and no `inputs_read`, and its `commands_run` is under 25 KB.
-- [ ] R1: An APPROVE and a VOID record with a 10 KB rationale each store at most 500 bytes of it, marker included, as valid UTF-8. A rationale with a multi-byte rune across byte 500 is cut before that rune.
-- [ ] R1: A REQUEST_CHANGES and a REJECT record with a 10 KB rationale store the rationale and change list whole. A REJECT veto identity computed from the stored record equals the one computed from the submitted payload.
+- [ ] R1: A REQUEST_CHANGES slot record with 100 commands, each with a 4096-byte tail and a 4 KB `cmd`, stores no tail and no `inputs_read`, and each stored `cmd` is at most 160 bytes.
+- [ ] R1: An APPROVE and a VOID record with a 10 KB rationale each store at most 500 bytes of it, marker included, as valid UTF-8. A rationale with a multi-byte rune across byte 500 is cut before that rune. An APPROVE rationale with a `/Users/` path that starts at byte 490 stores `<path>`, not part of the path. An APPROVE record with `hard_block` and a 10 KB rationale stores it whole.
+- [ ] R1: A REQUEST_CHANGES and a REJECT record with a 10 KB rationale store the rationale and change list whole. For payloads whose rationale and items hold a `/tmp/` path token, the REJECT veto identity and each REQUEST_CHANGES item hash computed from the stored record equal the ones computed from the submitted payload. An item with no path token keeps its current hash.
 - [ ] R1: The hash of each stored record matches its receipt.
 - [ ] R1: A round record holds no copy of the lens list.
 - [ ] R1: After `plan approve` on a spec whose `## Requirements` section is 100 KB or more, each bead's `design` field is under 2 KB, and a brief renders the requirements from the spec branch tip. A changed section makes brief rendering refuse with a recovery line that names `repair requirements-digest`. After that verb runs, the brief renders.
@@ -263,27 +289,32 @@ An invalid payload got an error, and the agent retried in-session about 3 s late
 - [ ] R3: A test runs `panel create` from a spec worktree. The brief's AC region equals the `## Acceptance Criteria` section of `spec.md` at the reviewed commit.
 - [ ] R3: A `spec.md` missing at the reviewed commit makes `panel create` exit non-zero and name the path and the commit. A missing AC section makes it exit non-zero and name the path. An adhoc panel with no AC section keeps the "none" text.
 - [ ] R4: For each kind (implement, fix, lens, verify, change-judge, decision), `submit` of a record with `/tmp/` in a string leaf exits non-zero and names the field path. No step closes.
+- [ ] R4: The rendered lens brief states the hygiene rule.
 - [ ] R4: `repair lens` reopens a closed, unused lens step, and the next `submit` and `panel create` pass. The step's metadata then holds the reason and the prior record digest. `repair lens` on a used step exits non-zero, and the step stays closed.
 - [ ] R4: A table test runs each refusal in the R4.5 set and its recovery command in the same state, and the recovery does not return the same refusal. A source scan fails when a call site in the set has no table row.
 - [ ] R5: Rendered implement, readiness and fix briefs and the `fix:` hint contain no `complete` command, and the briefs name the plan's verification commands.
 - [ ] R5: A failing check after the implement `submit` opens a fix step on the next `--apply`. A store failure in the check records UNVERIFIED, and the next `--apply` retries it. A bead with an override stored by `bead override-adr` passes the kernel-run check.
 - [ ] R5: A readiness run whose store call fails returns UNVERIFIED, not NOT READY.
-- [ ] R6: A clean `complete` produces the merge commit before the close (recorded call order). A merge conflict leaves the bead open. After resolve, `--resolve-merge` completes without `--override-adr` again and without a coverage manifest. A second `--resolve-merge` exits 0 with no change.
+- [ ] R6: A clean `complete` produces the merge commit before the close (recorded call order). A merge conflict leaves the bead open. After resolve, `--resolve-merge` completes without `--override-adr` again and without a coverage manifest. A second `--resolve-merge` exits 0 with no change. The recorded calls show that `--resolve-merge` does not re-run the stored gates, and that the domain and ADR checks get only the resolution commit's paths.
 - [ ] R6: A resolution commit that adds a path in a domain missing from `## Impacted Domains` makes `--resolve-merge` exit non-zero and name the path.
 - [ ] R6: `complete --check --override-adr x` exits 0 on a bead that needs the override, and writes nothing (store and git unchanged).
-- [ ] R7: A test drives `mindspec tool-server` over stdio with a binding for slot A. A payload for slot B is refused. An invalid payload returns its schema error. A valid retry in the same session is stored.
-- [ ] R7: The record the tool server stores equals the record `panel submit` stores for the same payload (and `submit` for a non-slot step record).
-- [ ] R7: The codex runner argv that `panel launch` builds holds the four `-c` entries of R7.5.
+- [ ] R7: A test drives `mindspec tool-server` over stdio with a binding for slot A. A payload for slot B is refused. A payload for slot A with a different round is refused. An invalid payload returns its schema error. A valid retry in the same session is stored.
+- [ ] R7: A server bound by `lease --tool-binding` to one step stores a valid record for that step. A payload for a different step is refused. After `lease --release`, or after a new lease generation, the same valid payload is refused, and no record, receipt or step state changes.
+- [ ] R7: A server bound to attempt 1 stays alive while `panel checkout --dispatch --replace` dispatches attempt 2. A valid payload through the attempt-1 server is refused with no verdict, receipt or step-state change. The attempt-2 server then stores its payload. An identical retry of a stored payload writes nothing.
+- [ ] R7: For each refusal class of `panel submit` and `submit` (schema, model, `reviewed_sha`, path hygiene for the R4.2 kinds), the tool server returns the same refusal for the same payload and stores nothing. For a valid payload, the stored record equals the one `panel submit` (or `submit` for a step record) stores.
+- [ ] R7: The binding path that `panel launch` and `lease --tool-binding` write is under `<git common dir>/mindspec/tool-bindings/` and not under the slot dir or any root passed as writable.
+- [ ] R7: The codex runner argv that `panel launch` builds holds the five `-c` entries of R7.5: `mcp_servers.<name>.command`, `mcp_servers.<name>.args`, `mcp_servers.<name>.default_tools_approval_mode="approve"`, `sandbox_workspace_write.exclude_slash_tmp=true` and `sandbox_workspace_write.exclude_tmpdir_env_var=true`. A process runner without `tool_attach` is refused at config load.
+- [ ] R7: A process slot whose agent writes `verdict.json` and a stdout verdict block but makes no tool call ends with no result. No verdict is stored. `panel recover` is not a command.
 - [ ] R7: No rendered slot brief and no conduct rule text contains "output channel".
 - [ ] R8: From a spec worktree whose config differs from main, `config show` prints the worktree values and one warning that names both files. With equal configs it prints no warning.
 - [ ] R8: `panel checkout` and `panel create` in a repo with no isolation root create it and succeed. The not-ignored hint names the ignore entry, not `mindspec init`.
 - [ ] R9: `plan approve` and `validate plan` on a plan with a path owned by a domain missing from `## Impacted Domains` exit non-zero and name the path and domain. A test path whose domain is missing is refused the same way. An unowned path gives a warning and exit 0.
 - [ ] R10.1: A multi-line description renders on several lines inside a fence. A control byte in it renders escaped.
 - [ ] R10.2: `panel checkout --prune` leaves every `verdict.json` and ledger file in place.
-- [ ] R10.3: A 7-digit `reviewed_sha` is stored as 40 hex digits. An ambiguous short SHA is refused. A traced item with a `command` field is stored without it, with a warning that names the field path.
+- [ ] R10.3: A 7-digit `reviewed_sha` is stored as 40 hex digits. An ambiguous short SHA is refused. A traced item with a `command` field is stored without it, with a warning that names the field path. `panel schema` output states the drop rule.
 - [ ] R10.4: `submit`, `lease --renew` and `lease --release` each accept `--lease -` (stdin) and `--lease-file`. The test drives the cobra command; its args slice and every argv the recording bd stub sees contain no token.
 - [ ] R10.5: `next-action` on a `wait` state exits 3 with no `Error:` line. Halted exits 4 and done exits 5, each with no `Error:` line.
-- [ ] R10.6: A test halts a spec for longer than the lease TTL, clears the halt, and the lease is still valid.
+- [ ] R10.6: With a fake clock, a test halts a spec for longer than the lease TTL and clears the halt. The lease is still valid, and its remaining TTL equals the remaining TTL at the start of the halt.
 - [ ] R10.7: `brief --spec <id> <step>` exits 0, and its output is byte-identical to `brief <step>`.
 - [ ] R10.8: After `complete --override-adr` and after `--resolve-merge`, `next-action` does not list `complete` for that bead.
 - [ ] R10.9: A tool-server-mode brief names the submit tool and not `panel submit`. A harness-mode brief names `panel submit` and not the tool.
