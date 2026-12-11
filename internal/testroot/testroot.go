@@ -1,7 +1,7 @@
 // Package testroot locates the package under test and the repository root
 // without runtime.Caller, whose file paths are module-relative under
-// -trimpath. go test runs each test binary in its package directory, so
-// os.Getwd is stable in both modes.
+// -trimpath. go test starts each test binary in its package directory; the
+// directory is recorded at package init, before any test can change it.
 package testroot
 
 import (
@@ -10,14 +10,15 @@ import (
 	"testing"
 )
 
+var startDir, startErr = os.Getwd()
+
 // Dir returns the directory of the package under test.
 func Dir(t testing.TB) string {
 	t.Helper()
-	wd, err := os.Getwd()
-	if err != nil {
-		t.Fatalf("cannot determine package directory: %v", err)
+	if startErr != nil {
+		t.Fatalf("cannot determine package directory: %v", startErr)
 	}
-	return wd
+	return startDir
 }
 
 // Root returns the nearest ancestor of the package directory that holds go.mod.
@@ -30,7 +31,7 @@ func Root(t testing.TB) string {
 		}
 		parent := filepath.Dir(dir)
 		if parent == dir {
-			t.Fatalf("no go.mod above %s", Dir(t))
+			t.Fatalf("no go.mod above %s", startDir)
 		}
 		dir = parent
 	}
