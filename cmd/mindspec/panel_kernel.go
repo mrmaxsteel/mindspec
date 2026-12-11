@@ -79,7 +79,9 @@ func panelCountsDocumentRounds(root, specDir, spec string) bool {
 }
 
 // panelKernelStateFn resolves enrollment without changing the store.
-var panelKernelStateFn = func(root, spec string) (*kernel.State, error) {
+var panelKernelStateFn = readPanelKernelState
+
+func readPanelKernelState(root, spec string) (*kernel.State, error) {
 	available := os.Getenv("BEADS_DIR") != ""
 	for _, name := range []string{"config.yaml", "metadata.json", "dolt", "beads.db", "redirect"} {
 		if _, err := os.Stat(filepath.Join(root, ".beads", name)); err == nil {
@@ -100,6 +102,26 @@ var panelKernelStateFn = func(root, spec string) (*kernel.State, error) {
 		return nil, err
 	}
 	spec, err = kernel.ResolveScope(store, cwd, spec, "")
+	if err != nil && spec == "" && strings.Contains(err.Error(), "select a spec outside a spec worktree") {
+		if panelHasEnrollment(root, "") {
+			return nil, err
+		}
+		ids, listErr := kernelProbeSpecs(root)
+		if listErr != nil {
+			return nil, listErr
+		}
+		for _, id := range ids {
+			state, readErr := readPanelKernelState(root, id)
+			if readErr != nil {
+				return nil, readErr
+			}
+			if state == nil || state.Records[state.Epic].Status == "closed" {
+				continue
+			}
+			return nil, err
+		}
+		return nil, nil
+	}
 	if err != nil {
 		return nil, err
 	}

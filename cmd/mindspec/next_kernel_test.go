@@ -29,7 +29,7 @@ func nextKernelFixture(t *testing.T, options ...kerneltest.Option) (*kerneltest.
 	actorCmdGit(t, f, "-c", "user.name=Test", "-c", "user.email=test@example.invalid", "commit", "-qm", "fixture")
 	old, oldGate, oldWT, oldOrphans := nextKernelStatesFn, nextGateReadinessFn, nextEnsureWorktreeFn, nextKernelOrphansFn
 	nextKernelOrphansFn = func(string) error { return nil }
-	nextKernelStatesFn = func(string, string) ([]kernel.State, error) { return []kernel.State{f.State()}, nil }
+	nextKernelStatesFn = func(string, string, ...string) ([]kernel.State, error) { return []kernel.State{f.State()}, nil }
 	nextGateReadinessFn = func(string, string, next.GateOptions) (*next.GateResult, error) {
 		return &next.GateResult{SpecID: f.SpecID}, nil
 	}
@@ -115,7 +115,7 @@ func TestS134Next_HaltAndActiveSelection(t *testing.T) {
 		t.Fatal("halted next wrote")
 	}
 	active, step := nextKernelFixture(t, kerneltest.WithSpec("003-z"))
-	nextKernelStatesFn = func(string, string) ([]kernel.State, error) {
+	nextKernelStatesFn = func(string, string, ...string) ([]kernel.State, error) {
 		return []kernel.State{halted.State(), active.State()}, nil
 	}
 	var output bytes.Buffer
@@ -459,5 +459,41 @@ func TestS134Next_LiveLeaseRecoveryConverges(t *testing.T) {
 	f.Must(err)
 	if lease.Generation != 2 || !strings.Contains(output.String(), "generation 2") {
 		t.Fatalf("retry did not take the lease: %s %+v", output.String(), lease)
+	}
+}
+
+func TestS135Next_LegacyTargetOutsideSpec(t *testing.T) {
+	f := kerneltest.PreKernelSpec(t, kerneltest.WithFake(true))
+	withTestChdir(t, f.Root)
+	rebindWrite(t, f.Root, ".beads/config.yaml", "types.custom: gate,step\n")
+	for id, r := range f.Fake.Records {
+		r.Labels = nil
+		f.Fake.Records[id] = r
+	}
+	f.Fake.Records["foreign-note"] = kernel.Record{ID: "foreign-note", Type: "task", Status: "open"}
+	path := actorCmdStore(t, f)
+	before, err := os.ReadFile(path)
+	f.Must(err)
+	handled, err := runKernelNext(&cobra.Command{}, f.Root, "", f.Items[0], 0, nil, false, "")
+	if err != nil || handled {
+		t.Fatalf("legacy target did not reach legacy next: handled=%v error=%v", handled, err)
+	}
+	handled, err = runKernelNext(&cobra.Command{}, f.Root, "", "foreign-note", 0, nil, false, "")
+	if err != nil || handled {
+		t.Fatalf("task without a spec did not reach legacy next: handled=%v error=%v", handled, err)
+	}
+	handled, err = runKernelNext(&cobra.Command{}, f.Root, "", "", 0, nil, false, "")
+	if err != nil || handled {
+		t.Fatalf("legacy discovery: handled=%v error=%v", handled, err)
+	}
+	actorCmdGit(t, f, "branch", "spec/"+f.SpecID)
+	state, err := panelKernelRealResolver(f.Root, "")
+	if err != nil || state != nil {
+		t.Fatalf("legacy panel probe: state=%v error=%v", state, err)
+	}
+	after, err := os.ReadFile(path)
+	f.Must(err)
+	if !bytes.Equal(before, after) {
+		t.Fatal("legacy probe changed the store")
 	}
 }

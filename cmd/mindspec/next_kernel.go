@@ -4,10 +4,13 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 
+	"github.com/mrmaxsteel/mindspec/internal/idvalidate"
 	"github.com/mrmaxsteel/mindspec/internal/idvalidate/idrender"
 	"github.com/mrmaxsteel/mindspec/internal/next"
 	"github.com/mrmaxsteel/mindspec/internal/next/kernel"
@@ -20,7 +23,7 @@ import (
 var nextKernelStatesFn = readNextKernelStates
 var nextKernelOrphansFn = checkUnmergedBeads
 
-func readNextKernelStates(root, spec string) ([]kernel.State, error) {
+func readNextKernelStates(root, spec string, targets ...string) ([]kernel.State, error) {
 	if _, err := os.Stat(filepath.Join(root, ".beads")); os.IsNotExist(err) && os.Getenv("BEADS_DIR") == "" {
 		return nil, nil
 	}
@@ -29,7 +32,34 @@ func readNextKernelStates(root, spec string) ([]kernel.State, error) {
 	if err != nil {
 		return nil, err
 	}
-	spec, err = kernel.ResolveScope(store, cwd, spec, "")
+	target := ""
+	if len(targets) > 0 && idvalidate.BeadID(targets[0]) == nil {
+		target = targets[0]
+	}
+	spec, err = kernel.ResolveScope(store, cwd, spec, target)
+	if err != nil && strings.HasPrefix(err.Error(), "target has no spec epic\n") {
+		return nil, nil
+	}
+	if err != nil && spec == "" && target == "" && strings.Contains(err.Error(), "select a spec outside a spec worktree") {
+		ids, listErr := kernelProbeSpecs(root)
+		if listErr != nil {
+			return nil, listErr
+		}
+		var states []kernel.State
+		for _, id := range ids {
+			found, readErr := readNextKernelStates(root, id)
+			if readErr != nil {
+				fmt.Fprintf(os.Stderr, "warning: cannot read spec %s: %s\n", idrender.Spec(id), termsafe.Escape(readErr.Error()))
+				continue
+			}
+			for _, state := range found {
+				if state.Records[state.Epic].Status != "closed" {
+					states = append(states, state)
+				}
+			}
+		}
+		return states, nil
+	}
 	if err != nil {
 		return nil, err
 	}
@@ -67,7 +97,7 @@ func readNextKernelStates(root, spec string) ([]kernel.State, error) {
 }
 
 func runKernelNext(cmd *cobra.Command, root, spec, name string, pick int, signals []string, flagGiven bool, evidence string) (bool, error) {
-	states, err := nextKernelStatesFn(root, spec)
+	states, err := nextKernelStatesFn(root, spec, name)
 	if err != nil {
 		return true, err
 	}
@@ -225,4 +255,24 @@ func liveLeaseRefusal(s kernel.State, step string) error {
 	key := r.Key()
 	return termsafe.NewFailure("step has a live lease: "+key,
 		"mindspec lease --release <token> "+key+", then run this mindspec next command again; without the token, run mindspec lease --take "+key+" --reason <text> first and release with the token it prints")
+}
+
+// kernelProbeSpecs keeps legacy discovery available without an unscoped store list.
+func kernelProbeSpecs(root string) ([]string, error) {
+	out, err := exec.Command("git", "-C", root, "for-each-ref", "--format=%(refname:strip=3)", "refs/heads/spec/").Output()
+	if err != nil {
+		return nil, err
+	}
+	ids := strings.Fields(string(out))
+	entries, err := os.ReadDir(workspace.SpecsDir(root))
+	if err != nil && !os.IsNotExist(err) {
+		return nil, err
+	}
+	for _, entry := range entries {
+		if entry.IsDir() && idvalidate.SpecID(entry.Name()) == nil {
+			ids = append(ids, entry.Name())
+		}
+	}
+	slices.Sort(ids)
+	return slices.Compact(ids), nil
 }
