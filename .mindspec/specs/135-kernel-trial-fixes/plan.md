@@ -1,147 +1,172 @@
 ---
-status: Draft
-spec_id: 135-kernel-trial-fixes
-version: "1"
 adr_citations:
-  - ADR-0045
-  - ADR-0035
-  - ADR-0041
-  - ADR-0037
-  - ADR-0043
-  - ADR-0032
-  - ADR-0036
+    - ADR-0045
+    - ADR-0035
+    - ADR-0041
+    - ADR-0037
+    - ADR-0043
+    - ADR-0032
+    - ADR-0036
+approved_at: "2026-12-11T00:51:19Z"
+approved_by: user
+bead_ids:
+    - mindspec-v7gm.1
+    - mindspec-v7gm.2
+    - mindspec-v7gm.3
+    - mindspec-v7gm.4
+    - mindspec-v7gm.5
+    - mindspec-v7gm.6
+    - mindspec-v7gm.7
+    - mindspec-v7gm.8
+    - mindspec-v7gm.9
+spec_id: 135-kernel-trial-fixes
+status: Approved
+version: "1"
 work_chunks:
-  - id: 1
-    depends_on: []
-    key_file_paths:
-      - internal/next/kernel/store.go
-      - internal/next/kernel/state.go
-      - internal/next/kernel/records.go
-      - internal/next/kernel/submit.go
-      - internal/next/kernel/lease.go
-      - internal/next/kernel/pass.go
-      - internal/complete/check.go
-      - internal/next/kernel/kerneltest/fake.go
-      - internal/next/kernel/kerneltest/fakebd/main.go
-      - internal/phase/phaselock.go
-      - internal/approve/spec.go
-      - internal/approve/enrol.go
-      - internal/approve/plan.go
-      - cmd/mindspec/next_action.go
-      - cmd/mindspec/brief.go
-      - cmd/mindspec/panel_kernel.go
-      - cmd/mindspec/panel_prompt.go
-      - cmd/mindspec/scoped_read_test.go
-  - id: 2
-    depends_on: []
-    key_file_paths:
-      - internal/panel/verdict_v2.go
-      - internal/panel/finding.go
-      - internal/panel/submit.go
-      - internal/panel/disposition.go
-      - internal/next/kernel/verify.go
-      - internal/next/kernel/lens.go
-      - internal/next/kernel/slot_record.go
-      - internal/next/kernel/kerneltest/seed.go
-      - cmd/mindspec/panel_kernel.go
-      - cmd/mindspec/panel_schema.go
-  - id: 3
-    depends_on: []
-    key_file_paths:
-      - internal/next/kernel/brief.go
-      - internal/approve/plan.go
-      - cmd/mindspec/panel_kernel.go
-      - cmd/mindspec/panel_prompt.go
-      - cmd/mindspec/repair_requirements.go
-      - cmd/mindspec/kernel_e2e_test.go
-  - id: 4
-    depends_on: [1]
-    key_file_paths:
-      - internal/workspace/workspace.go
-      - internal/config/config.go
-      - cmd/mindspec/config.go
-      - internal/panel/slotlayout.go
-      - cmd/mindspec/panel_checkout.go
-      - internal/validate/plan.go
-      - internal/validate/ownership_resolve.go
-      - cmd/mindspec/panel.go
-      - internal/guard/guard.go
-      - cmd/mindspec/instruct_tail.go
-  - id: 5
-    depends_on: []
-    key_file_paths:
-      - cmd/mindspec/tool_server.go
-      - internal/panel/toolserver.go
-      - internal/panel/token.go
-      - internal/config/runners.go
-      - internal/panellaunch/launch.go
-      - cmd/mindspec/panel_launch.go
-      - cmd/mindspec/panel_recover.go
-      - internal/panellaunch/realcodex_test.go
-  - id: 6
-    depends_on: [1, 7]
-    key_file_paths:
-      - internal/complete/complete.go
-      - internal/complete/check.go
-      - internal/complete/kernel.go
-      - internal/executor/merge_resumption.go
-      - internal/executor/mindspec_executor.go
-      - internal/panel/disposition_store.go
-      - internal/next/kernel/reducer.go
-      - internal/next/kernel/brief.go
-      - cmd/mindspec/complete.go
-      - cmd/mindspec/bead.go
-      - cmd/mindspec/next_readiness_review.go
-      - cmd/mindspec/panel_next_block.go
-      - .mindspec/adr/ADR-0043-panel-disposition-telemetry-store.md
-  - id: 7
-    depends_on: [1, 2, 5]
-    key_file_paths:
-      - internal/panel/token.go
-      - internal/panel/submit.go
-      - internal/panel/prompt.go
-      - internal/panel/brief.go
-      - internal/next/kernel/lease.go
-      - internal/next/kernel/submit.go
-      - internal/next/kernel/record_submit.go
-      - internal/next/kernel/contract.go
-      - internal/next/kernel/reducer.go
-      - internal/next/kernel/brief.go
-      - cmd/mindspec/lease.go
-      - cmd/mindspec/submit.go
-      - cmd/mindspec/panel_submit.go
-      - cmd/mindspec/panel_checkout.go
-      - cmd/mindspec/panel_launch.go
-      - cmd/mindspec/panel_prompt.go
-      - cmd/mindspec/tool_server.go
-  - id: 8
-    depends_on: [7]
-    key_file_paths:
-      - plugins/mindspec/skills/ms-panel-run/SKILL.md
-      - plugins/mindspec/skills/ms-bead-impl/SKILL.md
-      - plugins/mindspec/skills/ms-bead-fix/SKILL.md
-      - plugins/mindspec/skills/ms-bead-cycle/SKILL.md
-      - plugins/mindspec/skills/ms-panel-tally/SKILL.md
-      - plugins/mindspec/skills/ms-spec-autopilot/SKILL.md
-      - plugins/mindspec/skills/ms-spec-final-review/SKILL.md
-      - plugins/mindspec/workflows/ms-panel.js
-      - plugins/mindspec/workflow_fixture_test.go
-      - plugins/mindspec/README.md
-      - internal/setup/skills.go
-      - internal/setup/surface_refs_test.go
-      - internal/rules/rules.yaml
-      - project-docs/user/guides/autonomy.md
-      - project-docs/user/guides/review-panels.md
-      - .mindspec/domains/workflow/interfaces.md
-      - .mindspec/domains/workflow/runbook.md
-      - .mindspec/domains/workflow/architecture.md
-  - id: 9
-    depends_on: [1, 2, 3, 5, 6, 7]
-    key_file_paths:
-      - internal/next/kernel/repair.go
-      - cmd/mindspec/repair_lens.go
-      - cmd/mindspec/refusal_recovery_test.go
-      - cmd/mindspec/scoped_read_test.go
+    - depends_on: []
+      id: 1
+      key_file_paths:
+        - internal/next/kernel/store.go
+        - internal/next/kernel/state.go
+        - internal/next/kernel/records.go
+        - internal/next/kernel/submit.go
+        - internal/next/kernel/lease.go
+        - internal/next/kernel/pass.go
+        - internal/complete/check.go
+        - internal/next/kernel/kerneltest/fake.go
+        - internal/next/kernel/kerneltest/fakebd/main.go
+        - internal/phase/phaselock.go
+        - internal/approve/spec.go
+        - internal/approve/enrol.go
+        - internal/approve/plan.go
+        - cmd/mindspec/next_action.go
+        - cmd/mindspec/brief.go
+        - cmd/mindspec/panel_kernel.go
+        - cmd/mindspec/panel_prompt.go
+        - cmd/mindspec/scoped_read_test.go
+    - depends_on: []
+      id: 2
+      key_file_paths:
+        - internal/panel/verdict_v2.go
+        - internal/panel/finding.go
+        - internal/panel/submit.go
+        - internal/panel/disposition.go
+        - internal/next/kernel/verify.go
+        - internal/next/kernel/lens.go
+        - internal/next/kernel/slot_record.go
+        - internal/next/kernel/kerneltest/seed.go
+        - cmd/mindspec/panel_kernel.go
+        - cmd/mindspec/panel_schema.go
+    - depends_on: []
+      id: 3
+      key_file_paths:
+        - internal/next/kernel/brief.go
+        - internal/approve/plan.go
+        - cmd/mindspec/panel_kernel.go
+        - cmd/mindspec/panel_prompt.go
+        - cmd/mindspec/repair_requirements.go
+        - cmd/mindspec/kernel_e2e_test.go
+    - depends_on:
+        - 1
+      id: 4
+      key_file_paths:
+        - internal/workspace/workspace.go
+        - internal/config/config.go
+        - cmd/mindspec/config.go
+        - internal/panel/slotlayout.go
+        - cmd/mindspec/panel_checkout.go
+        - internal/validate/plan.go
+        - internal/validate/ownership_resolve.go
+        - cmd/mindspec/panel.go
+        - internal/guard/guard.go
+        - cmd/mindspec/instruct_tail.go
+    - depends_on: []
+      id: 5
+      key_file_paths:
+        - cmd/mindspec/tool_server.go
+        - internal/panel/toolserver.go
+        - internal/panel/token.go
+        - internal/config/runners.go
+        - internal/panellaunch/launch.go
+        - cmd/mindspec/panel_launch.go
+        - cmd/mindspec/panel_recover.go
+        - internal/panellaunch/realcodex_test.go
+    - depends_on:
+        - 1
+        - 7
+      id: 6
+      key_file_paths:
+        - internal/complete/complete.go
+        - internal/complete/check.go
+        - internal/complete/kernel.go
+        - internal/executor/merge_resumption.go
+        - internal/executor/mindspec_executor.go
+        - internal/panel/disposition_store.go
+        - internal/next/kernel/reducer.go
+        - internal/next/kernel/brief.go
+        - cmd/mindspec/complete.go
+        - cmd/mindspec/bead.go
+        - cmd/mindspec/next_readiness_review.go
+        - cmd/mindspec/panel_next_block.go
+        - .mindspec/adr/ADR-0043-panel-disposition-telemetry-store.md
+    - depends_on:
+        - 1
+        - 2
+        - 5
+      id: 7
+      key_file_paths:
+        - internal/panel/token.go
+        - internal/panel/submit.go
+        - internal/panel/prompt.go
+        - internal/panel/brief.go
+        - internal/next/kernel/lease.go
+        - internal/next/kernel/submit.go
+        - internal/next/kernel/record_submit.go
+        - internal/next/kernel/contract.go
+        - internal/next/kernel/reducer.go
+        - internal/next/kernel/brief.go
+        - cmd/mindspec/lease.go
+        - cmd/mindspec/submit.go
+        - cmd/mindspec/panel_submit.go
+        - cmd/mindspec/panel_checkout.go
+        - cmd/mindspec/panel_launch.go
+        - cmd/mindspec/panel_prompt.go
+        - cmd/mindspec/tool_server.go
+    - depends_on:
+        - 7
+      id: 8
+      key_file_paths:
+        - plugins/mindspec/skills/ms-panel-run/SKILL.md
+        - plugins/mindspec/skills/ms-bead-impl/SKILL.md
+        - plugins/mindspec/skills/ms-bead-fix/SKILL.md
+        - plugins/mindspec/skills/ms-bead-cycle/SKILL.md
+        - plugins/mindspec/skills/ms-panel-tally/SKILL.md
+        - plugins/mindspec/skills/ms-spec-autopilot/SKILL.md
+        - plugins/mindspec/skills/ms-spec-final-review/SKILL.md
+        - plugins/mindspec/workflows/ms-panel.js
+        - plugins/mindspec/workflow_fixture_test.go
+        - plugins/mindspec/README.md
+        - internal/setup/skills.go
+        - internal/setup/surface_refs_test.go
+        - internal/rules/rules.yaml
+        - project-docs/user/guides/autonomy.md
+        - project-docs/user/guides/review-panels.md
+        - .mindspec/domains/workflow/interfaces.md
+        - .mindspec/domains/workflow/runbook.md
+        - .mindspec/domains/workflow/architecture.md
+    - depends_on:
+        - 1
+        - 2
+        - 3
+        - 5
+        - 6
+        - 7
+      id: 9
+      key_file_paths:
+        - internal/next/kernel/repair.go
+        - cmd/mindspec/repair_lens.go
+        - cmd/mindspec/refusal_recovery_test.go
+        - cmd/mindspec/scoped_read_test.go
 ---
 # Plan: 135-kernel-trial-fixes
 
