@@ -5,10 +5,11 @@ import (
 	"go/token"
 	"os"
 	"path/filepath"
-	"runtime"
 	"strconv"
 	"strings"
 	"testing"
+
+	"github.com/mrmaxsteel/mindspec/internal/testroot"
 )
 
 // TestPanelLeafImports_StdlibPlusTermsafeOnly (Spec 116 AC7, extended by
@@ -27,10 +28,7 @@ import (
 // The Spec 131 amendment to ADR-0037 adds the stdlib-only internal/safefile
 // leaf as the third permitted internal import.
 func TestPanelLeafImports_StdlibPlusTermsafeOnly(t *testing.T) {
-	_, thisFile, _, ok := runtime.Caller(0)
-	if !ok {
-		t.Fatal("runtime.Caller(0) failed to resolve this test file's path")
-	}
+	thisFile := filepath.Join(testroot.Dir(t), "leaf_imports_test.go")
 	pkgDir := filepath.Dir(thisFile)
 
 	entries, err := os.ReadDir(pkgDir)
