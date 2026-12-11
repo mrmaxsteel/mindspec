@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/mrmaxsteel/mindspec/internal/contextpack"
 	"github.com/mrmaxsteel/mindspec/internal/next/kernel"
 	"github.com/mrmaxsteel/mindspec/internal/next/kernel/kerneltest"
 	"github.com/mrmaxsteel/mindspec/internal/panel"
@@ -405,12 +406,15 @@ func TestS134BriefCmd_KernelRefusalTable(t *testing.T) {
 				args = []string{"brief", id}
 				want = "work item has no passed implementation claim base"
 			case "brief.spec":
-				id = f.Epic + ".final.r2.fix"
-				f.Create(id, f.Epic+".final")
+				id = gate + ".r2.fix"
+				f.Create(id, gate)
 				f.Must(f.Store.WriteMetadata(id, kernel.Metadata(kernel.KeyReproduced, []kernel.Finding{{Text: hostile}})))
-				f.Must(os.Rename(filepath.Join(f.SpecDir, "spec.md"), filepath.Join(t.TempDir(), "saved-spec.md")))
+				r := f.Fake.Records[f.Items[0]]
+				r.Design = contextpack.RequirementsDesign(f.SpecDir, "Required text")
+				f.Fake.Records[r.ID] = r
+				actorCmdGit(t, f, "update-ref", "refs/heads/spec/"+f.SpecID, head+"^")
 				args = []string{"brief", id}
-				want = "cannot render brief"
+				want = "cannot read .mindspec/specs/" + f.SpecID + "/spec.md at spec/" + f.SpecID
 			case "brief.context":
 				id = gate + ".r2.fix"
 				f.Create(id, gate)

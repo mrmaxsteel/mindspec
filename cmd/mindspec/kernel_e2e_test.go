@@ -103,6 +103,7 @@ func newKernelE2EWithPlan(t *testing.T, bin string, f *kerneltest.Fixture, docs,
 	e.git(root, "add", "-f", ".beads/config.yaml", ".beads/issues.jsonl")
 	e.git(root, "add", ".")
 	e.git(root, "commit", "-qm", "fixture")
+	e.git(root, "update-ref", "refs/remotes/origin/main", "HEAD")
 	branch, err := workspace.SpecBranch(f.SpecID)
 	e.must(err)
 	e.git(root, "branch", branch)
@@ -111,7 +112,7 @@ func newKernelE2EWithPlan(t *testing.T, bin string, f *kerneltest.Fixture, docs,
 	e.cwd = filepath.Join(root, ".worktrees", name)
 	e.git(root, "worktree", "add", e.cwd, branch)
 	f.SpecDir = filepath.Join(e.cwd, docs, "specs", f.SpecID)
-	e.write(e.cwd, filepath.Join(docs, "specs", f.SpecID, "spec.md"), "---\nstatus: Approved\n---\n# Example\n\n## Goal\nExercise the kernel.\n\n## Impacted Domains\n- workflow\n")
+	e.write(e.cwd, filepath.Join(docs, "specs", f.SpecID, "spec.md"), "---\nstatus: Approved\n---\n# Example\n\n## Goal\nExercise the kernel.\n\n## Impacted Domains\n- workflow\n\n## Acceptance Criteria\n\n- [ ] The kernel completes the planned work.\n")
 	plan := strings.Replace(kerneltest.EnrolmentPlan(f.SpecID, size), "version:", "adr_citations: [ADR-9001]\nversion:", 1)
 	if editPlan != nil {
 		plan = editPlan(plan)

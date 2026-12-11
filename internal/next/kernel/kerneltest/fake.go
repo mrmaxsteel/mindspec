@@ -141,7 +141,7 @@ func (f *FakeBD) Run(args ...string) ([]byte, error) {
 				typ = strings.TrimPrefix(arg, "--type=")
 			}
 		}
-		r := kernel.Record{ID: id, Parent: value("--parent"), Title: title, Description: value("--description"), Type: typ, Status: "open", Metadata: map[string]any{}}
+		r := kernel.Record{ID: id, Parent: value("--parent"), Title: title, Description: value("--description"), Design: value("--design"), Type: typ, Status: "open", Metadata: map[string]any{}}
 		if m := value("--metadata"); m != "" {
 			data, err := metadataBytes(m)
 			if err != nil {
@@ -171,6 +171,9 @@ func (f *FakeBD) Run(args ...string) ([]byte, error) {
 		}
 		if expected := value("--if-status"); expected != "" && r.Status != expected {
 			return nil, ExitError(13)
+		}
+		if design := value("--design"); slices.Contains(args, "--design") {
+			r.Design = design
 		}
 		if title := value("--title"); title != "" {
 			r.Title = title

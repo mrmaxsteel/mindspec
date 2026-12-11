@@ -155,6 +155,9 @@ type OpaqueOperandEntry struct {
 // matches; only once bead 4 makes it evidence-derived and sometimes
 // destructive does that call site become interesting to this scan).
 var OpaqueOperandRegistry = []OpaqueOperandEntry{
+	{File: "cmd/mindspec/repair_requirements.go", Func: "repairRequirementsRunE", Detail: "arg1:unprovable",
+		Rationale:  "The recovery retries the digest repair after tracker access is restored. SpecID validates its operand at entry and idrender.Spec renders it. The scan cannot fold the runtime operand.",
+		Obligation: "TestS135RepairRequirementsAtSpecTip checks the exact recovery and the destructive floor after a tracker read fails."},
 	{File: "internal/executor/finalize_artifacts.go", Func: "finalizeArtifactRefusal", Detail: "arg2:unprovable",
 		Rationale:  "The recovery uses next-action or implementation approval with the validated spec directory basename rendered by idrender.Spec. It executes no command.",
 		Obligation: "internal/approve TestS134ImplApprove_PendingSourceBeforeMutation checks the concrete commands against the destructive floor and verifies refusal before state writes."},

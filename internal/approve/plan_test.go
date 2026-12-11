@@ -1,6 +1,7 @@
 package approve
 
 import (
+	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -663,14 +664,20 @@ None
 		}
 	}
 
-	// Verify --design contains requirements
+	// Verify --design stores the section reference without its text.
 	design := findFlag("--design")
-	if design == "" {
-		t.Error("--design flag not passed")
-	} else {
-		if !strings.Contains(design, "Widget must frob") {
-			t.Error("design should contain spec requirements")
-		}
+	_, reference, found := strings.Cut(design, "Requirements reference: ")
+	var ref map[string]string
+	if !found || json.Unmarshal([]byte(strings.Split(reference, "\n")[0]), &ref) != nil {
+		t.Fatalf("design has no valid requirements reference: %q", design)
+	}
+	specPath, err := filepath.Rel(filepath.Join(tmp, "..", "..", ".."), filepath.Join(tmp, "spec.md"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	digest := fmt.Sprintf("%x", sha256.Sum256([]byte(contextpack.ExtractSection(specContent, "Requirements"))))
+	if ref["path"] != filepath.ToSlash(specPath) || ref["section"] != "Requirements" || ref["sha256"] != digest || strings.Contains(design, "Widget must") {
+		t.Errorf("design must contain the path, section and digest without requirement text: %q", design)
 	}
 
 	// Verify --metadata contains spec_id and the DECLARED key_file_paths only.

@@ -47,6 +47,7 @@ type Record struct {
 	Parent       string         `json:"parent,omitempty"`
 	Title        string         `json:"title"`
 	Description  string         `json:"description,omitempty"`
+	Design       string         `json:"design,omitempty"`
 	Type         string         `json:"issue_type"`
 	Status       string         `json:"status"`
 	Labels       []string       `json:"labels,omitempty"`

@@ -14,6 +14,7 @@ import (
 	"github.com/mrmaxsteel/mindspec/internal/panel"
 	"github.com/mrmaxsteel/mindspec/internal/rules"
 	"github.com/mrmaxsteel/mindspec/internal/termsafe"
+	"github.com/mrmaxsteel/mindspec/internal/workspace"
 	"github.com/spf13/cobra"
 )
 
@@ -34,15 +35,23 @@ func resolvePanelBriefRegions(root, specDir, specID, sha, gate string, cfg *conf
 	}
 	read := func(path string) ([]byte, bool, error) { return fileAtRefForPanelBriefFn(root, sha, path) }
 	if specID != "" {
-		specPath, err := filepath.Rel(root, filepath.Join(specDir, "spec.md"))
+		tree := workspace.TreeRootForSpecDir(specDir)
+		if tree == "" {
+			tree = root
+		}
+		specPath, err := filepath.Rel(tree, filepath.Join(specDir, "spec.md"))
 		if err != nil {
 			return regions, err
 		}
-		data, _, err := read(filepath.ToSlash(specPath))
+		data, present, err := read(filepath.ToSlash(specPath))
 		if err != nil {
 			return regions, guard.NewFailure("cannot read reviewed acceptance criteria: "+termsafe.Escape(err.Error()), "check the reviewed commit and run panel create again")
 		}
-		regions.SpecACs = panel.AcceptanceCriteriaSection(string(data))
+		if present {
+			regions.SpecACs = panel.AcceptanceCriteriaSection(string(data))
+		} else {
+			regions.SpecACs = "no acceptance criteria section found"
+		}
 	}
 	if err := panel.ValidateBriefRegions(regions, read); err != nil {
 		return regions, err
