@@ -327,10 +327,16 @@ func briefBase(s State, item, subject string) (string, error) {
 			}
 			return checked, nil
 		}
-		base, err := actorGit(s.Root, "merge-base", ref, subject)
-		if err != nil {
+		if _, err := actorGit(s.Root, "rev-parse", "--verify", ref+"^{commit}"); err != nil {
 			branch := strings.TrimPrefix(ref, "origin/")
 			return "", termsafe.NewFailure("cannot resolve brief base from "+ref, "git fetch origin "+briefQuote("refs/heads/"+branch+":refs/remotes/"+ref))
+		}
+		if shallow, err := actorGit(s.Root, "rev-parse", "--is-shallow-repository"); err == nil && shallow == "true" {
+			return "", termsafe.NewFailure("cannot select a brief base: the history is shallow", "git fetch --unshallow origin")
+		}
+		base, err := actorGit(s.Root, "merge-base", ref, subject)
+		if err != nil {
+			return "", termsafe.NewFailure(ref+" and subject "+subject+" share no history", briefForkRecovery(s, ref, subject))
 		}
 		checked, err := strictBriefBase(s.Root, base, subject)
 		if err != nil {
@@ -386,11 +392,8 @@ func briefForkRecovery(s State, ref, subject string) string {
 		if checked, err := strictBriefBase(s.Root, base, subject); err == nil {
 			return fmt.Sprintf("bd update %s --set-metadata mindspec_fork_sha=%s", briefQuote(s.Epic), briefQuote(checked))
 		}
-		if base == subject {
-			return fmt.Sprintf("%s contains subject %s. Select and record the original fork commit, which must be a strict ancestor of the subject", ref, subject)
-		}
 	}
-	return "Select and record the original fork commit, which must be a strict ancestor of the reviewed subject"
+	return fmt.Sprintf("Select a fork commit that is a strict ancestor of subject %s; run bd update %s --set-metadata mindspec_fork_sha='<strict-ancestor-commit>'", subject, briefQuote(s.Epic))
 }
 
 const inlineDiffLimit = 256 * 1024

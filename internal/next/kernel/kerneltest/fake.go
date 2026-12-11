@@ -132,7 +132,7 @@ func (f *FakeBD) Run(args ...string) ([]byte, error) {
 		if expected := value("--if-status"); expected != "" && r.Status != expected {
 			return nil, ExitError(13)
 		}
-		if design := value("--design"); design != "" {
+		if design := value("--design"); slices.Contains(args, "--design") {
 			r.Design = design
 		}
 		if title := value("--title"); title != "" {

@@ -25,6 +25,9 @@ type requirementsRef struct {
 
 // RequirementsDesign stores the section identity without copying its text.
 func RequirementsDesign(specDir, requirements string) string {
+	if requirements == "" {
+		return ""
+	}
 	specDir, _ = filepath.Abs(specDir)
 	tree := workspace.TreeRootForSpecDir(specDir)
 	if tree == "" {
@@ -102,6 +105,9 @@ func RefreshRequirementsDesign(specDir, requirements, design string) string {
 	}
 	reference := RequirementsDesign(specDir, requirements)
 	if start < 0 {
+		if reference == "" {
+			return design
+		}
 		if design == "" {
 			return reference
 		}
@@ -111,7 +117,9 @@ func RefreshRequirementsDesign(specDir, requirements, design string) string {
 	if before := strings.TrimSpace(strings.Join(lines[:start], "\n")); before != "" {
 		parts = append(parts, before)
 	}
-	parts = append(parts, reference)
+	if reference != "" {
+		parts = append(parts, reference)
+	}
 	if after := strings.TrimSpace(strings.Join(lines[end:], "\n")); after != "" {
 		parts = append(parts, after)
 	}

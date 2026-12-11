@@ -125,6 +125,56 @@ func TestS135RepairRequirementsDigest(t *testing.T) {
 	s135RepairRequirementsDigest(t, false)
 }
 
+func TestS135RepairRequirementsEmpty(t *testing.T) {
+	f := kerneltest.Enrolled(t, kerneltest.WithFake(true))
+	actorCmdGit(t, f, "add", ".")
+	actorCmdGit(t, f, "-c", "user.name=Kernel Test", "-c", "user.email=kernel@example.invalid", "commit", "-qm", "no requirements")
+	actorCmdGit(t, f, "switch", "-c", "spec/"+f.SpecID)
+	for id, r := range f.Fake.Records {
+		r.Labels = []string{"mindspec", "spec:" + f.SpecID}
+		f.Fake.Records[id] = r
+	}
+	id := f.Items[0]
+	citations := "## ADR Decisions\nKeep these citations."
+	r := f.Fake.Records[id]
+	r.Design = citations
+	f.Fake.Records[id] = r
+	oldRoot, oldRun := repairFindRootFn, repairRequirementsRunBD
+	repairFindRootFn = func() (string, error) { return f.Root, nil }
+	repairRequirementsRunBD = func(_ string, args ...string) ([]byte, error) { return f.Fake.Run(args...) }
+	t.Cleanup(func() { repairFindRootFn = oldRoot; repairRequirementsRunBD = oldRun })
+	for _, section := range []string{"", "first", "changed", "", ""} {
+		subjectCLIWrite(t, f.Root, ".mindspec/specs/"+f.SpecID+"/spec.md", "# Spec\n"+func() string {
+			if section == "" {
+				return ""
+			}
+			return "## Requirements\n" + section + "\n"
+		}())
+		actorCmdGit(t, f, "add", ".")
+		actorCmdGit(t, f, "-c", "user.name=Kernel Test", "-c", "user.email=kernel@example.invalid", "commit", "--allow-empty", "-qm", "section")
+		design := f.Fake.Records[id].Design
+		_, err := contextpack.ResolveRequirements(f.Root, f.SpecID, design)
+		if strings.Contains(design, "Requirements reference:") && (err == nil || !strings.Contains(err.Error(), "repair requirements-digest")) {
+			t.Fatalf("changed section did not refuse: %v", err)
+		}
+		if !strings.Contains(design, "Requirements reference:") {
+			f.Must(err)
+		}
+		if out, err := runRepairRequirements(t, f.SpecID); err != nil {
+			t.Fatalf("%v %s", err, out)
+		}
+		design = f.Fake.Records[id].Design
+		rendered, err := contextpack.ResolveRequirements(f.Root, f.SpecID, design)
+		f.Must(err)
+		if !strings.Contains(rendered, citations) || (section != "" && !strings.Contains(rendered, section)) {
+			t.Fatalf("repair lost section or citations: %q", rendered)
+		}
+		if section == "" && (design != citations || f.Fake.Records[f.Items[1]].Design != "") {
+			t.Fatalf("empty requirements wrote a region: %q", design)
+		}
+	}
+}
+
 func TestS135RepairRequirementsAtSpecTip(t *testing.T) {
 	s135RepairRequirementsDigest(t, true)
 }

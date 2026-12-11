@@ -11,6 +11,19 @@ import (
 	"github.com/mrmaxsteel/mindspec/internal/validate"
 )
 
+func TestS135DesignFieldNoRequirements(t *testing.T) {
+	f := enrolFixture(t)
+	design := buildDesignField(f.SpecDir, "", nil)
+	if design != "" {
+		t.Fatalf("empty requirements wrote a region: %q", design)
+	}
+	rendered, err := contextpack.ResolveRequirements(f.Root, f.SpecID, design)
+	f.Must(err)
+	if rendered != "" {
+		t.Fatal(rendered)
+	}
+}
+
 func TestS135DesignFieldDigest(t *testing.T) {
 	f := enrolFixture(t)
 	requirements := strings.Repeat("The result must match the input.\n", 3300)

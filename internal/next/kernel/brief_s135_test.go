@@ -163,27 +163,98 @@ func TestS135FinalBriefFallback(t *testing.T) {
 	}
 }
 func TestS135FinalBriefNoRef(t *testing.T) {
+	for _, branch := range []string{"main", "develop"} {
+		t.Run(branch, func(t *testing.T) { s135MissingRef(t, branch) })
+	}
+}
+
+func s135MissingRef(t *testing.T, branch string) {
 	f, base, _ := s135Final(t, 0, "feature\n")
 	r := f.Fake.Records[f.Epic]
 	delete(r.Metadata, "mindspec_fork_sha")
 	f.Fake.Records[r.ID] = r
 	s135Git(t, f, "update-ref", "-d", "refs/remotes/origin/main")
+	s135Git(t, f, "symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/"+branch)
 	_, err := kernel.Brief(f.State(), f.Epic+".final.r1.lens")
-	if err == nil || !strings.Contains(err.Error(), "origin/main") {
+	if err == nil || !strings.Contains(err.Error(), "origin/"+branch) {
 		t.Fatalf("missing ref accepted: %v", err)
 	}
 	_, recovery, _ := strings.Cut(err.Error(), "\nrecovery: ")
-	if recovery != "git fetch origin 'refs/heads/main:refs/remotes/origin/main'" {
+	if recovery != "git fetch origin 'refs/heads/"+branch+":refs/remotes/origin/"+branch+"'" {
 		t.Fatal(recovery)
 	}
 	remote := filepath.Join(t.TempDir(), "remote.git")
 	s135Git(t, f, "clone", "--bare", "--no-hardlinks", f.Root, remote)
-	s135Git(t, f, "--git-dir="+remote, "update-ref", "refs/heads/main", base)
+	s135Git(t, f, "--git-dir="+remote, "update-ref", "refs/heads/"+branch, base)
 	s135Git(t, f, "remote", "add", "origin", remote)
 	_, err = f.Command("sh", "-c", recovery)
 	f.Must(err)
 	_, err = kernel.Brief(f.State(), f.Epic+".final.r1.lens")
 	f.Must(err)
+}
+
+func TestS135FinalBriefShallowRecovery(t *testing.T) {
+	f, base, _ := s135Final(t, 0, "feature\n")
+	clone := filepath.Join(t.TempDir(), "shallow")
+	s135Git(t, f, "update-ref", "refs/heads/main", base)
+	s135Git(t, f, "clone", "--depth", "1", "--no-single-branch", "file://"+filepath.ToSlash(f.Root), clone)
+	f.Root, f.SpecDir = clone, filepath.Join(clone, ".mindspec", "specs", f.SpecID)
+	s135Git(t, f, "symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/main")
+	s := f.State()
+	s.Root, s.SpecDir = f.Root, f.SpecDir
+	delete(s.Records[s.Epic].Metadata, "mindspec_fork_sha")
+	if got := s135Git(t, f, "rev-parse", "--is-shallow-repository"); got != "true" {
+		t.Fatal(got)
+	}
+	_, err := kernel.ReviewSlotBody(s, f.Epic+".final")
+	if err == nil || !strings.Contains(err.Error(), "history is shallow") {
+		t.Fatalf("wrong shallow refusal: %v", err)
+	}
+	_, recovery, _ := strings.Cut(err.Error(), "\nrecovery: ")
+	if recovery != "git fetch --unshallow origin" {
+		t.Fatal(recovery)
+	}
+	_, err = f.Command("sh", "-c", recovery)
+	f.Must(err)
+	body, err := kernel.ReviewSlotBody(s, f.Epic+".final")
+	f.Must(err)
+	briefContains(t, body, "Base: "+base, "+feature")
+}
+
+func TestS135FinalBriefUnrelatedRecovery(t *testing.T) {
+	f, base, subject := s135Final(t, 0, "feature\n")
+	s135Git(t, f, "switch", "--orphan", "unrelated")
+	s135Write(t, filepath.Join(f.Root, "unrelated.txt"), "other history\n")
+	orphan := s135Commit(t, f)
+	s135Git(t, f, "switch", "spec/"+f.SpecID)
+	s135Git(t, f, "update-ref", "refs/remotes/origin/main", orphan)
+	s := f.State()
+	delete(s.Records[s.Epic].Metadata, "mindspec_fork_sha")
+	_, err := kernel.ReviewSlotBody(s, f.Epic+".final")
+	if err == nil || !strings.Contains(err.Error(), "origin/main and subject "+subject+" share no history") {
+		t.Fatalf("wrong unrelated refusal: %v", err)
+	}
+	_, recovery, _ := strings.Cut(err.Error(), "\nrecovery: ")
+	if strings.Contains(recovery, "fetch") || !strings.Contains(recovery, "strict ancestor") {
+		t.Fatal(recovery)
+	}
+	s135ApplyForkRecovery(t, f, recovery, base)
+	body, err := kernel.ReviewSlotBody(f.State(), f.Epic+".final")
+	f.Must(err)
+	briefContains(t, body, "Base: "+base, "+feature")
+}
+
+func s135ApplyForkRecovery(t *testing.T, f *kerneltest.Fixture, recovery, base string) {
+	t.Helper()
+	_, command, _ := strings.Cut(recovery, "; run ")
+	want := "bd update '" + f.Epic + "' --set-metadata mindspec_fork_sha='<strict-ancestor-commit>'"
+	if command != want {
+		t.Fatalf("wrong fork command: %s", recovery)
+	}
+	command = strings.ReplaceAll(command, "<strict-ancestor-commit>", base)
+	_, value, _ := strings.Cut(command, "mindspec_fork_sha='")
+	// Apply the printed field and value to the isolated store, without a real CLI.
+	f.Must(f.Store.WriteMetadata(f.Epic, map[string]any{"mindspec_fork_sha": strings.TrimSuffix(value, "'")}))
 }
 func TestS135FinalBriefFallbackContainsSubject(t *testing.T) {
 	f, _, subject := s135Final(t, 0, "feature\n")
@@ -220,10 +291,7 @@ func TestS135FinalBriefRecovery(t *testing.T) {
 			t.Fatal(err)
 		}
 		if contains {
-			// This state needs the operator to select the original fork.
-			if recovery != "origin/main contains subject "+subject+". Select and record the original fork commit, which must be a strict ancestor of the subject" {
-				t.Fatal(recovery)
-			}
+			s135ApplyForkRecovery(t, f, recovery, base)
 		} else {
 			want := "bd update '" + f.Epic + "' --set-metadata mindspec_fork_sha='" + base + "'"
 			if recovery != want {
