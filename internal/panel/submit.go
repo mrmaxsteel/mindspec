@@ -138,7 +138,7 @@ func Submit(target SubmitTarget, data []byte, resolve SubmitResolver) (Submissio
 			return submitRefusal("invalid submission source", "select direct, launch or recover as the submission source")
 		}
 		if via == "direct" && effective.RunnerKind == "process" {
-			return submitRefusal("process slot requires mindspec panel launch or mindspec panel recover", "mindspec panel launch or mindspec panel recover")
+			return submitRefusal("process slot requires mindspec panel launch", "mindspec panel launch")
 		}
 		latest, err := LatestSubmissions(target.Dir, target.Round)
 		if err != nil {

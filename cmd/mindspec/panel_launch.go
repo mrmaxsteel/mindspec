@@ -93,8 +93,8 @@ func launchResolution(root string, reg panel.Registration, slotID string, replac
 	if runner.Kind != "process" {
 		return cfg, resolved, runner, checkoutFailure("slot uses a harness runner", "mindspec panel prompt "+shellQuoteTarget(reg.Slug())+" --slot "+shellQuoteTarget(slotID)+checkoutSpecFlag(reg))
 	}
-	if runner.ToolAttach != "codex" {
-		return cfg, resolved, runner, checkoutFailure("process runner has no tool attachment", "add tool_attach: codex for a codex runner, or change the runner to kind: harness")
+	if runner.ToolAttach != config.ProcessToolAttach() {
+		return cfg, resolved, runner, checkoutFailure("process runner has no tool attachment", fmt.Sprintf("add tool_attach: %s for a %s runner, or change the runner to kind: harness", config.ProcessToolAttach(), config.ProcessToolAttach()))
 	}
 	if err := panelLaunchSupported(); err != nil {
 		return cfg, resolved, runner, err
@@ -104,7 +104,7 @@ func launchResolution(root string, reg panel.Registration, slotID string, replac
 		if err != nil {
 			return cfg, resolved, runner, err
 		}
-		if sub := latest[slotID]; sub.Status == "final" && sub.Verdict != "VOID" {
+		if sub := latest[slotID]; sub.UsableFinal() {
 			return cfg, resolved, runner, checkoutFailure("slot already has a final submission", "mindspec panel launch "+shellQuoteTarget(reg.Slug())+" "+shellQuoteTarget(slotID)+" --replace"+checkoutSpecFlag(reg))
 		}
 	}
@@ -202,7 +202,7 @@ func checkProcessOrphans(root string, reg panel.Registration, layout panel.SlotL
 			if err != nil {
 				return err
 			}
-			if selected := latest[start.Slot]; selected.Seq > 0 && selected.Attempt == k {
+			if selected := latest[start.Slot]; selected.Seq > 0 && selected.UsableFinal() && selected.Attempt == k {
 				out.Status, out.Seq = "submitted", selected.Seq
 			}
 			if err := appendLaunchRecord(reg.Dir, out); err != nil {
@@ -363,7 +363,7 @@ func runPanelLaunch(cmd *cobra.Command, args []string) (runErr error) {
 				storedEnd = true
 			}
 		}
-		if selected.Seq > 0 && (selected.Attempt == in.Attempt || storedEnd) {
+		if selected.Seq > 0 && selected.UsableFinal() && (selected.Attempt == in.Attempt || storedEnd) {
 			status = "submitted"
 		} else if exit, err := panellaunch.ReadExit(dir); err == nil && exit.Code != 0 && panellaunch.Quota(dir, runner.QuotaSignals) {
 			status = "quota_wall"

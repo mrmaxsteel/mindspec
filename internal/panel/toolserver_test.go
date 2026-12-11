@@ -315,3 +315,93 @@ func TestS135TokenPayloadRefused(t *testing.T) {
 		}
 	}
 }
+
+func TestS135ToolServerDraftThenFinal(t *testing.T) {
+	for _, first := range []string{"draft", "VOID"} {
+		for _, verdict := range []string{"APPROVE", "REQUEST_CHANGES", "REJECT"} {
+			t.Run(first+"/"+verdict, func(t *testing.T) {
+				target, token, data, backend := toolFixture(t)
+				var final VerdictV2
+				if err := json.Unmarshal(data, &final); err != nil {
+					t.Fatal(err)
+				}
+				final.Verdict = verdict
+				if verdict == "REQUEST_CHANGES" {
+					final.ConcreteChangesRequired = []ChangeRequired{{Text: "Fix the check", Basis: "hypothesis"}}
+				}
+				draft := final
+				draft.Status = "draft"
+				if first == "VOID" {
+					draft.Status, draft.Verdict = "final", "VOID"
+					reason := "No verdict"
+					draft.VoidReason, draft.ConcreteChangesRequired = &reason, []ChangeRequired{}
+				}
+				draftData, err := json.Marshal(draft)
+				if err != nil {
+					t.Fatal(err)
+				}
+				finalData, err := json.Marshal(final)
+				if err != nil {
+					t.Fatal(err)
+				}
+				input := toolMessage(t, 1, map[string]any{"payload": json.RawMessage(draftData)})
+				input = append(input, toolMessage(t, 2, map[string]any{"payload": json.RawMessage(finalData)})...)
+				results := toolResults(t, ToolServer{Bound: &target, Token: token, Backend: backend}, input)
+				if len(results) != 2 {
+					t.Fatal("missing replies")
+				}
+				for i, r := range results {
+					if r.IsError {
+						t.Fatalf("call %d refused: %s", i+1, r.Content[0].Text)
+					}
+				}
+				latest, err := LatestSubmissions(target.Dir, 1)
+				if err != nil {
+					t.Fatal(err)
+				}
+				sub := latest[target.Slot]
+				if sub.Seq != 2 || sub.Status != "final" || sub.Verdict != verdict || sub.Attempt != target.Attempt {
+					t.Fatalf("final not stored: %+v", sub)
+				}
+				events, err := SlotAttempts(target.Dir, 1)
+				if err != nil {
+					t.Fatal(err)
+				}
+				slot := events[target.Slot]
+				if len(slot) != 2 || slot[1].Status != "submitted" || slot[1].Seq != 2 {
+					t.Fatalf("draft ended the attempt: %+v", slot)
+				}
+			})
+		}
+	}
+}
+
+func TestS135ToolServerFinalRefusesSecond(t *testing.T) {
+	for _, status := range []string{"draft", "final"} {
+		t.Run(status, func(t *testing.T) {
+			target, token, data, backend := toolFixture(t)
+			var next VerdictV2
+			if err := json.Unmarshal(data, &next); err != nil {
+				t.Fatal(err)
+			}
+			next.Status, next.Rationale = status, "A second result"
+			nextData, err := json.Marshal(next)
+			if err != nil {
+				t.Fatal(err)
+			}
+			input := toolMessage(t, 1, map[string]any{"payload": json.RawMessage(data)})
+			input = append(input, toolMessage(t, 2, map[string]any{"payload": json.RawMessage(nextData)})...)
+			results := toolResults(t, ToolServer{Bound: &target, Token: token, Backend: backend}, input)
+			if len(results) != 2 || results[0].IsError || !results[1].IsError || !strings.Contains(results[1].Content[0].Text, "attempt has ended") {
+				t.Fatalf("ended attempt accepted another call: %+v", results)
+			}
+			latest, err := LatestSubmissions(target.Dir, 1)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if latest[target.Slot].Seq != 1 {
+				t.Fatal("second call changed the result")
+			}
+		})
+	}
+}

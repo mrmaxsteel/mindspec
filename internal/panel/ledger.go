@@ -412,6 +412,11 @@ type SubmissionRecord struct {
 	HardBlock    bool   `json:"hard_block,omitempty"`
 }
 
+// UsableFinal reports whether the result can end a process attempt.
+func (s SubmissionRecord) UsableFinal() bool {
+	return s.Status == "final" && s.Verdict != "VOID"
+}
+
 type LaunchRecord struct {
 	Record        string `json:"record"`
 	Spec          string `json:"spec"`

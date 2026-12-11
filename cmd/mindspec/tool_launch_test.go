@@ -253,3 +253,40 @@ func testToolActorCommand(t *testing.T, payload string) string {
 	}
 	return shellQuoteTarget(exe) + " -test.run=^TestPanelToolActor$ -- --payload " + shellQuoteTarget(payload) + ` "$@"`
 }
+
+func TestS135LaunchDraftOnly(t *testing.T) {
+	testLaunchUnusableFinal(t, "draft", "APPROVE")
+}
+
+func TestS135LaunchVoidOnly(t *testing.T) {
+	testLaunchUnusableFinal(t, "final", "VOID")
+}
+
+func testLaunchUnusableFinal(t *testing.T, status, verdict string) {
+	t.Helper()
+	f := newLaunchFixture(t)
+	f.v.Status, f.v.Verdict = status, verdict
+	if verdict == "VOID" {
+		reason := "No verdict"
+		f.v.VoidReason = &reason
+	}
+	if _, err := panel.ParseVerdictV2(paneltest.Bytes(t, f.v)); err != nil {
+		t.Fatal(err)
+	}
+	f.runner(t, "", 0)
+	for attempt := 1; attempt <= 2; attempt++ {
+		out, err := runPanelVerbCmd("launch", "run", "R1")
+		recovery := "recovery: mindspec panel launch 'run' 'R1'"
+		if err == nil || !strings.Contains(err.Error(), "no result") || !strings.Contains(out, recovery) || strings.Contains(out, "--replace") {
+			t.Fatalf("unusable result needs a new attempt: err=%v output=%q", err, out)
+		}
+		events := f.events(t)
+		if len(events) != attempt*2 || events[len(events)-1].Attempt != attempt || events[len(events)-1].Status != "no_result" {
+			t.Fatalf("unusable result ended as submitted: %+v", events)
+		}
+		sub := f.latest(t)
+		if sub.Seq == 0 || sub.Status != status || sub.Verdict != verdict {
+			t.Fatalf("payload was not stored: %+v", sub)
+		}
+	}
+}

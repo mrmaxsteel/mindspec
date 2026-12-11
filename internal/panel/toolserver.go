@@ -13,7 +13,7 @@ import (
 	"github.com/mrmaxsteel/mindspec/internal/termsafe"
 )
 
-const ToolTokenVariable = "MINDSPEC_TOOL_TOKEN"
+const ToolTokenVariable = "MINDSPEC_TOOL_TOKEN" //nolint:gosec // G101: names an environment variable, not a credential
 const SubmitTool = "mindspec_submit"
 const MissingToolTokenFile = "tool-token-missing"
 
@@ -76,7 +76,7 @@ func (b SlotToolBackend) SubmitSlot(t ToolTarget, token string, payload json.Raw
 		return refuse("payload must not contain the submission credential")
 	}
 	selected, err := Submit(SubmitTarget{Dir: t.Dir, Spec: t.Spec, Panel: t.Panel, Slot: t.Slot, Round: t.Round, Via: "launch", Attempt: t.Attempt}, payload, b.Resolve)
-	if err != nil {
+	if err != nil || !selected.UsableFinal() {
 		return selected, err
 	}
 	// The attempt owns this result even when Submit reuses identical bytes.

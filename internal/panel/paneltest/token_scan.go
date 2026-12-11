@@ -17,7 +17,7 @@ func tokenFiles(token string, roots ...string) (hits []string, scanned int, err 
 			if !entry.Type().IsRegular() {
 				return nil
 			}
-			raw, readErr := os.ReadFile(path)
+			raw, readErr := os.ReadFile(path) // #nosec G122 -- This test scan reads same-user fixtures, not an access boundary.
 			if readErr != nil {
 				return readErr
 			}

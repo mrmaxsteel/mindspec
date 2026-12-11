@@ -509,7 +509,7 @@ func TestPanelSubmit_CoreRefusals(t *testing.T) {
 			wantRecovery := ""
 			switch name {
 			case "process":
-				wantRecovery = "recovery: mindspec panel launch or mindspec panel recover"
+				wantRecovery = "recovery: mindspec panel launch"
 				resolve = func(p Panel, s RosterSlot) (SubmitResolution, error) {
 					return SubmitResolution{Family: s.Family, Model: s.Model, RunnerKind: "process", RunnerSource: "default"}, nil
 				}

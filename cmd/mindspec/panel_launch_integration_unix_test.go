@@ -395,10 +395,10 @@ func TestPanelLaunch_DraftAndVoid(t *testing.T) {
 				f.v.VoidReason = &reason
 			}
 			f.runner(t, "", 0)
-			if _, e := f.run(t, false); e != nil {
-				t.Fatal(e)
+			if _, e := f.run(t, false); e == nil || !strings.Contains(e.Error(), "no result") {
+				t.Fatalf("unusable result accepted: %v", e)
 			}
-			f.status(t, kind)
+			f.status(t, "no_result")
 		})
 	}
 }
@@ -435,13 +435,13 @@ func TestPanelLaunch_IdenticalResubmit(t *testing.T) {
 			}
 			f.runner(t, "", 0)
 			for i := 0; i < 2; i++ {
-				if _, err := f.run(t, false); err != nil {
-					t.Fatal(err)
+				if _, err := f.run(t, false); err == nil || !strings.Contains(err.Error(), "no result") {
+					t.Fatalf("unusable result accepted: %v", err)
 				}
-				f.status(t, kind)
+				f.status(t, "no_result")
 			}
-			if f.latest(t).Seq != 1 || f.events(t)[3].Seq != 1 || f.events(t)[3].Attempt != 2 || f.events(t)[3].Status != "submitted" {
-				t.Fatal("identical result did not close the new attempt")
+			if f.latest(t).Seq != 1 || f.events(t)[3].Seq != 0 || f.events(t)[3].Attempt != 2 || f.events(t)[3].Status != "no_result" {
+				t.Fatal("identical unusable result did not end the new attempt with no result")
 			}
 		})
 	}
@@ -452,8 +452,10 @@ func TestPanelLaunch_VoidRetry(t *testing.T) {
 	r := "blocked"
 	f.v.VoidReason = &r
 	f.runner(t, "", 0)
-	_, _ = f.run(t, false)
-	f.status(t, "void")
+	if _, err := f.run(t, false); err == nil {
+		t.Fatal("VOID result accepted as final")
+	}
+	f.status(t, "no_result")
 	f.v.Verdict = "APPROVE"
 	f.v.VoidReason = nil
 	f.runner(t, "", 0)

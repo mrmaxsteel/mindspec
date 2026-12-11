@@ -139,8 +139,8 @@ func validatePanelConfig(c *Config) error {
 		if r.present["output"] || r.Output != "" {
 			c.Warnings = append(c.Warnings, fmt.Sprintf("runner %q: output is ignored", r.Family))
 		}
-		if r.ToolAttach != "" && r.ToolAttach != "codex" {
-			return fail("tool_attach must be codex")
+		if r.ToolAttach != "" && r.ToolAttach != ProcessToolAttach() {
+			return fail("tool_attach must be " + ProcessToolAttach())
 		}
 		switch r.Kind {
 		case "harness":

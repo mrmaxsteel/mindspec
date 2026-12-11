@@ -1,4 +1,4 @@
 - {name: claude, command: claude}
-- {name: codex, command: codex}
+- {name: codex, command: codex, tool_attach: true}
 - {name: copilot, command: copilot}
 - {name: gemini, command: gemini}

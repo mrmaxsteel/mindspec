@@ -11,7 +11,7 @@ import (
 )
 
 var toolServerCmd = &cobra.Command{
-	Use: "tool-server", Short: "Serve the result submission tool over stdio",
+	Use: "tool-server", Short: "Run the result submission tool over stdio",
 	Args: cobra.NoArgs, SilenceUsage: true,
 	RunE: func(cmd *cobra.Command, args []string) error {
 		root, _ := cmd.Flags().GetString("root")
