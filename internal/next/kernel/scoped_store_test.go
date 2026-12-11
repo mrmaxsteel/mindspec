@@ -160,7 +160,7 @@ func TestS135LockScope(t *testing.T) {
 				if event == "git" {
 					gits++
 				}
-				if held && event != "bd:show" && event != "bd:update" && event != "bd:create" && event != "bd:dep" && event != "token-check" {
+				if held && event != "bd:key-read" && event != "bd:show" && event != "bd:update" && event != "bd:create" && event != "bd:dep" && event != "token-check" {
 					t.Errorf("%s ran with lock held", event)
 				}
 				if event == "bd:update" || event == "bd:create" || event == "bd:dep" {
@@ -352,6 +352,61 @@ func TestS135ConcurrentCreate(t *testing.T) {
 			_, err = f.Store.Create(c)
 			f.Must(err)
 		})
+	}
+}
+
+func TestS135ConcurrentCreatePartialWrite(t *testing.T) {
+	f := kerneltest.Enrolled(t, kerneltest.WithFake(false))
+	id := f.Items[0] + ".impl.a1"
+	tuple, err := kernelid.Parse(id)
+	f.Must(err)
+	c := kernel.CreateRecord{ID: id, Parent: f.Items[0], Type: "step", Title: "implement", Tuple: tuple}
+	// A failed child create can leave its parent marker in the store.
+	f.Must(f.Store.WriteMetadata(c.Parent, kernel.Metadata("mindspec_children", map[string]bool{id: true})))
+	stage := func() *kernel.Store {
+		s := kernel.NewStore(f.Root, f.Epic, f.Fake.Run)
+		s.Spec = f.SpecID
+		staged, err := s.Stage()
+		f.Must(err)
+		_, err = staged.Create(c)
+		f.Must(err)
+		return staged
+	}
+	a, b := stage(), stage()
+	f.Must(a.Commit())
+	secondErr := b.Commit()
+	matches := 0
+	for _, r := range f.Fake.Records {
+		if r.Key() == id {
+			matches++
+		}
+	}
+	if matches != 1 {
+		t.Fatalf("duplicate computed identity: records=%d second error=%v", matches, secondErr)
+	}
+	if secondErr != nil && !strings.Contains(secondErr.Error(), "recovery: rerun") {
+		t.Fatalf("stale create has no recovery: %v", secondErr)
+	}
+}
+
+func TestS135CreateIdentityLabels(t *testing.T) {
+	f := kerneltest.Enrolled(t, kerneltest.WithFake(false))
+	gate := f.Items[0] + ".review"
+	child := f.Create(gate+".r1.lens", gate)
+	parent, err := f.Store.Lookup(gate)
+	f.Must(err)
+	for _, label := range child.Labels {
+		if label == "mindspec-key:"+gate {
+			t.Fatal("child inherited parent identity")
+		}
+	}
+	f.Fake.Records["other-1"] = kernel.Record{ID: "other-1", Labels: []string{"spec:other", "mindspec-key:" + gate}}
+	out, err := f.Fake.Run("list", "--label", "spec:"+f.SpecID, "--label", "mindspec-key:"+gate, "--all", "--json", "-n", "0")
+	f.Must(err)
+	var rows []kernel.Record
+	f.Must(json.Unmarshal(out, &rows))
+	if len(rows) != 1 || rows[0].ID != parent.ID {
+		t.Fatalf("identity read returned unrelated records: %+v", rows)
 	}
 }
 

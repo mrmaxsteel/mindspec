@@ -90,7 +90,7 @@ func TestS134Store_IDModesAndOwnership(t *testing.T) {
 					parent = work + ".review"
 				}
 				r := f.Create(id, parent)
-				if r.Title != "[mindspec] "+mustTuple(t, id).Kind || !reflect.DeepEqual(r.Labels, []string{"mindspec", "spec:" + f.SpecID}) {
+				if r.Title != "[mindspec] "+mustTuple(t, id).Kind || !reflect.DeepEqual(r.Labels, []string{"mindspec", "spec:" + f.SpecID, "mindspec-key:" + id}) {
 					t.Fatalf("unmarked create: %+v", r)
 				}
 				if f.ID(id) != r.ID {
@@ -197,6 +197,9 @@ func TestS134Store_CAS(t *testing.T) {
 	if after := kerneltest.Snapshot(t, f); after != before || writes != 1 {
 		t.Fatalf("mismatch wrote or retried: %d", writes)
 	}
+	// Snapshot ends the previous read pass. Load this pass before the retry hook.
+	_, err := f.Store.All()
+	f.Must(err)
 	for _, failures := range []int{1, 2} {
 		calls := 0
 		reads := 0

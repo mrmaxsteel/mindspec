@@ -178,14 +178,23 @@ func s135CheckTrace(t *testing.T, f *kerneltest.Fixture, tr *s135Trace, receipt 
 	listed := false
 	writes, last := 0, -1
 	writeIDs := map[int]map[string]bool{}
+	createKeys := map[int]map[string]bool{}
 	checked := map[int]map[string]bool{}
 	for i, args := range f.Fake.Calls {
 		p := tr.pass[i]
 		if writeIDs[p] == nil {
 			writeIDs[p] = map[string]bool{}
+			createKeys[p] = map[string]bool{}
 			checked[p] = map[string]bool{}
 		}
 		if kerneltest.IsWrite(args) {
+			if args[0] == "create" {
+				key, _ := f.Fake.MetadataWrites[i][kernel.KeyID].(string)
+				if key == "" {
+					t.Fatalf("create has no computed identity: %v", args)
+				}
+				createKeys[p][key] = true
+			}
 			if args[0] == "dep" {
 				writeIDs[p][args[2]] = true
 			} else if args[0] != "create" {
@@ -196,6 +205,21 @@ func s135CheckTrace(t *testing.T, f *kerneltest.Fixture, tr *s135Trace, receipt 
 	for i, args := range f.Fake.Calls {
 		t.Logf("bd %s", strings.Join(args, " "))
 		if args[0] == "list" {
+			if len(args) == 9 && args[3] == "--label" && strings.HasPrefix(args[4], "mindspec-key:") {
+				key := strings.TrimPrefix(args[4], "mindspec-key:")
+				want := []string{"list", "--label", "spec:" + f.SpecID, "--label", "mindspec-key:" + key, "--all", "--json", "-n", "0"}
+				p := tr.pass[i]
+				if !reflect.DeepEqual(args, want) || !tr.locked[i] || !createKeys[p][key] || checked[p][key] {
+					t.Fatalf("invalid create identity read: %v", args)
+				}
+				checked[p][key] = true
+				for _, id := range f.Fake.ReadIDs[i] {
+					if !writeIDs[p][id] {
+						t.Fatalf("create read unrelated record: %s", id)
+					}
+				}
+				continue
+			}
 			if !reflect.DeepEqual(args, []string{"list", "--label", "spec:" + f.SpecID, "--all", "--json", "-n", "0"}) {
 				t.Fatalf("unscoped list: %v", args)
 			}
@@ -513,8 +537,16 @@ func TestS135CreateLabels(t *testing.T) {
 				t.Fatalf("%s %v", out, err)
 			}
 			for _, c := range f.Fake.Calls {
-				if c[0] == "create" && !slices.Contains(c, "mindspec,spec:"+f.SpecID) {
-					t.Fatal(c)
+				if c[0] == "create" {
+					var labels []string
+					for i, arg := range c {
+						if arg == "--labels" && i+1 < len(c) {
+							labels = strings.Split(c[i+1], ",")
+						}
+					}
+					if !slices.Contains(labels, "mindspec") || !slices.Contains(labels, "spec:"+f.SpecID) {
+						t.Fatal(c)
+					}
 				}
 			}
 			for _, r := range f.Fake.Records {
@@ -572,7 +604,7 @@ func TestS135LockScope(t *testing.T) {
 		writes := 0
 		restore := phase.SetOperationHookForTest(func(event string, held bool) {
 			seen[event]++
-			if held && event != "bd:show" && event != "bd:create" && event != "bd:update" && event != "bd:dep" && event != "token-check" {
+			if held && event != "bd:key-read" && event != "bd:show" && event != "bd:create" && event != "bd:update" && event != "bd:dep" && event != "token-check" {
 				t.Errorf("%s ran under phase lock", event)
 			}
 			if event == "bd:create" || event == "bd:update" || event == "bd:dep" {

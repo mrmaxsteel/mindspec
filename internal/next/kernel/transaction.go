@@ -69,7 +69,7 @@ func (w stagedWrite) apply(dst *Store) error {
 	case "panel":
 		return applyWrite(dst, Write{Kind: "panel", Panel: w.Panel})
 	case "create":
-		_, err := dst.create(*w.Create, false)
+		_, err := dst.create(*w.Create)
 		return err
 	case "metadata":
 		if len(w.Metadata) == 0 {
@@ -289,7 +289,7 @@ func (s *Store) commitPlan(plan pendingSubmission, initial map[string]any) error
 		}
 		for _, w := range plan.Writes {
 			err := w.apply(s)
-			if errors.Is(err, ErrCASMismatch) {
+			if errors.Is(err, ErrCASMismatch) && w.Kind != "create" {
 				// Retry the same guarded write. Do not adopt a changed input.
 				err = w.apply(s)
 			}

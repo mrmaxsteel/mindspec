@@ -83,9 +83,12 @@ func (f *FakeBD) Run(args ...string) ([]byte, error) {
 	switch args[0] {
 	case "list":
 		records := []kernel.Record{}
+	recordsLoop:
 		for _, r := range f.Records {
-			if label := value("--label"); label != "" && !slices.Contains(r.Labels, label) {
-				continue
+			for i, arg := range args {
+				if arg == "--label" && i+1 < len(args) && !slices.Contains(r.Labels, args[i+1]) {
+					continue recordsLoop
+				}
 			}
 			if p := value("--parent"); p != "" && r.Parent != p {
 				continue

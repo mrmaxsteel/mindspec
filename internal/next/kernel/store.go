@@ -80,7 +80,14 @@ func NewStore(root, epic string, run Runner) *Store {
 		run = func(args ...string) ([]byte, error) { return bead.RunBDAt(root, args...) }
 	}
 	invoke := run
-	run = func(args ...string) ([]byte, error) { phase.ObserveOperation("bd:" + args[0]); return invoke(args...) }
+	run = func(args ...string) ([]byte, error) {
+		event := "bd:" + args[0]
+		if args[0] == "list" && len(args) == 9 && args[3] == "--label" && strings.HasPrefix(args[4], identityLabelPrefix) {
+			event = "bd:key-read"
+		}
+		phase.ObserveOperation(event)
+		return invoke(args...)
+	}
 	return &Store{Root: root, Epic: epic, Run: run, NativeIDs: NativeIDs}
 }
 
@@ -169,7 +176,7 @@ func validRecordID(id string) error {
 	return nil
 }
 
-// ResetIndex starts a new command read. Tests use it after direct store changes.
+// ResetIndex starts a new read pass after external store changes.
 func (s *Store) ResetIndex() { s.loaded = false; s.index = nil; s.keyed = nil }
 
 // Remember adds a record returned by a command-owned write to the index.
@@ -468,9 +475,9 @@ func markedTitle(title string) string {
 }
 
 // Create creates or reuses one computed identity and never adopts a collision.
-func (s *Store) Create(c CreateRecord) (*Record, error) { return s.create(c, true) }
+func (s *Store) Create(c CreateRecord) (*Record, error) { return s.create(c) }
 
-func (s *Store) create(c CreateRecord, reserve bool) (*Record, error) {
+func (s *Store) create(c CreateRecord) (*Record, error) {
 	t, err := kernelid.Parse(c.ID)
 	if err != nil || t != c.Tuple || t.Epic != s.Epic {
 		return nil, fmt.Errorf("create needs a matching kernel tuple")
@@ -500,32 +507,24 @@ func (s *Store) create(c CreateRecord, reserve bool) (*Record, error) {
 	if err != nil {
 		return nil, err
 	}
-	if reserve {
-		// The parent is a write target for each new child identity.
-		children, _, err := Decode[map[string]bool](parent.Metadata, "mindspec_children")
-		if err != nil {
-			return nil, err
-		}
-		if children == nil {
-			children = map[string]bool{}
-		}
-		children[c.ID] = true
-		if err := s.WriteMetadata(parent.Key(), Metadata("mindspec_children", children)); err != nil {
-			return nil, err
-		}
-	}
 	if s.stage != nil {
 		s.stage.writes = append(s.stage.writes, stagedWrite{Kind: "create", Create: &c})
-		r := Record{ID: c.ID, Parent: parent.ID, Title: markedTitle(c.Title), Type: c.Type, Status: "open", Labels: []string{"mindspec", "spec:" + s.Spec}, Metadata: metadata}
+		r := Record{ID: c.ID, Parent: parent.ID, Title: markedTitle(c.Title), Type: c.Type, Status: "open", Labels: []string{"mindspec", "spec:" + s.Spec, identityLabelPrefix + c.ID}, Metadata: metadata}
 		s.put(r)
 		return &r, nil
 	}
+	// A prepared snapshot cannot prove absence at commit time. The caller holds
+	// the phase lock; read only the identity this create will write.
+	if err := s.checkCreateAbsent(c.ID); err != nil {
+		return nil, err
+	}
+
 	arg, cleanup, err := s.metadataArg(c.ID, metadata)
 	if err != nil {
 		return nil, err
 	}
 	defer cleanup()
-	args := []string{"create", markedTitle(c.Title), "--type", c.Type, "--parent", parent.ID, "--labels", "mindspec,spec:" + s.Spec, "--metadata", arg, "--json"}
+	args := []string{"create", markedTitle(c.Title), "--type", c.Type, "--parent", parent.ID, "--labels", "mindspec,spec:" + s.Spec + "," + identityLabelPrefix + c.ID, "--no-inherit-labels", "--metadata", arg, "--json"}
 	if s.NativeIDs {
 		args = append(args, "--id", c.ID)
 	}
@@ -542,4 +541,21 @@ func (s *Store) create(c CreateRecord, reserve bool) (*Record, error) {
 	}
 	s.put(record)
 	return &record, nil
+}
+
+const identityLabelPrefix = "mindspec-key:"
+
+func (s *Store) checkCreateAbsent(key string) error {
+	out, err := s.Run("list", "--label", "spec:"+s.Spec, "--label", identityLabelPrefix+key, "--all", "--json", "-n", "0")
+	if err != nil {
+		return err
+	}
+	var rows []Record
+	if err := json.Unmarshal(out, &rows); err != nil {
+		return err
+	}
+	if len(rows) != 0 {
+		return fmt.Errorf("create identity changed before the write: %w\nrecovery: rerun the same command", ErrCASMismatch)
+	}
+	return nil
 }

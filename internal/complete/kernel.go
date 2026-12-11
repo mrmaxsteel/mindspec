@@ -6,7 +6,6 @@ import (
 
 	"github.com/mrmaxsteel/mindspec/internal/idvalidate/idrender"
 	"github.com/mrmaxsteel/mindspec/internal/next/kernel"
-	"github.com/mrmaxsteel/mindspec/internal/phase"
 	"github.com/mrmaxsteel/mindspec/internal/workspace"
 )
 
@@ -91,16 +90,13 @@ func prepareKernelComplete(s kernel.State, item string, apply bool) (kernel.Stat
 }
 
 func finishKernelComplete(s kernel.State, item string) error {
+	// The executor and the completion writer can change the store.
+	s.Store.ResetIndex()
 	current, err := kernel.ReadState(s.Store, s.SpecID, s.SpecDir)
 	if err != nil {
 		return err
 	}
 	if err := errors.Join(kernel.CheckHalt(current), kernel.CheckWorkItem(current, item), kernel.CheckPassedGate(current, kernel.GateBase(item))); err != nil {
-		return err
-	}
-	// The completion writer closes and annotates the item outside the kernel.
-	// Import its result before preparing the final completion write pass.
-	if err := phase.WithPhaseLock(s.Root, func() error { return s.Store.RefreshWritten(item) }); err != nil {
 		return err
 	}
 	return kernel.WithWritePlan(s, func(prepared kernel.State) error {
@@ -137,6 +133,8 @@ func finishKernelComplete(s kernel.State, item string) error {
 }
 
 func recheckKernelComplete(s kernel.State, item string) error {
+	// Preflight work can outlive this command's initial store snapshot.
+	s.Store.ResetIndex()
 	return kernel.WithWritePlan(s, func(prepared kernel.State) error {
 		s = prepared
 		fresh, err := kernel.ReadState(s.Store, s.SpecID, s.SpecDir)

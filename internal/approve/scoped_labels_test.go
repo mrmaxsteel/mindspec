@@ -111,7 +111,13 @@ func TestS135CreateLabels(t *testing.T) {
 	for _, args := range f.Fake.Calls {
 		if args[0] == "create" {
 			creates++
-			if !slices.Contains(args, "mindspec,spec:"+f.SpecID) {
+			var labels []string
+			for i, arg := range args {
+				if arg == "--labels" && i+1 < len(args) {
+					labels = strings.Split(args[i+1], ",")
+				}
+			}
+			if !slices.Contains(labels, "mindspec") || !slices.Contains(labels, "spec:"+f.SpecID) {
 				t.Fatal(args)
 			}
 		}
