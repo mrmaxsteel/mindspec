@@ -6,8 +6,11 @@ import (
 	"errors"
 	"fmt"
 	"maps"
+	"os"
+	"path/filepath"
 	"sort"
 
+	"github.com/mrmaxsteel/mindspec/internal/panel"
 	"github.com/mrmaxsteel/mindspec/internal/phase"
 )
 
@@ -282,12 +285,20 @@ func (s *Store) commitPlan(plan pendingSubmission, initial map[string]any) error
 			}
 			return fmt.Errorf("store changed before the write: %w\nrecovery: rerun the same command", err)
 		}
-		// Publish panel evidence before the tracker changes. A publication failure
-		// must not leave a pending submission, record or closing pin in the store.
+		// Refuse invalid or read-only panel destinations before tracker writes.
 		for _, w := range plan.Writes {
-			if w.Kind == "panel" {
-				if err := w.apply(s); err != nil {
-					return err
+			if w.Kind != "panel" || w.Panel == nil {
+				continue
+			}
+			if err := panel.CheckRecords(w.Panel.Dir, w.Panel.Records...); err != nil {
+				return pathFailure(err, "cannot append verify dispositions: ", "restore the panel ledger, then retry submit")
+			}
+			for _, target := range []string{filepath.Join(w.Panel.Dir, "dispositions.jsonl"), w.Panel.Dir} {
+				if info, err := os.Stat(target); err == nil && info.Mode().Perm()&0222 == 0 {
+					if target == w.Panel.Dir {
+						return pathFailure(os.ErrPermission, "cannot write verify panel snapshot: ", "restore the panel directory, then retry submit")
+					}
+					return pathFailure(os.ErrPermission, "cannot append verify dispositions: ", "restore the panel ledger, then retry submit")
 				}
 			}
 		}
@@ -297,9 +308,6 @@ func (s *Store) commitPlan(plan pendingSubmission, initial map[string]any) error
 			}
 		}
 		for _, w := range plan.Writes {
-			if w.Kind == "panel" {
-				continue
-			}
 			err := w.apply(s)
 			if errors.Is(err, ErrCASMismatch) && w.Kind != "create" {
 				// Retry the same guarded write. Do not adopt a changed input.

@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"os"
 	"path/filepath"
 	"reflect"
 	"strings"
@@ -13,6 +14,7 @@ import (
 	"github.com/mrmaxsteel/mindspec/internal/next/kernel"
 	"github.com/mrmaxsteel/mindspec/internal/next/kernel/kernelid"
 	"github.com/mrmaxsteel/mindspec/internal/next/kernel/kerneltest"
+	"github.com/mrmaxsteel/mindspec/internal/panel"
 	"github.com/mrmaxsteel/mindspec/internal/phase"
 )
 
@@ -96,6 +98,7 @@ func s135Restore(t *testing.T, f *kerneltest.Fixture, data []byte) {
 }
 
 func s135FailureCase(t *testing.T, receiptOnly bool) {
+	t.Run("verify", func(t *testing.T) { s135VerifyFailureCase(t, receiptOnly) })
 	f, id, deps := actorFixture(t)
 	lease := leaseActor(t, f, id, deps)
 	commit := actorCommit(t, f, "proof.json", "{}", "bead/"+f.Items[0])
@@ -143,6 +146,166 @@ func s135FailureCase(t *testing.T, receiptOnly bool) {
 		})
 	}
 }
+
+// Verify publishes both event kinds and must retain one receipt time on retry.
+func s135VerifyFailureCase(t *testing.T, receiptOnly bool) {
+	f := reducerFixture(t)
+	gate := f.Items[0] + ".review"
+	refusedPanel(t, f, gate, "review", 1, panel.VerdictRequestChanges)
+	reduce(t, f, true)
+	id, v := verifyRecord(t, f, gate, 0)
+	if len(v.Returns) < 2 {
+		t.Fatal("verify needs refutations and a deferral")
+	}
+	findings, _, err := kernel.Decode[[]kernel.Finding](record(t, f, id).Metadata, kernel.KeyFindings)
+	f.Must(err)
+	v.Returns[0].Return, v.Returns[0].Target = "deferred", "follow-up"
+	v.Returns[0].Ground, v.Returns[0].Evidence = "", ""
+	fake := t.TempDir()
+	data, err := json.Marshal([]any{map[string]any{"id": "follow-up", "status": "open", "description": findings[0].Text,
+		"dependencies": []map[string]string{{"id": f.Epic, "dependency_type": "discovered-from"}}}})
+	f.Must(err)
+	f.Must(os.WriteFile(filepath.Join(fake, "follow-up.json"), data, 0600))
+	t.Setenv("S135_FOLLOW_UP", filepath.Join(fake, "follow-up.json"))
+	f.Must(os.WriteFile(filepath.Join(fake, "bd"), []byte("#!/bin/sh\nif [ \"$1\" != show ] || [ \"$2\" != follow-up ]; then exit 1; fi\ncat \"$S135_FOLLOW_UP\"\n"), 0700))
+	t.Setenv("PATH", fake+string(os.PathListSeparator)+os.Getenv("PATH"))
+	lease, err := kernel.Lease(f.State(), kernel.LeaseOptions{Step: id}, kernel.LeaseDeps{})
+	f.Must(err)
+	dir := filepath.Join(f.SpecDir, "reviews", "review")
+	paths := []string{filepath.Join(dir, "dispositions.jsonl"), filepath.Join(dir, panel.FileName)}
+	initial := s135Snapshot(t, f)
+	files := make([][]byte, len(paths))
+	for i, path := range paths {
+		files[i], err = os.ReadFile(path)
+		f.Must(err)
+	}
+	restore := func() {
+		f.Must(os.Chmod(dir, 0700))
+		f.Must(os.Chmod(paths[0], 0600))
+		for i, path := range paths {
+			f.Must(os.WriteFile(path, files[i], 0600))
+		}
+		s135Restore(t, f, initial)
+	}
+	f.Fake.Writes = 0
+	_, err = submitVerify(t, f, v, lease, nil)
+	f.Must(err)
+	count := f.Fake.Writes
+	// Each tracker write, ledger append and snapshot publication fails in turn.
+	for fail := 1; fail <= count+2; fail++ {
+		if receiptOnly != (fail == count) {
+			continue
+		}
+		name := fmt.Sprintf("write-%d", fail)
+		if fail > count {
+			name = []string{"ledger", "snapshot"}[fail-count-1]
+		}
+		t.Run(name, func(t *testing.T) {
+			restore()
+			at := fixedTime
+			if fail == 1 {
+				at = at.Add(time.Second)
+			}
+			kerneltest.SetClock(t, at)
+			_, err := submitVerify(t, f, v, lease, nil)
+			f.Must(err)
+			want := s135Snapshot(t, f)
+			expected := make([][]byte, len(paths))
+			for i, path := range paths {
+				expected[i], err = os.ReadFile(path)
+				f.Must(err)
+			}
+			restore()
+			kerneltest.SetClock(t, fixedTime)
+			f.Fake.FailWrite = fail
+			if fail > count {
+				f.Fake.FailWrite = 0
+				undo := panel.SetDispositionLockHookForTest(func(event string, held bool) {
+					if event == "store-write" && held {
+						if fail == count+1 {
+							f.Must(os.Chmod(paths[0], 0400))
+						} else {
+							f.Must(os.Chmod(dir, 0500))
+						}
+					}
+				})
+				defer undo()
+			}
+			_, err = submitVerify(t, f, v, lease, nil)
+			if err == nil {
+				t.Fatal("injected write did not fail")
+			}
+			if record(t, f, id).Metadata[kernel.KeyClose] != nil {
+				t.Fatal("failed command stored a receipt")
+			}
+			// Stop the publication fault before the same evidence is retried.
+			undo := panel.SetDispositionLockHookForTest(nil)
+			defer undo()
+			f.Must(os.Chmod(dir, 0700))
+			f.Must(os.Chmod(paths[0], 0600))
+			f.Fake.FailWrite = 0
+			kerneltest.SetClock(t, fixedTime.Add(time.Second))
+			f.Store.ResetIndex()
+			_, err = submitVerify(t, f, v, lease, nil)
+			f.Must(err)
+			receipt, _, err := kernel.Decode[kernel.Receipt](record(t, f, id).Metadata, kernel.KeyClose)
+			f.Must(err)
+			res, err := panel.Tally(dir)
+			f.Must(err)
+			if len(res.Panel.Refutations) != len(v.Returns)-1 || len(res.Panel.Deferrals) != 1 {
+				t.Fatalf("snapshot counts: refutations=%d deferrals=%d", len(res.Panel.Refutations), len(res.Panel.Deferrals))
+			}
+			for _, ref := range res.Panel.Refutations {
+				if ref.CreatedAt != receipt.At {
+					t.Error("refutation time differs from receipt")
+				}
+			}
+			for _, def := range res.Panel.Deferrals {
+				if def.CreatedAt != receipt.At {
+					t.Error("deferral time differs from receipt")
+				}
+			}
+			lines, err := panel.ReadLedger(dir)
+			f.Must(err)
+			events := map[string]int{}
+			for _, line := range lines {
+				var event map[string]any
+				f.Must(json.Unmarshal(line, &event))
+				if event["verify_step"] == id {
+					kind := event["record"].(string)
+					events[kind]++
+					if event["created_at"] != receipt.At {
+						t.Errorf("ledger %s time differs from receipt", kind)
+					}
+				}
+			}
+			if events[panel.RecordRefutation] != len(v.Returns)-1 || events[panel.RecordDeferral] != 1 {
+				t.Fatalf("ledger counts: %v", events)
+			}
+			if string(s135Snapshot(t, f)) != string(want) {
+				t.Error("resumed store differs from clean run")
+			}
+			for i, path := range paths {
+				got, err := os.ReadFile(path)
+				f.Must(err)
+				if i == 0 {
+					// Ledger JSON field order can change through stored continuations.
+					normalize := func(data []byte) any {
+						var rows any
+						f.Must(json.Unmarshal([]byte("["+strings.ReplaceAll(strings.TrimSpace(string(data)), "\n", ",")+"]"), &rows))
+						return rows
+					}
+					if !reflect.DeepEqual(normalize(got), normalize(expected[i])) {
+						t.Error("resumed ledger differs from clean run")
+					}
+				} else if string(got) != string(expected[i]) {
+					t.Error("resumed snapshot differs from clean run")
+				}
+			}
+		})
+	}
+}
+
 func TestS135ResumeAfterWriteFailure(t *testing.T) { s135FailureCase(t, false) }
 func TestS135ReceiptWriteFailure(t *testing.T)     { s135FailureCase(t, true) }
 
