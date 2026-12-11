@@ -159,6 +159,19 @@ func TestS135RequirementsForeignPath(t *testing.T) {
 	}
 }
 
+func TestS135RequirementsIDGate(t *testing.T) {
+	root := t.TempDir()
+	design := RequirementsDesign(filepath.Join(root, ".mindspec/specs/099-test"), "text")
+	for _, read := range []func() (string, error){
+		func() (string, error) { return RequirementsAtTip(root, "bad;id", ".mindspec/specs/099-test/spec.md") },
+		func() (string, error) { return ResolveRequirements(root, "bad;id", design) },
+	} {
+		if _, err := read(); err == nil || !strings.Contains(err.Error(), "invalid spec ID") {
+			t.Fatalf("invalid ID did not fail validation: %v", err)
+		}
+	}
+}
+
 func TestS135RequirementsRepairAllReferences(t *testing.T) {
 	const path = ".mindspec/docs/specs/099-test/spec.md"
 	root := buildFixtureRepo(t, []fixtureFile{{rel: path, body: "## Requirements\nOwn text\n"}})

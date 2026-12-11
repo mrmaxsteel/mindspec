@@ -11,6 +11,8 @@ import (
 	"strings"
 	"time"
 
+	"github.com/mrmaxsteel/mindspec/internal/idvalidate"
+	"github.com/mrmaxsteel/mindspec/internal/idvalidate/idrender"
 	"github.com/mrmaxsteel/mindspec/internal/termsafe"
 	"github.com/mrmaxsteel/mindspec/internal/workspace"
 )
@@ -45,6 +47,9 @@ func requirementsPath(specDir string) string {
 
 // RequirementsAtTip reads the section from the spec branch, not the worktree.
 func RequirementsAtTip(root, specID, path string) (string, error) {
+	if err := idvalidate.SpecID(specID); err != nil {
+		return "", err
+	}
 	branch, err := workspace.SpecBranch(specID)
 	if err != nil {
 		return "", err
@@ -101,7 +106,7 @@ func ResolveRequirements(root, specID, design string) (string, error) {
 }
 
 func requirementsDigestFailure(specID string) error {
-	return termsafe.NewFailure("requirements digest does not match the spec branch", "mindspec repair requirements-digest "+specID)
+	return termsafe.NewFailure("requirements digest does not match the spec branch", "mindspec repair requirements-digest "+idrender.Spec(specID))
 }
 
 // RefreshRequirementsDesign removes all references and writes the current one.

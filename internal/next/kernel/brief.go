@@ -321,10 +321,14 @@ func briefRequirements(s State, design string) (string, error) {
 		if err != nil {
 			return "", err
 		}
+		branch, err := workspace.SpecBranch(s.SpecID)
+		if err != nil {
+			return "", err
+		}
 		// Older designs may have no spec branch or committed spec file.
-		text, err := actorGit(s.Root, "show", "refs/heads/spec/"+s.SpecID+":"+filepath.ToSlash(path))
+		text, err := actorGit(s.Root, "show", "refs/heads/"+branch+":"+filepath.ToSlash(path))
 		if err == nil && contextpack.ExtractSection(text, "Requirements") != "" {
-			return "", termsafe.NewFailure("requirements digest does not match the spec branch", "mindspec repair requirements-digest "+s.SpecID)
+			return "", termsafe.NewFailure("requirements digest does not match the spec branch", "mindspec repair requirements-digest "+idrender.Spec(s.SpecID))
 		}
 	}
 	return contextpack.ResolveRequirements(s.Root, s.SpecID, design)

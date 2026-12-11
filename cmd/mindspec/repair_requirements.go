@@ -9,6 +9,7 @@ import (
 	"github.com/mrmaxsteel/mindspec/internal/contextpack"
 	"github.com/mrmaxsteel/mindspec/internal/guard"
 	"github.com/mrmaxsteel/mindspec/internal/idvalidate"
+	"github.com/mrmaxsteel/mindspec/internal/idvalidate/idrender"
 	"github.com/mrmaxsteel/mindspec/internal/phase"
 	"github.com/mrmaxsteel/mindspec/internal/termsafe"
 	"github.com/mrmaxsteel/mindspec/internal/workspace"
@@ -76,7 +77,7 @@ func repairRequirementsRunE(cmd *cobra.Command, args []string) error {
 		}
 	}
 	if epic == "" {
-		return guard.NewFailure("no epic found for spec "+specID, "approve the spec before repairing its requirements digest; finish an older spec with the release that started it")
+		return guard.NewFailure("no epic found for spec "+idrender.Spec(specID), "approve the spec before repairing its requirements digest; finish an older spec with the release that started it")
 	}
 	var open []requirementsBead
 	for _, r := range records {
@@ -117,7 +118,7 @@ func repairRequirementsRunE(cmd *cobra.Command, args []string) error {
 		return nil
 	})
 	if err != nil {
-		return guard.NewFailure("cannot refresh requirements digests: "+termsafe.Escape(err.Error()), "restore tracker access and run mindspec repair requirements-digest "+specID)
+		return guard.NewFailure("cannot refresh requirements digests: "+termsafe.Escape(err.Error()), "restore tracker access and run mindspec repair requirements-digest "+idrender.Spec(specID))
 	}
 	fmt.Fprintf(cmd.OutOrStdout(), "Requirements digest refreshed for %d open work items.\n", count)
 	return nil

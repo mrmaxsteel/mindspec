@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -12,6 +13,7 @@ import (
 
 	"github.com/mrmaxsteel/mindspec/internal/config"
 	"github.com/mrmaxsteel/mindspec/internal/contextpack"
+	"github.com/mrmaxsteel/mindspec/internal/guard"
 	"github.com/mrmaxsteel/mindspec/internal/next/kernel"
 	"github.com/mrmaxsteel/mindspec/internal/next/kernel/kerneltest"
 	"github.com/mrmaxsteel/mindspec/internal/panel"
@@ -195,6 +197,15 @@ func TestS135RepairRequirementsAtSpecTip(t *testing.T) {
 	s135RepairRequirementsDigest(t, true)
 }
 
+func TestS135RepairRequirementsIDGate(t *testing.T) {
+	old := repairFindRootFn
+	repairFindRootFn = func() (string, error) { t.Fatal("invalid ID reached root lookup"); return "", nil }
+	t.Cleanup(func() { repairFindRootFn = old })
+	if _, err := runRepairRequirements(t, "bad;id"); err == nil {
+		t.Fatal("invalid spec ID accepted")
+	}
+}
+
 func s135RepairRequirementsDigest(t *testing.T, behind bool) {
 	f := kerneltest.Enrolled(t, kerneltest.WithFake(true))
 	subjectCLIWrite(t, f.Root, ".mindspec/config.yaml", "enforcement:\n  panel_gate: false\n")
@@ -273,6 +284,20 @@ func s135RepairRequirementsDigest(t *testing.T, behind bool) {
 		if len(f.Fake.Records[id].Design) >= 2048 {
 			t.Fatal("repair copied requirements")
 		}
+	}
+	repairRequirementsRunBD = func(_ string, args ...string) ([]byte, error) {
+		if args[0] == "show" {
+			return nil, fmt.Errorf("tracker unavailable")
+		}
+		return f.Fake.Run(args...)
+	}
+	_, err = runRepairRequirements(t, f.SpecID)
+	if err == nil {
+		t.Fatal("tracker failure accepted")
+	}
+	_, recovery, _ := strings.Cut(err.Error(), "\nrecovery: ")
+	if recovery != "restore tracker access and run mindspec repair requirements-digest "+f.SpecID || len(guard.FindFloorMatches(recovery)) != 0 {
+		t.Fatalf("unsafe or wrong repair recovery: %q", recovery)
 	}
 }
 func runRepairRequirements(t *testing.T, spec string) (string, error) {
