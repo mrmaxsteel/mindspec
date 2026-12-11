@@ -438,3 +438,45 @@ func TestS135ToolServerEndBeforeSubmitLock(t *testing.T) {
 		t.Errorf("attempt must have one end: %+v", got)
 	}
 }
+
+func TestS135ToolServerEndBeforeEndAppend(t *testing.T) {
+	target, token, data, backend := toolFixture(t)
+	resolve := backend.Resolve
+	fired := false
+	backend.Resolve = func(p Panel, slot RosterSlot) (SubmitResolution, error) {
+		if fired {
+			t.Fatal("resolver ran twice")
+		}
+		fired = true
+		// Submit has checked the attempt. End it before Submit releases its lock.
+		raw, err := json.Marshal(submitLaunch(1, 1, "no_result"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := appendRecordsLocked(target.Dir, raw); err != nil {
+			t.Fatal(err)
+		}
+		return resolve(p, slot)
+	}
+	_, err := backend.SubmitSlot(target, token, data)
+	if err == nil || !strings.Contains(err.Error(), "attempt has ended") {
+		t.Errorf("ended attempt needs a refusal: %v", err)
+	}
+	if !fired {
+		t.Fatal("resolver did not run")
+	}
+	latest, err := LatestSubmissions(target.Dir, 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if sub := latest[target.Slot]; sub.Seq != 1 || sub.Attempt != target.Attempt {
+		t.Fatalf("result did not reach the gap before the end append: %+v", sub)
+	}
+	events, err := SlotAttempts(target.Dir, 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := events[target.Slot]; len(got) != 2 || got[1].Status != "no_result" || got[1].Attempt != target.Attempt {
+		t.Errorf("attempt must have one end: %+v", got)
+	}
+}

@@ -375,3 +375,55 @@ func TestS135LaunchOrphanDraft(t *testing.T) {
 		t.Fatalf("draft missing: %+v", sub)
 	}
 }
+
+func TestS135LaunchFinalBeforeRegister(t *testing.T) {
+	for _, stage := range []string{"initial", "slot", "register"} {
+		t.Run(stage, func(t *testing.T) {
+			f := newLaunchFixture(t)
+			oldRun, oldLock := panelLaunchProcessFn, panelLaunchAcquireSlotLock
+			t.Cleanup(func() { panelLaunchProcessFn, panelLaunchAcquireSlotLock = oldRun, oldLock })
+			storeFinal := func() {
+				target := panel.SubmitTarget{Dir: f.dir, Panel: "run", Slot: "R1", Round: 1}
+				if _, err := panel.Submit(target, paneltest.Bytes(t, f.v), paneltest.Resolve); err != nil {
+					t.Fatal(err)
+				}
+			}
+			locked, registered, spawned := false, false, false
+			panelLaunchAcquireSlotLock = func(path string) (*panel.SlotLock, error) {
+				locked = true
+				lock, err := oldLock(path)
+				if err == nil && stage == "slot" {
+					storeFinal()
+				}
+				return lock, err
+			}
+			panelLaunchProcessFn = func(in panellaunch.Request) error {
+				registered = true
+				if stage == "register" {
+					// Both launch checks passed. A concurrent submit stores a final.
+					storeFinal()
+				}
+				return in.Register(func() (int, error) {
+					spawned = true
+					return os.Getpid(), nil
+				})
+			}
+			if stage == "initial" {
+				storeFinal()
+			}
+			_, err := f.run(t, false)
+			if err == nil || !strings.Contains(err.Error(), "slot already has a final submission") || !strings.Contains(err.Error(), "mindspec panel launch 'run' 'R1' --replace") {
+				t.Errorf("final needs replacement recovery: %v", err)
+			}
+			if locked != (stage != "initial") || registered != (stage == "register") || spawned {
+				t.Errorf("lock reached=%v, registration reached=%v, spawn called=%v", locked, registered, spawned)
+			}
+			if events := f.events(t); len(events) != 0 {
+				t.Errorf("refused launch wrote attempt records: %+v", events)
+			}
+			if sub := f.latest(t); sub.Seq != 1 || !sub.UsableFinal() {
+				t.Fatalf("concurrent final missing: %+v", sub)
+			}
+		})
+	}
+}
