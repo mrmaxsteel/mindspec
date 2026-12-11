@@ -3,9 +3,10 @@ package config
 import (
 	"os"
 	"path/filepath"
-	"runtime"
 	"strings"
 	"testing"
+
+	"github.com/mrmaxsteel/mindspec/internal/testroot"
 )
 
 // commands_test.go — spec 123 R7b: the Commands config field and its two
@@ -206,7 +207,7 @@ func TestRenderBuildTestSection_CiRendersInVocabularyPosition(t *testing.T) {
 // earlier in the same comment (in the "build", "test", and "ci" key
 // list) and would make a bare-"test" guard pass vacuously even after the
 // fallback sentence itself is deleted. A source-level grep
-// (runtime.Caller(0)-resolved, the same technique
+// (Getwd-resolved, the same technique
 // internal/panel/leaf_imports_test.go uses to locate its own package
 // file) rather than a mirrored string constant, so a future comment
 // rewrite that silently drops "ci" is caught without this test also
@@ -257,13 +258,10 @@ func TestCommandsFieldComment_FallbackSentenceDeletionReds(t *testing.T) {
 }
 
 // readConfigGoSource reads config.go's full source from disk, resolving
-// its path relative to this test file via runtime.Caller(0).
+// its path relative to this test file via the package working directory.
 func readConfigGoSource(t *testing.T) string {
 	t.Helper()
-	_, thisFile, _, ok := runtime.Caller(0)
-	if !ok {
-		t.Fatal("runtime.Caller(0) failed to resolve this test file's path")
-	}
+	thisFile := filepath.Join(testroot.Dir(t), "commands_test.go")
 	configPath := filepath.Join(filepath.Dir(thisFile), "config.go")
 	data, err := os.ReadFile(configPath)
 	if err != nil {

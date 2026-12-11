@@ -14,10 +14,11 @@ import (
 	"go/token"
 	"os"
 	"path/filepath"
-	"runtime"
 	"sort"
 	"strings"
 	"testing"
+
+	"github.com/mrmaxsteel/mindspec/internal/testroot"
 )
 
 // rFile is one parsed non-test Go source file in the ratchet universe.
@@ -63,10 +64,7 @@ type rUniverse struct {
 // location (the boundary_test.go precedent).
 func repoRootDir(t *testing.T) string {
 	t.Helper()
-	_, thisFile, _, ok := runtime.Caller(0)
-	if !ok {
-		t.Fatal("runtime.Caller failed")
-	}
+	thisFile := filepath.Join(testroot.Dir(t), "ratchet_universe_test.go")
 	return filepath.Join(filepath.Dir(thisFile), "..", "..")
 }
 
@@ -472,7 +470,7 @@ func diffSites(found []rSite, allow map[string]int) []string {
 // the fixtures participating in the build.
 func fixtureUniverse(t *testing.T, names ...string) *rUniverse {
 	t.Helper()
-	_, thisFile, _, _ := runtime.Caller(0)
+	thisFile := filepath.Join(testroot.Dir(t), "ratchet_universe_test.go")
 	td := filepath.Join(filepath.Dir(thisFile), "testdata")
 	u := &rUniverse{
 		fset:    token.NewFileSet(),

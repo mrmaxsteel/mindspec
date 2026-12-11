@@ -9,7 +9,6 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
-	"runtime"
 	"strconv"
 	"strings"
 	"testing"
@@ -19,6 +18,7 @@ import (
 	"github.com/mrmaxsteel/mindspec/internal/gitutil"
 	"github.com/mrmaxsteel/mindspec/internal/guard"
 	"github.com/mrmaxsteel/mindspec/internal/idvalidate/idrender"
+	"github.com/mrmaxsteel/mindspec/internal/testroot"
 	"github.com/mrmaxsteel/mindspec/internal/workspace"
 )
 
@@ -300,10 +300,7 @@ func TestMaterializeText_NoHistoricalCitations(t *testing.T) {
 		t.Fatal("citation detector did not fire")
 	}
 	// Read via the test source directory, independent of cwd changes in other tests.
-	_, file, _, ok := runtime.Caller(0)
-	if !ok {
-		t.Fatal("test source path unavailable")
-	}
+	file := filepath.Join(testroot.Dir(t), "landing_tree_test.go")
 	src, err := os.ReadFile(filepath.Join(filepath.Dir(file), "materialize.go"))
 	if err != nil {
 		t.Fatal(err)

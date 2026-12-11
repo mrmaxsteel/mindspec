@@ -3,11 +3,11 @@ package setup
 import (
 	"os"
 	"path/filepath"
-	"runtime"
 	"strings"
 	"testing"
 
 	"github.com/mrmaxsteel/mindspec/internal/config"
+	"github.com/mrmaxsteel/mindspec/internal/testroot"
 )
 
 // TestManagedBlocks_ScopeSessionStartToTopLevelSession pins that every
@@ -31,10 +31,7 @@ func TestManagedBlocks_ScopeSessionStartToTopLevelSession(t *testing.T) {
 // checked-in agent-instruction docs of this repo carry the subagent scope
 // note. The repo root is found from this test file's path.
 func TestRepoAgentDocs_ScopeSessionStartToTopLevelSession(t *testing.T) {
-	_, thisFile, _, ok := runtime.Caller(0)
-	if !ok {
-		t.Fatal("runtime.Caller(0) failed to resolve this test file's path")
-	}
+	thisFile := filepath.Join(testroot.Dir(t), "subagent_scope_test.go")
 	root := filepath.Join(filepath.Dir(thisFile), "..", "..")
 	for _, rel := range []string{
 		"AGENTS.md",
