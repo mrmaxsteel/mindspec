@@ -82,18 +82,21 @@ func ResolveRequirements(root, specID, design string) (string, error) {
 		if err != nil || ref.Section != "Requirements" || hexErr != nil || len(digest) != sha256.Size {
 			return "", requirementsDigestFailure(specID)
 		}
-		absolute, err := filepath.Abs(root)
+		if err := idvalidate.SpecID(specID); err != nil {
+			return "", err
+		}
+		repoRoot, err := workspace.FindRoot(root)
 		if err != nil {
 			return "", err
 		}
-		specDir, err := workspace.SpecDir(absolute, specID)
+		specDir, err := workspace.SpecDir(repoRoot, specID)
 		if err != nil {
 			return "", err
 		}
 		if ref.Path != requirementsPath(specDir) {
 			return "", requirementsDigestFailure(specID)
 		}
-		section, err := RequirementsAtTip(root, specID, ref.Path)
+		section, err := RequirementsAtTip(repoRoot, specID, ref.Path)
 		if err != nil {
 			return "", err
 		}

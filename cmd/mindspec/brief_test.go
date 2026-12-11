@@ -258,7 +258,7 @@ func TestS134PanelPrompt_FinalSummaryAndScope(t *testing.T) {
 	kernelPanelRequire(t, out, err)
 	out, err = kernelPanelRun(t, panelPromptCmd, f.SpecID, "--spec", f.SpecID, "--slot", "R1")
 	kernelPanelRequire(t, out, err)
-	for _, want := range []string{"Base: " + base, "Base fallback: merge-base origin/main", "Whole feature acceptance.", "- Path: final-feature.go", "- Path: first-final-feature.go"} {
+	for _, want := range []string{"Base: " + base, "Base fallback: merge-base refs/remotes/origin/main", "Whole feature acceptance.", "- Path: final-feature.go", "- Path: first-final-feature.go"} {
 		if !strings.Contains(out, want) {
 			t.Fatalf("final prompt lacks %q: %s", want, out)
 		}

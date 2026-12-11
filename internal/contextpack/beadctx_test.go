@@ -198,3 +198,46 @@ func TestS135RequirementsRepairAllReferences(t *testing.T) {
 		})
 	}
 }
+
+func TestS135RequirementsSubdirectoryFlat(t *testing.T) {
+	const path = ".mindspec/specs/099-test/spec.md"
+	root := buildFixtureRepo(t, []fixtureFile{
+		{rel: path, body: "## Requirements\nOwn text\n"},
+		{rel: "cmd/fixture.txt", body: "fixture"},
+	})
+	specDir := filepath.Dir(filepath.Join(root, path))
+	design := RequirementsDesign(specDir, "Own text")
+	withChdir(t, filepath.Join(root, "cmd"))
+	t.Cleanup(SetBeadShowForTest(func(args ...string) ([]byte, error) {
+		return mkBeadShow(beadShowEntry{ID: "bead-123", Design: design, Metadata: map[string]interface{}{"spec_id": "099-test"}})(args...)
+	}))
+	check := func() {
+		t.Helper()
+		body, err := ResolveRequirements(".", "099-test", design)
+		if err != nil || !strings.Contains(body, "Own text") {
+			t.Errorf("subdirectory reference: body=%q error=%v", body, err)
+		}
+		body, err = RenderBeadContext("bead-123")
+		if err != nil || !strings.Contains(body, "Own text") {
+			t.Errorf("subdirectory context: body=%q error=%v", body, err)
+		}
+		pack, err := BuildBead("bead-123", 8000, tokenize.Approx{})
+		if err != nil || !strings.Contains(string(pack), "Own text") {
+			t.Errorf("subdirectory pack: body=%q error=%v", pack, err)
+		}
+	}
+	check()
+	design = RequirementsDesign(specDir, "Old text")
+	if _, err := ResolveRequirements(".", "099-test", design); err == nil {
+		t.Fatal("stale reference accepted")
+	}
+	requirements, err := RequirementsAtTip(".", "099-test", path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	design = RefreshRequirementsDesign(specDir, requirements, design)
+	check()
+	if again := RefreshRequirementsDesign(specDir, requirements, design); again != design {
+		t.Fatal("repair changed the design on the second run")
+	}
+}
