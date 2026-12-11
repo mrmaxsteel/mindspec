@@ -19,7 +19,7 @@ import (
 )
 
 var panelLaunchCmd = &cobra.Command{
-	Use: "launch <slug> <slot>", Short: "Run a process reviewer and submit its verdict",
+	Use: "launch <slug> <slot>", Short: "Run a process reviewer with the submission tool",
 	Args: cobra.ExactArgs(2), SilenceUsage: true, RunE: runPanelLaunch,
 }
 
@@ -92,6 +92,9 @@ func launchResolution(root string, reg panel.Registration, slotID string, replac
 	}
 	if runner.Kind != "process" {
 		return cfg, resolved, runner, checkoutFailure("slot uses a harness runner", "mindspec panel prompt "+shellQuoteTarget(reg.Slug())+" --slot "+shellQuoteTarget(slotID)+checkoutSpecFlag(reg))
+	}
+	if runner.ToolAttach != "codex" {
+		return cfg, resolved, runner, checkoutFailure("process runner has no tool attachment", "add tool_attach: codex for a codex runner, or change the runner to kind: harness")
 	}
 	if err := panelLaunchSupported(); err != nil {
 		return cfg, resolved, runner, err
@@ -195,31 +198,19 @@ func checkProcessOrphans(root string, reg panel.Registration, layout panel.SlotL
 		}
 		if registered {
 			out, _ := attemptOutcome(dir, start, "launch_failed")
+			latest, err := panel.LatestSubmissions(reg.Dir, round)
+			if err != nil {
+				return err
+			}
+			if selected := latest[start.Slot]; selected.Seq > 0 && selected.Attempt == k {
+				out.Status, out.Seq = "submitted", selected.Seq
+			}
 			if err := appendLaunchRecord(reg.Dir, out); err != nil {
 				return err
 			}
 		}
 	}
 	return nil
-}
-
-func launchSubmit(root string, reg panel.Registration, slot string, k int, data []byte, via, reason string) (panel.SubmissionRecord, error) {
-	return panel.Submit(panel.SubmitTarget{Dir: reg.Dir, Panel: reg.Slug(), Slot: slot, Round: reg.Panel.Round, Via: via, Attempt: k, Reason: reason}, data, func(p panel.Panel, roster panel.RosterSlot) (panel.SubmitResolution, error) {
-		cfg, err := config.Load(root)
-		if err != nil {
-			return panel.SubmitResolution{}, err
-		}
-		resolved, err := resolveEffectivePanelSlot(cfg, reg.Dir, p, roster)
-		if err != nil {
-			return resolved, err
-		}
-		beadID := ""
-		if p.BeadID != nil {
-			beadID = *p.BeadID
-		}
-		resolved.Landed, err = landedBindingFor(checkoutReadMetadataFn, beadID, reg.Slug(), p.Round)
-		return resolved, err
-	})
 }
 
 func launchStatus(cmd *cobra.Command, root string, reg panel.Registration, slot string) error {
@@ -289,7 +280,7 @@ func runPanelLaunch(cmd *cobra.Command, args []string) (runErr error) {
 	if err := checkProcessOrphans(root, reg, layout); err != nil {
 		return err
 	}
-	retried, refusal := false, ""
+
 	for {
 		cfg, resolved, runner, err := launchResolution(root, reg, args[1], true, false)
 		if err != nil {
@@ -304,9 +295,6 @@ func runPanelLaunch(cmd *cobra.Command, args []string) (runErr error) {
 			return err
 		}
 		prompt := panel.RenderSlotPrompt(in)
-		if refusal != "" {
-			prompt += "\nPrevious output refused: " + refusal + "\n"
-		}
 		if err := os.WriteFile(filepath.Join(dir, "prompt.md"), []byte(prompt), 0o600); err != nil {
 			return err
 		}
@@ -317,13 +305,23 @@ func runPanelLaunch(cmd *cobra.Command, args []string) (runErr error) {
 				argv[i] = value
 			}
 		}
-		template, _ := json.Marshal(runner.Argv)
-		start := panel.LaunchRecord{Record: panel.RecordLaunch, Spec: panelRecordSpec(reg.Panel), Panel: reg.Slug(), Slot: args[1], Round: reg.Panel.Round, Attempt: in.Attempt, Family: resolved.Family, Model: resolved.Model, Status: "started", RunnerKind: "process", RunnerSource: resolved.RunnerSource, ArgvSHA256: panellaunch.Hash(template), NonceSHA256: panellaunch.Hash([]byte(in.Nonce)), CreatedAt: time.Now().UTC().Format(time.RFC3339Nano)}
+		token, tokenHash, err := panel.MintToken()
+		if err != nil {
+			return err
+		}
+		executable, err := os.Executable()
+		if err != nil {
+			return err
+		}
+		target := panel.ToolTarget{Kind: "slot", Dir: reg.Dir, Spec: reg.Panel.Spec, Panel: reg.Slug(), Slot: args[1], Round: reg.Panel.Round, Attempt: in.Attempt, AttemptDir: dir}
+		argv = panellaunch.AttachArgv(argv, panellaunch.CodexAttach(executable, root, target))
+		template, _ := json.Marshal(argv)
+		start := panel.LaunchRecord{Record: panel.RecordLaunch, Spec: panelRecordSpec(reg.Panel), Panel: reg.Slug(), Slot: args[1], Round: reg.Panel.Round, Attempt: in.Attempt, Family: resolved.Family, Model: resolved.Model, Status: "started", RunnerKind: "process", RunnerSource: resolved.RunnerSource, ArgvSHA256: panellaunch.Hash(template), NonceSHA256: panellaunch.Hash([]byte(in.Nonce)), TokenSHA256: tokenHash, CreatedAt: time.Now().UTC().Format(time.RFC3339Nano)}
 		timeout := time.Hour
 		if runner.TimeoutMinutes != nil {
 			timeout = time.Duration(*runner.TimeoutMinutes) * time.Minute
 		}
-		err = panelLaunchProcessFn(panellaunch.Request{Dir: dir, SlotDir: layout.Dir, Argv: argv, Prompt: runner.Prompt, Timeout: timeout, Register: func(spawn func() (int, error)) error {
+		err = panelLaunchProcessFn(panellaunch.Request{ToolToken: token, Dir: dir, SlotDir: layout.Dir, Argv: argv, Prompt: runner.Prompt, Timeout: timeout, Register: func(spawn func() (int, error)) error {
 			records := [][]byte{nil}
 			return panel.AppendRecordsWithCheck(reg.Dir, func() error {
 				latest, err := checkoutRegistration(reg.Dir)
@@ -348,38 +346,39 @@ func runPanelLaunch(cmd *cobra.Command, args []string) (runErr error) {
 		if err != nil {
 			return err
 		}
-		out, outputErr := attemptOutcome(dir, start, "launch_failed")
-		exit, exitErr := panellaunch.ReadExit(dir)
-		status := out.Status
-		var selected panel.SubmissionRecord
-		var verdict panel.VerdictV2
-		if exitErr == nil && exit.Code == 0 && !exit.Timeout {
-			var data []byte
-			err := outputErr
-			if err == nil {
-				data, err = panellaunch.Verdict(dir, runner.Output, start.NonceSHA256)
-			}
-			if err == nil {
-				selected, err = launchSubmit(root, reg, args[1], in.Attempt, data, "launch", "")
-			}
-			if err != nil {
-				status = "malformed"
-				refusal = retryRefusal(err)
-				fmt.Fprintln(cmd.OutOrStdout(), refusal)
-			} else {
-				status = "submitted"
-				verdict, _ = panel.ParseVerdictV2(data)
-			}
-		} else if exitErr == nil && panellaunch.Quota(dir, runner.QuotaSignals) {
-			status = "quota_wall"
-		}
-		out.Status, out.Seq = status, selected.Seq
-		if err := appendLaunchRecord(reg.Dir, out); err != nil {
+		out, outputErr := attemptOutcome(dir, start, "no_result")
+		latest, err := panel.LatestSubmissions(reg.Dir, reg.Panel.Round)
+		if err != nil {
 			return err
 		}
-		if status == "malformed" && !retried {
-			retried = true
-			continue
+		selected := latest[args[1]]
+		status := "no_result"
+		attempts, err := panel.SlotAttempts(reg.Dir, reg.Panel.Round)
+		if err != nil {
+			return err
+		}
+		storedEnd := false
+		for _, event := range attempts[args[1]] {
+			if event.Attempt == in.Attempt && event.Status == "submitted" && event.Seq == selected.Seq {
+				storedEnd = true
+			}
+		}
+		if selected.Seq > 0 && (selected.Attempt == in.Attempt || storedEnd) {
+			status = "submitted"
+		} else if exit, err := panellaunch.ReadExit(dir); err == nil && exit.Code != 0 && panellaunch.Quota(dir, runner.QuotaSignals) {
+			status = "quota_wall"
+		}
+		out.Status = status
+		if status == "submitted" {
+			out.Seq = selected.Seq
+		}
+		if !storedEnd {
+			if err := appendLaunchRecord(reg.Dir, out); err != nil {
+				return err
+			}
+		}
+		if outputErr != nil {
+			return outputErr
 		}
 		if status == "quota_wall" && runner.OnQuota != "" {
 			lines, err := panel.ReadLedger(reg.Dir)
@@ -408,10 +407,16 @@ func runPanelLaunch(cmd *cobra.Command, args []string) (runErr error) {
 		if err := launchStatus(cmd, root, reg, args[1]); err != nil {
 			return err
 		}
-		if status == "submitted" && verdict.Status == "final" && verdict.Verdict != "VOID" {
+		if status == "submitted" {
 			return nil
 		}
-		return checkoutFailure("reviewer did not submit a usable final verdict", "run mindspec panel verify for the slot status")
+		message := "reviewer ended with no result"
+		recovery := "mindspec panel launch " + shellQuoteTarget(reg.Slug()) + " " + shellQuoteTarget(args[1]) + checkoutSpecFlag(reg)
+		if _, err := panellaunch.ReadAttemptFile(dir, panel.MissingToolTokenFile, 256); err == nil {
+			message += ": tool server got no " + panel.ToolTokenVariable
+			recovery = "restore " + panel.ToolTokenVariable + " forwarding through env_vars, then run " + recovery
+		}
+		return checkoutFailure(message, recovery)
 	}
 }
 

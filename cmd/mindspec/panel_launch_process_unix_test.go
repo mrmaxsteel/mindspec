@@ -142,11 +142,12 @@ func TestPanelLaunch_OrphanOutcomeDigests(t *testing.T) {
 		t.Fatal(err)
 	}
 	events := f.events(t)
-	if len(events) != 2 || events[1].Status != "launch_failed" || events[1].ExitCode == nil || *events[1].ExitCode != 1 || events[1].StdoutSHA256 == "" || events[1].StderrSHA256 == "" || events[1].VerdictSHA256 == "" {
+	if len(events) != 2 || events[1].Status != "launch_failed" || events[1].ExitCode == nil || *events[1].ExitCode != 1 || events[1].StdoutSHA256 == "" || events[1].StderrSHA256 == "" || events[1].VerdictSHA256 != "" {
 		t.Fatalf("unbound orphan output=%+v", events)
 	}
-	if out, e := launchRun(t, panelRecoverCmd, "run", "R1"); e != nil {
-		t.Fatalf("orphan recover %v %s", e, out)
+	f.runner(t, "", 0)
+	if out, e := f.run(t, false); e != nil {
+		t.Fatalf("new attempt %v %s", e, out)
 	}
 	f.status(t, "final")
 }
@@ -193,6 +194,8 @@ func TestPanelLaunch_VerifyLoopNoRefusal(t *testing.T) {
 		}
 	}()
 	for i := 0; i < 20; i++ {
+		f.v.Rationale = fmt.Sprintf("review pass %d", i)
+		f.runner(t, "", 0)
 		if out, e := f.run(t, true); e != nil {
 			t.Fatalf("launch %d %v %s", i, e, out)
 		}

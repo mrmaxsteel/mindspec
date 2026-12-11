@@ -1,0 +1,255 @@
+//go:build !windows
+
+package main
+
+import (
+	"bytes"
+	"encoding/json"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/mrmaxsteel/mindspec/internal/config"
+	"github.com/mrmaxsteel/mindspec/internal/panel"
+	"github.com/mrmaxsteel/mindspec/internal/panel/paneltest"
+	"github.com/mrmaxsteel/mindspec/internal/panellaunch"
+)
+
+func attachTarget(t *testing.T, argv []string) (string, panel.ToolTarget) {
+	t.Helper()
+	for _, arg := range argv {
+		if strings.HasPrefix(arg, "mcp_servers.mindspec.args=") {
+			var args []string
+			if err := json.Unmarshal([]byte(strings.TrimPrefix(arg, "mcp_servers.mindspec.args=")), &args); err != nil {
+				t.Fatal(err)
+			}
+			var target panel.ToolTarget
+			if len(args) != 5 || json.Unmarshal([]byte(args[4]), &target) != nil {
+				t.Fatal("invalid bound target")
+			}
+			return args[2], target
+		}
+	}
+	t.Fatal("missing bound server args")
+	return "", panel.ToolTarget{}
+}
+
+// TestPanelToolActor is a local process fake. It uses the actual protocol and
+// backend, with the environment inherited through the real supervisor.
+func TestPanelToolActor(t *testing.T) {
+	path := ""
+	for i, arg := range os.Args {
+		if arg == "--payload" && i+1 < len(os.Args) {
+			path = os.Args[i+1]
+		}
+	}
+	if path == "" {
+		return
+	}
+	root, target := attachTarget(t, os.Args)
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := localToolCall(root, target, os.Getenv(panel.ToolTokenVariable), data); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func localToolCall(root string, target panel.ToolTarget, token string, payload []byte) error {
+	call, err := json.Marshal(map[string]any{"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": map[string]any{"name": panel.SubmitTool, "arguments": map[string]any{"payload": json.RawMessage(payload)}}})
+	if err != nil {
+		return err
+	}
+	server := panel.ToolServer{Bound: &target, Token: token, Backend: commandToolBackend{root: root}}
+	var out bytes.Buffer
+	if err := server.Serve(bytes.NewReader(append(call, '\n')), &out); err != nil {
+		return err
+	}
+	var response struct {
+		Result struct {
+			IsError bool
+			Content []struct{ Text string }
+		}
+	}
+	if err := json.Unmarshal(out.Bytes(), &response); err != nil {
+		return err
+	}
+	if response.Result.IsError {
+		return &toolCallError{response.Result.Content[0].Text}
+	}
+	return nil
+}
+
+type toolCallError struct{ text string }
+
+func (e *toolCallError) Error() string { return e.text }
+
+func TestS135LaunchToolCall(t *testing.T) {
+	t.Run("token secrecy", TestS135Token)
+	f := newLaunchFixture(t)
+	if out, err := f.run(t, false); err != nil {
+		t.Fatalf("launch: %v %s", err, out)
+	}
+	latest := f.latest(t)
+	if latest.Seq != 1 || latest.Attempt != 1 || latest.Via != "launch" {
+		t.Fatal("tool result not bound to attempt")
+	}
+	events := f.events(t)
+	if len(events) != 2 || events[1].Status != "submitted" || events[1].Seq != latest.Seq {
+		t.Fatal("attempt not submitted")
+	}
+	if _, err := f.run(t, true); err != nil {
+		t.Fatal("identical replacement: ", err)
+	}
+	events = f.events(t)
+	if len(events) != 4 || events[3].Attempt != 2 || events[3].Status != "submitted" || events[3].Seq != latest.Seq {
+		t.Fatal("identical verdict not bound to replacement attempt")
+	}
+}
+
+func TestS135LaunchNoToolCall(t *testing.T) {
+	for _, output := range []string{"file", "stdout"} {
+		t.Run(output, func(t *testing.T) {
+			f := newLaunchFixture(t)
+			f.configure(t, output, "", "")
+			raw := string(paneltest.Bytes(t, f.v))
+			for k := 1; k <= 2; k++ {
+				verdictPath := filepath.Join(f.layout(t).AttemptDir(k), "verdict.json")
+				f.scriptBody(t, `prompt_file=""
+for arg in "$@"; do case "$arg" in */prompt.md) prompt_file="$arg";; esac; done
+if [ -n "$prompt_file" ]; then prompt=$(cat "$prompt_file"); else prompt=$(cat); fi
+nonce=$(printf '%s\n' "$prompt" | sed -n 's/^MINDSPEC-VERDICT-BEGIN //p')
+if [ -z "$nonce" ]; then nonce=n; fi
+cat > `+shellQuoteTarget(verdictPath)+` <<'PAYLOAD'
+`+raw+`
+PAYLOAD
+printf 'MINDSPEC-VERDICT-BEGIN %s\n' "$nonce"
+cat `+shellQuoteTarget(verdictPath)+`
+printf '\nMINDSPEC-VERDICT-END %s\n' "$nonce"`)
+				_, err := f.run(t, false)
+				if err == nil || !strings.Contains(err.Error(), "no result") || !strings.Contains(err.Error(), "recovery: mindspec panel launch 'run' 'R1'") {
+					t.Fatalf("missing launch recovery: %v", err)
+				}
+				if f.latest(t).Seq != 0 {
+					t.Fatal("file or stdout was submitted")
+				}
+				events := f.events(t)
+				if len(events) != k*2 || events[len(events)-1].Status != "no_result" || events[len(events)-1].Attempt != k {
+					t.Fatal("recovery did not start a new attempt")
+				}
+			}
+		})
+	}
+}
+
+func TestS135LaunchNoVar(t *testing.T) {
+	f := newLaunchFixture(t)
+	original := panelLaunchProcessFn
+	t.Cleanup(func() { panelLaunchProcessFn = original })
+	panelLaunchProcessFn = func(in panellaunch.Request) error { in.ToolToken = ""; return original(in) }
+	_, err := f.run(t, false)
+	recovery := ""
+	if err != nil {
+		_, recovery, _ = strings.Cut(err.Error(), "\nrecovery: ")
+	}
+	if err == nil || !strings.Contains(recovery, panel.ToolTokenVariable) || !strings.Contains(recovery, "panel launch") {
+		t.Fatalf("missing no-variable recovery: %v", err)
+	}
+	if f.latest(t).Seq != 0 || f.events(t)[1].Status != "no_result" {
+		t.Fatal("missing variable stored a result")
+	}
+}
+
+func TestS135Token(t *testing.T) {
+	f := newLaunchFixture(t)
+	original := panelLaunchProcessFn
+	t.Cleanup(func() { panelLaunchProcessFn = original })
+	token := ""
+	panelLaunchProcessFn = func(in panellaunch.Request) error {
+		token = in.ToolToken
+		for _, arg := range in.Argv {
+			if strings.Contains(arg, token) {
+				t.Fatal("token in argv")
+			}
+		}
+		raw, err := json.Marshal(in)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if bytes.Contains(raw, []byte(token)) {
+			t.Fatal("token in supervisor message")
+		}
+		return original(in)
+	}
+	if _, err := f.run(t, false); err != nil {
+		t.Fatal(err)
+	}
+	events := f.events(t)
+	if !panel.TokenMatches(token, events[0].TokenSHA256) || events[0].TokenSHA256 == token {
+		t.Fatal("store has no token hash")
+	}
+	common := slotTestGit(t, f.root, "rev-parse", "--git-common-dir")
+	if !filepath.IsAbs(common) {
+		common = filepath.Join(f.root, common)
+	}
+	paneltest.AssertTokenAbsent(t, token, f.root, common, f.layout(t).Dir, f.dir)
+}
+
+func TestS135NoToolAttach(t *testing.T) {
+	f := newLaunchFixture(t)
+	original := panelLaunchProcessFn
+	t.Cleanup(func() { panelLaunchProcessFn = original })
+	panelLaunchProcessFn = func(panellaunch.Request) error { return &toolCallError{"runner must not start"} }
+	slotWrite(t, filepath.Join(f.root, ".mindspec", "config.local.yaml"), "panel: {runners: [{family: a, kind: process, argv: [codex, exec], prompt: stdin}]}\n")
+	config.ResetCache()
+	var warnings bytes.Buffer
+	config.SetWarningWriter(&warnings)
+	t.Cleanup(func() { config.SetWarningWriter(os.Stderr) })
+	if _, err := config.Load(f.root); err != nil {
+		t.Fatal(err)
+	}
+	if strings.Count(warnings.String(), "warning:") != 1 || !strings.Contains(warnings.String(), "a") {
+		t.Fatal("missing runner warning")
+	}
+	_, err := f.run(t, false)
+	if err == nil || !strings.Contains(err.Error(), "tool_attach: codex") || !strings.Contains(err.Error(), "kind: harness") || len(f.events(t)) != 0 {
+		t.Fatalf("missing launch refusal: %v", err)
+	}
+}
+
+func TestS135OutputWarning(t *testing.T) {
+	f := newLaunchFixture(t)
+	f.configure(t, "ignored-value", "", "")
+	var warnings bytes.Buffer
+	config.SetWarningWriter(&warnings)
+	t.Cleanup(func() { config.SetWarningWriter(os.Stderr) })
+	if _, err := config.Load(f.root); err != nil {
+		t.Fatal(err)
+	}
+	if strings.Count(warnings.String(), "warning:") != 1 || !strings.Contains(warnings.String(), "output") {
+		t.Fatal("missing output warning")
+	}
+}
+
+func TestS135NoPanelRecover(t *testing.T) {
+	for _, cmd := range panelCmd.Commands() {
+		if cmd.Name() == "recover" {
+			t.Fatal("retired command is registered")
+		}
+	}
+	out, err := runPanelVerbCmd("recover", "run", "R1")
+	if err == nil || !strings.Contains(out+err.Error(), "unknown command") {
+		t.Fatal("retired command accepted")
+	}
+}
+
+func testToolActorCommand(t *testing.T, payload string) string {
+	t.Helper()
+	exe, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	return shellQuoteTarget(exe) + " -test.run=^TestPanelToolActor$ -- --payload " + shellQuoteTarget(payload) + ` "$@"`
+}

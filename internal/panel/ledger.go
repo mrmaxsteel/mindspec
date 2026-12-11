@@ -429,6 +429,7 @@ type LaunchRecord struct {
 	RunnerSource  string `json:"runner_source"`
 	ArgvSHA256    string `json:"argv_sha256,omitempty"`
 	NonceSHA256   string `json:"nonce_sha256,omitempty"`
+	TokenSHA256   string `json:"token_sha256,omitempty"`
 	StdoutSHA256  string `json:"stdout_sha256,omitempty"`
 	StderrSHA256  string `json:"stderr_sha256,omitempty"`
 	VerdictSHA256 string `json:"verdict_sha256,omitempty"`
@@ -544,7 +545,7 @@ func validateExecutionRecord(m map[string]interface{}, kind string) error {
 	if err := positive("attempt", false); err != nil {
 		return err
 	}
-	if err := in("status", "started", "dispatched", "submitted", "quota_wall", "launch_failed", "malformed"); err != nil {
+	if err := in("status", "started", "dispatched", "submitted", "quota_wall", "launch_failed", "malformed", "no_result"); err != nil {
 		return err
 	}
 	if m["status"] == "submitted" {
@@ -557,7 +558,7 @@ func validateExecutionRecord(m map[string]interface{}, kind string) error {
 			return err
 		}
 	}
-	for _, k := range []string{"argv_sha256", "nonce_sha256", "stdout_sha256", "stderr_sha256", "verdict_sha256"} {
+	for _, k := range []string{"argv_sha256", "nonce_sha256", "token_sha256", "stdout_sha256", "stderr_sha256", "verdict_sha256"} {
 		if err := hash(k, m["status"] == "started" && (k == "argv_sha256" || k == "nonce_sha256")); err != nil {
 			return err
 		}
