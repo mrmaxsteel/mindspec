@@ -83,8 +83,7 @@ func ResolveScope(store *Store, cwd, spec, target string) (string, error) {
 			selected = slug
 		}
 		if selected == "" {
-			branch, err := actorGit(cwd, "symbolic-ref", "--quiet", "--short", "HEAD")
-			if err == nil && strings.HasPrefix(branch, "spec/") {
+			if branch, err := actorGit(cwd, "symbolic-ref", "--quiet", "--short", "HEAD"); err == nil && strings.HasPrefix(branch, "spec/") {
 				selected = strings.TrimPrefix(branch, "spec/")
 			}
 		}
@@ -103,10 +102,8 @@ func ResolveScope(store *Store, cwd, spec, target string) (string, error) {
 func NoEpicFailure(store *Store) error {
 	recovery := "mindspec spec approve " + store.Spec + " for an unapproved spec; for a spec started by an older release, finish the spec with the release that started it"
 	// Existing unlabelled items are not adopted by a scoped command.
-	for _, r := range store.keyed {
-		if r != nil && r.Type == "epic" {
-			recovery = "finish the spec with the release that started it"
-		}
+	if store.keyed[store.Epic] != nil {
+		recovery = "finish the spec with the release that started it"
 	}
 	return termsafe.NewFailure(fmt.Sprintf("no epic found for spec %s", store.Spec), recovery)
 }
@@ -127,57 +124,61 @@ func EnrolmentWitness(epic Record, rows []Record, dir string) (bool, error) {
 	var err error
 	if dir != "" {
 		w.Orchestrated, err = kernelid.PanelOrchestrated(dir)
+		if err != nil {
+			return false, termsafe.NewWrappedFailure(err, fmt.Sprintf("read panel witnesses for spec %s: %s", filepath.Base(dir), err), "repair the named panel.json file, then rerun the command")
+		}
 	}
 	enrolled, _ := kernelid.Enrolled(w)
 	return enrolled, err
 }
 
-// checkScopeEnrollment checks witnesses outside a label-scoped legacy read.
-func (store *Store) checkScopeEnrollment() error {
-	probe := NewStore(store.Root, store.Epic, store.Run)
-	rows, err := probe.Discover()
+// checkMissingEpic checks only epics and the selected epic's descendants.
+func (store *Store) checkMissingEpic() error {
+	epics, err := store.list("list", "--type", "epic", "--all", "--json", "-n", "0")
 	if err != nil {
 		return err
 	}
-	if store.Epic != "" {
-		epic, err := store.ReadKey(store.Epic)
-		if err != nil {
-			return err
-		}
-		rows = append(rows, *epic)
-	}
-	for _, r := range rows {
-		if r.Type != "epic" {
-			continue
-		}
-		id, err := phase.ResolveSpec(phase.EpicInfo{ID: r.ID, Title: r.Title, Metadata: r.Metadata})
-		if err != nil || id != store.Spec {
+	for _, epic := range epics {
+		id, err := phase.ResolveSpec(phase.EpicInfo{ID: epic.ID, Title: epic.Title, Metadata: epic.Metadata})
+		if epic.Type != "epic" || err != nil || id != store.Spec {
 			continue
 		}
 		dir, err := workspace.SpecDir(store.Root, id)
 		if err != nil {
 			return err
 		}
-		enrolled, err := EnrolmentWitness(r, rows, dir)
+		enrolled, err := store.EpicWitness(epic, dir)
 		if err != nil {
 			return err
 		}
 		if enrolled {
-			for _, prior := range store.index {
-				if prior.ID == r.ID {
-					if scoped, err := EnrolmentWitness(prior, store.index, dir); err != nil || scoped {
-						return err
-					}
-				}
-			}
-			if store.keyed == nil {
-				store.keyed = map[string]*Record{}
-			}
-			store.keyed[r.ID] = &r
+			store.keyed[epic.ID] = &epic
+			store.Epic = epic.ID
 			return NoEpicFailure(store)
 		}
 	}
 	return nil
+}
+
+// EpicWitness reads descendants only if the epic and disk cannot decide enrolment.
+func (store *Store) EpicWitness(epic Record, dir string) (bool, error) {
+	rows, seen := []Record{epic}, map[string]bool{epic.ID: true}
+	for i := 0; i < len(rows); i++ {
+		if enrolled, err := EnrolmentWitness(epic, rows, dir); err != nil || enrolled {
+			return enrolled, err
+		}
+		children, err := store.list("list", "--parent", rows[i].ID, "--all", "--json", "-n", "0")
+		if err != nil {
+			return false, err
+		}
+		for _, child := range children {
+			if recordParent(child) == rows[i].ID && !seen[child.ID] {
+				seen[child.ID] = true
+				rows = append(rows, child)
+			}
+		}
+	}
+	return EnrolmentWitness(epic, rows, dir)
 }
 
 // needsClosedWitnesses checks whether an epic can still have closed witnesses.

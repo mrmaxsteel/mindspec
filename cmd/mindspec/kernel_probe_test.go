@@ -26,7 +26,7 @@ func s135Probe(t *testing.T, enrolled bool) (*kerneltest.Fixture, string) {
 	fake := filepath.Join(strings.Split(os.Getenv("PATH"), string(os.PathListSeparator))[0], "bd")
 	dir := t.TempDir()
 	log := filepath.Join(dir, "calls")
-	script := fmt.Sprintf("#!/bin/sh\necho \"$*\" >> %q\nif [ \"$1\" = list ] && [ \"$PROBE_FAIL\" = yes ]; then echo scoped-fault >&2; exit 1; fi\nif [ \"$3\" = closed ] && [ \"$PROBE_CLOSED_FAIL\" = yes ]; then echo closed-fault >&2; exit 1; fi\nexec %q \"$@\"\n", log, fake)
+	script := fmt.Sprintf("#!/bin/sh\necho \"$*\" >> %q\nif [ \"$1\" = list ] && [ \"$PROBE_FAIL\" = yes ]; then echo scoped-fault >&2; exit 1; fi\nif [ \"$3\" = closed ] && [ \"$PROBE_CLOSED_FAIL\" = yes ]; then echo closed-fault >&2; exit 1; fi\ncase \"$PROBE_BOUNDED:$*\" in yes:list*) case \"$*\" in *\"--label spec:\"*|*\"--type epic\"*) ;; *) echo refused-list >&2; exit 1;; esac;; esac\nexec %q \"$@\"\n", log, fake)
 	f.Must(os.WriteFile(filepath.Join(dir, "bd"), []byte(script), 0700))
 	t.Setenv("PATH", dir+string(os.PathListSeparator)+os.Getenv("PATH"))
 	return f, log
@@ -190,7 +190,7 @@ func TestS135Probe_UnlabelledSelection(t *testing.T) {
 						delete(f.Fake.Records[f.Epic].Metadata, kernel.KeyRun)
 					}
 					for id, r := range f.Fake.Records {
-						if partial && id == f.Epic {
+						if partial && id == f.Items[0] {
 							continue
 						}
 						r.Labels = nil
@@ -252,5 +252,124 @@ func TestS135Probe_ClosedWitness(t *testing.T) {
 		if s, err := readPanelKernelState(f.Root, ""); s != nil || err == nil || fault == "yes" && !strings.Contains(err.Error(), "closed-fault") || fault == "no" && !strings.Contains(err.Error(), "select a spec") {
 			t.Errorf("panel: fault=%s state=%v error=%v", fault, s, err)
 		}
+	}
+}
+
+func TestS135SelectedSpec(t *testing.T) {
+	old := nextKernelOrphansFn
+	nextKernelOrphansFn = func(string) error { return nil }
+	t.Cleanup(func() { nextKernelOrphansFn = old })
+	for _, mode := range []string{"fresh", "stray-missing", "stray-invalid", "foreign-panel", "closed-kernel", "closed-legacy"} {
+		for _, cwd := range []bool{false, true} {
+			t.Run(fmt.Sprintf("%s/cwd=%v", mode, cwd), func(t *testing.T) {
+				enrolled := strings.HasPrefix(mode, "stray") || mode == "closed-kernel"
+				f, log := s135Probe(t, enrolled)
+				actorCmdGit(t, f, "branch", "spec/"+f.SpecID)
+				t.Setenv("PROBE_BOUNDED", "yes")
+				if strings.HasPrefix(mode, "stray") {
+					metadata := map[string]any{}
+					if mode == "stray-invalid" {
+						metadata["spec_id"] = "Not A Slug"
+					}
+					f.Fake.Records["stray"] = kernel.Record{ID: "stray", Type: "epic", Labels: []string{"spec:" + f.SpecID}, Metadata: metadata}
+				}
+				if mode == "foreign-panel" {
+					f.Fake.Records["other"] = kernel.Record{ID: "other", Type: "epic", Status: "open", Metadata: map[string]any{"spec_id": "777-other"}}
+					rebindWrite(t, f.Root, ".mindspec/specs/777-other/reviews/p/panel.json", "")
+				}
+				closed := strings.HasPrefix(mode, "closed")
+				if closed {
+					t.Setenv("PROBE_BOUNDED", "")
+					delete(f.Fake.Records[f.Epic].Metadata, kernel.KeyRun)
+					for id, r := range f.Fake.Records {
+						r.Status, r.Labels = "closed", nil
+						f.Fake.Records[id] = r
+					}
+				}
+				path := os.Getenv("PATH")
+				actorCmdStore(t, f)
+				t.Setenv("PATH", path)
+				store := kernel.NewStore(f.Root, f.Epic, f.Fake.Run)
+				store.Spec = f.SpecID
+				f.Fake.Calls = nil
+				_, err := store.All()
+				missing := closed && enrolled
+				check := func(err error) bool {
+					return err != nil && strings.Contains(err.Error(), "no epic found for spec "+f.SpecID)
+				}
+				if missing && !check(err) || !missing && err != nil {
+					t.Errorf("All: %v", err)
+				}
+				if !closed && len(f.Fake.Calls) != 1 {
+					t.Errorf("All reads: %v", f.Fake.Calls)
+				}
+				if !closed {
+					state, err := kernel.ReadState(store, f.SpecID, f.SpecDir)
+					if err != nil || state.Enrolled != enrolled {
+						t.Errorf("ReadState: enrolled=%v err=%v", state.Enrolled, err)
+					}
+				}
+				spec := f.SpecID
+				if cwd {
+					dir := filepath.Join(t.TempDir(), ".worktrees", "worktree-spec-"+spec)
+					f.Must(os.MkdirAll(dir, 0700))
+					withTestChdir(t, dir)
+					spec = ""
+				}
+				f.Must(os.WriteFile(log, nil, 0600))
+				handled, err := runKernelNext(&cobra.Command{}, f.Root, spec, "", 0, nil, false, "")
+				if missing && (!handled || !check(err)) || !missing && handled != enrolled || !enrolled && err != nil {
+					t.Errorf("next: handled=%v err=%v", handled, err)
+				}
+				if enrolled && !missing && (err == nil || !strings.Contains(err.Error(), "no implementation is ready")) {
+					t.Errorf("next lost its normal result: %v", err)
+				}
+				state, err := readPanelKernelState(f.Root, spec)
+				if missing && !check(err) || !missing && err != nil || !missing && (state != nil) != enrolled {
+					t.Errorf("panel: state=%v err=%v", state != nil, err)
+				}
+				calls, err := os.ReadFile(log)
+				f.Must(err)
+				if !closed && strings.Count(string(calls), "list ") != 2 {
+					t.Errorf("next and panel must each read once: %s", calls)
+				}
+				for _, call := range strings.Split(strings.TrimSpace(string(calls)), "\n") {
+					if strings.HasPrefix(call, "list ") && !strings.Contains(call, "--label spec:"+f.SpecID) && !strings.Contains(call, "--type epic") && !strings.Contains(call, "--parent ") {
+						t.Errorf("unbounded list: %s", call)
+					}
+					if !closed && strings.Contains(call, "--type epic") {
+						t.Errorf("extra epic read: %s", call)
+					}
+				}
+			})
+		}
+	}
+}
+
+func TestS135SelectedSpecPanelError(t *testing.T) {
+	for _, route := range []string{"labelled", "unlabelled", "discovery"} {
+		t.Run(route, func(t *testing.T) {
+			f, _ := s135Probe(t, false)
+			path := filepath.Join(f.SpecDir, "reviews", "p", "panel.json")
+			rebindWrite(t, f.Root, strings.TrimPrefix(path, f.Root+string(os.PathSeparator)), "")
+			spec := f.SpecID
+			if route == "discovery" {
+				spec = ""
+			} else {
+				actorCmdGit(t, f, "branch", "spec/"+spec)
+			}
+			if route == "unlabelled" {
+				r := f.Fake.Records[f.Epic]
+				r.Labels = nil
+				f.Fake.Records[f.Epic] = r
+			}
+			envPath := os.Getenv("PATH")
+			actorCmdStore(t, f)
+			t.Setenv("PATH", envPath)
+			_, err := readPanelKernelState(f.Root, spec)
+			if err == nil || !strings.Contains(err.Error(), f.SpecID) || !strings.Contains(err.Error(), path) || !strings.Contains(err.Error(), "repair") || strings.Contains(err.Error(), "restore the tracker store") {
+				t.Fatalf("wrong panel recovery: %v", err)
+			}
+		})
 	}
 }

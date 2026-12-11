@@ -47,6 +47,7 @@ type Cache struct {
 	openAllLoaded    bool
 	recordsAll       []ChildInfo
 	recordsAllLoaded bool
+	recordsScope     string
 
 	// Per-key memoization. Presence of the map key means "looked up successfully".
 	// I/O errors are never stored. specErrors stores data-resolution refusals.
@@ -175,11 +176,16 @@ func (c *Cache) OpenBeads() ([]ChildInfo, error) {
 	return open, nil
 }
 
-// allRecords reads every tracker record once per cache, including closed records.
+// allRecords caches a record snapshot, including closed records, for one scope.
 // Read and parse errors are not cached.
-func (c *Cache) allRecords() ([]ChildInfo, error) {
+func (c *Cache) allRecords(spec ...string) ([]ChildInfo, error) {
+	scope := strings.Join(spec, "")
 	fetch := func() ([]ChildInfo, error) {
-		data, err := listJSONFn("--all", "-n", "0")
+		args := []string{"--all", "-n", "0"}
+		if scope != "" {
+			args = append(args, "--label", "spec:"+scope)
+		}
+		data, err := listJSONFn(args...)
 		if err != nil {
 			return nil, err
 		}
@@ -194,14 +200,14 @@ func (c *Cache) allRecords() ([]ChildInfo, error) {
 	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	if c.recordsAllLoaded {
+	if c.recordsAllLoaded && c.recordsScope == scope {
 		return c.recordsAll, nil
 	}
 	records, err := fetch()
 	if err != nil {
 		return nil, err
 	}
-	c.recordsAll, c.recordsAllLoaded = records, true
+	c.recordsAll, c.recordsAllLoaded, c.recordsScope = records, true, scope
 	return records, nil
 }
 

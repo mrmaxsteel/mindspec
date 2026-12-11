@@ -894,3 +894,21 @@ func TestS134Enrol_FinalCycleAfterKilledCreate(t *testing.T) {
 		t.Fatal("missing final link after removal")
 	}
 }
+
+func TestS135SelectedSpecPlanRead(t *testing.T) {
+	f := enrolFixture(t)
+	e, _ := s135ForkGraph(t, f)
+	s135ApproveSpec(t, f, e)
+	enrolWrite(t, filepath.Join(f.Root, ".mindspec", "adr", "ADR-0001-core.md"), "# ADR-0001: Core\n\n- **Status**: Accepted\n- **Domain(s)**: core\n")
+	enrolWrite(t, filepath.Join(f.SpecDir, "plan.md"), strings.Replace(enrolPlan(3), "version:", "adr_citations: [ADR-0001]\nversion:", 1))
+	run := f.Fake.Run
+	t.Cleanup(SetPlanRunBDForTest(func(args ...string) ([]byte, error) {
+		call := strings.Join(args, " ")
+		if args[0] == "list" && !strings.Contains(call, "--label spec:"+f.SpecID) && !strings.Contains(call, "--type=epic") && !strings.Contains(call, "--type epic") {
+			return nil, fmt.Errorf("refused list: %s", call)
+		}
+		return run(args...)
+	}))
+	_, err := ApprovePlan(f.Root, f.SpecID, "operator", e)
+	f.Must(err)
+}

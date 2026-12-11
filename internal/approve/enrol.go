@@ -56,18 +56,25 @@ func approveEnrolment(root, specID, approvedBy, specDir, planPath string, result
 		if err != nil {
 			return err
 		}
+		_, runPresent := metadata[kernel.KeyRun]
+		approved, _, err := kernel.Decode[kernel.PlanApproval](metadata, kernel.KeyPlanApproval)
+		if err != nil {
+			return err
+		}
+		if runPresent && (bool(approved) || strings.EqualFold(fm.Status, "Approved")) {
+			return guard.NewFailure("plan approval already belongs to an enrolment", fmt.Sprintf("mindspec next-action %s --apply", idrender.Spec(specID)))
+		}
 		store := kernel.NewStore(root, epic, planRunBDFn)
 		store.Spec = specID
-		records, err := store.All()
+		read := store.All
+		if !runPresent {
+			read = store.EnrolmentRecords
+		}
+		records, err := read()
 		if err != nil {
 			return err
 		}
 		enrolled, err := enrolWitness(specDir, epic, records)
-		if err != nil {
-			return err
-		}
-		_, runPresent := metadata[kernel.KeyRun]
-		approved, _, err := kernel.Decode[kernel.PlanApproval](metadata, kernel.KeyPlanApproval)
 		if err != nil {
 			return err
 		}
@@ -273,18 +280,16 @@ func approveEnrolment(root, specID, approvedBy, specDir, planPath string, result
 }
 
 func enrolWitness(specDir, epic string, records []kernel.Record) (bool, error) {
-	w := kernelid.Witnesses{Epic: epic}
+	selected := kernel.Record{ID: epic}
+	keyed := false
 	for _, r := range records {
 		if r.ID == epic {
-			_, w.RunPresent = r.Metadata[kernel.KeyRun]
+			selected = r
 		}
-		w.IDs = append(w.IDs, r.ID)
-		w.Keys = append(w.Keys, r.Key())
+		keyed = keyed || kernelid.UnderEpic(r.ID, epic) || kernelid.UnderEpic(r.Key(), epic)
 	}
-	var err error
-	w.Orchestrated, err = kernelid.PanelOrchestrated(specDir)
-	enrolled, _ := kernelid.Enrolled(w)
-	return enrolled, err
+	enrolled, err := kernel.EnrolmentWitness(selected, records, specDir)
+	return enrolled || keyed, err
 }
 
 func enrolChunk(chunks []validate.WorkChunk, n int) validate.WorkChunk {

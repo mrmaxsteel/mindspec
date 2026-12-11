@@ -248,3 +248,26 @@ func TestS134Instruct_PreKernelBeadPanelRealReader(t *testing.T) {
 		t.Fatalf("the kernel state reader selected a pre-kernel epic: %+v", state)
 	}
 }
+
+func TestS135SelectedSpecInstructRead(t *testing.T) {
+	f := kerneltest.PreKernelSpec(t, kerneltest.WithFake(true))
+	dir := t.TempDir()
+	data, err := json.Marshal([]kernel.Record{f.Fake.Records[f.Epic]})
+	f.Must(err)
+	rows := filepath.Join(dir, "rows")
+	f.Must(os.WriteFile(rows, data, 0600))
+	log := filepath.Join(dir, "calls")
+	script := fmt.Sprintf("#!/bin/sh\necho x >> %q\ncase \"$*\" in 'list --label spec:%s --all --json -n 0') cat %q;; *) echo refused-list >&2; exit 1;; esac\n", log, f.SpecID, rows)
+	f.Must(os.WriteFile(filepath.Join(dir, "bd"), []byte(script), 0700))
+	t.Setenv("PATH", dir+string(os.PathListSeparator)+os.Getenv("PATH"))
+	t.Setenv("BEADS_DIR", filepath.Join(f.Root, ".beads"))
+	state, err := instructKernelStateFn(f.Root, f.SpecID)
+	if err != nil || state != nil {
+		t.Fatalf("legacy instruct: state=%v err=%v", state, err)
+	}
+	calls, err := os.ReadFile(log)
+	f.Must(err)
+	if string(calls) != "x\n" {
+		t.Fatalf("want one scoped read: %s", calls)
+	}
+}

@@ -93,7 +93,13 @@ func NewStore(root, epic string, run Runner) *Store {
 	return &Store{Root: root, Epic: epic, Run: run, NativeIDs: NativeIDs}
 }
 
-func (s *Store) All() ([]Record, error) {
+func (s *Store) All() ([]Record, error) { return s.all(true) }
+
+// EnrolmentRecords reads the scoped snapshot before initial epic labelling.
+// The enrolment writer resolves its epic first and labels it after its gates.
+func (s *Store) EnrolmentRecords() ([]Record, error) { return s.all(false) }
+
+func (s *Store) all(checkMissing bool) ([]Record, error) {
 	if s.loaded {
 		if s.stage != nil {
 			for _, r := range s.stage.source.index {
@@ -124,35 +130,27 @@ func (s *Store) All() ([]Record, error) {
 	if s.Spec == "" {
 		return nil, termsafe.NewFailure("select a spec before reading the store", "rerun with --spec <id>")
 	}
-	out, err := s.Run("list", "--label", "spec:"+s.Spec, "--all", "--json", "-n", "0")
+	records, err := s.list("list", "--label", "spec:"+s.Spec, "--all", "--json", "-n", "0")
 	if err != nil {
 		return nil, err
 	}
-	var records []Record
-	if err = json.Unmarshal(out, &records); err != nil {
-		return nil, fmt.Errorf("read store: %w", err)
-	}
-	s.index = records
 	if s.keyed == nil {
 		s.keyed = map[string]*Record{}
 	}
-	found, witnessed := false, false
+	found := false
+	s.index = nil
 	for _, r := range records {
-		copy := r
-		s.keyed[r.ID] = &copy
 		if r.Type == "epic" {
 			id, err := phase.ResolveSpec(phase.EpicInfo{ID: r.ID, Title: r.Title, Metadata: r.Metadata})
-			if err != nil {
-				return nil, err
+			if err != nil || id != s.Spec {
+				continue
 			}
-			if id == s.Spec && (s.Epic == "" || r.ID == s.Epic) {
-				found = true
-				witnessed, _ = EnrolmentWitness(r, records, "")
-			}
+			found = found || s.Epic == "" || r.ID == s.Epic
 		}
+		s.Remember(r)
 	}
-	if !found || !witnessed {
-		if err := s.checkScopeEnrollment(); err != nil {
+	if !found && checkMissing {
+		if err := s.checkMissingEpic(); err != nil {
 			return nil, err
 		}
 	}
@@ -168,23 +166,15 @@ func (s *Store) Discover() ([]Record, error) {
 			statuses = append(statuses, status)
 		}
 	}
-	out, err := s.Run("list", "--status", strings.Join(statuses, ","), "--json", "-n", "0")
+	rows, err := s.list("list", "--status", strings.Join(statuses, ","), "--json", "-n", "0")
 	if err != nil {
-		return nil, err
-	}
-	var rows []Record
-	if err = json.Unmarshal(out, &rows); err != nil {
 		return nil, err
 	}
 	if needed, err := s.needsClosedWitnesses(rows); err != nil {
 		return nil, err
 	} else if needed {
-		out, err := s.Run("list", "--status", "closed", "--json", "-n", "0")
+		closed, err := s.list("list", "--status", "closed", "--json", "-n", "0")
 		if err != nil {
-			return nil, err
-		}
-		var closed []Record
-		if err := json.Unmarshal(out, &closed); err != nil {
 			return nil, err
 		}
 		rows = append(rows, closed...)
@@ -194,6 +184,15 @@ func (s *Store) Discover() ([]Record, error) {
 		s.Remember(r)
 	}
 	return s.index, nil
+}
+
+func (s *Store) list(args ...string) ([]Record, error) {
+	var rows []Record
+	out, err := s.Run(args...)
+	if err == nil {
+		err = json.Unmarshal(out, &rows)
+	}
+	return rows, err
 }
 
 // ReadKey reads one physical identity and caches it for slug and ancestor lookup.

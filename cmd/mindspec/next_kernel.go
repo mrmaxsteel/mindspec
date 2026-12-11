@@ -51,8 +51,19 @@ func probeKernelStates(root, spec, target string) ([]kernel.State, bool, error) 
 	if err != nil && !discovery && !errors.Is(err, phase.ErrNoSpecID) {
 		return nil, false, err
 	}
+	if errors.Is(err, phase.ErrNoSpecID) {
+		epic, readErr := store.ReadKey(store.Epic)
+		if readErr != nil {
+			return nil, false, readErr
+		}
+		enrolled, readErr := store.EpicWitness(*epic, "")
+		if readErr != nil || !enrolled {
+			return nil, false, readErr
+		}
+		return nil, false, err
+	}
 	var rows []kernel.Record
-	if discovery || err != nil {
+	if discovery {
 		rows, err = store.Discover()
 	} else {
 		rows, err = store.All()

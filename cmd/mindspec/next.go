@@ -44,8 +44,8 @@ var nextCmd = &cobra.Command{
 and emits mode-appropriate guidance — going from "what should I do?"
 to "here's your bead, here's the mode, here are your rules" in one step.
 
-Use --spec to filter ready work to a specific spec. If multiple active specs
-exist and no --spec is given, the command fails with a list of candidates.
+Use --spec to select a spec. If omitted, use the current spec worktree.
+Outside a spec worktree, use --spec to select kernel work.
 
 An optional positional bead ID is honored on BOTH paths:
   - claim path (default): claim that bead — or error clearly if it is not
