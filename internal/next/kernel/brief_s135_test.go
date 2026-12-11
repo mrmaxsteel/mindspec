@@ -163,7 +163,7 @@ func TestS135FinalBriefFallback(t *testing.T) {
 	}
 }
 func TestS135FinalBriefNoRef(t *testing.T) {
-	f, _, _ := s135Final(t, 0, "feature\n")
+	f, base, _ := s135Final(t, 0, "feature\n")
 	r := f.Fake.Records[f.Epic]
 	delete(r.Metadata, "mindspec_fork_sha")
 	f.Fake.Records[r.ID] = r
@@ -172,7 +172,73 @@ func TestS135FinalBriefNoRef(t *testing.T) {
 	if err == nil || !strings.Contains(err.Error(), "origin/main") {
 		t.Fatalf("missing ref accepted: %v", err)
 	}
+	_, recovery, _ := strings.Cut(err.Error(), "\nrecovery: ")
+	if recovery != "git fetch origin 'refs/heads/main:refs/remotes/origin/main'" {
+		t.Fatal(recovery)
+	}
+	remote := filepath.Join(t.TempDir(), "remote.git")
+	s135Git(t, f, "clone", "--bare", "--no-hardlinks", f.Root, remote)
+	s135Git(t, f, "--git-dir="+remote, "update-ref", "refs/heads/main", base)
+	s135Git(t, f, "remote", "add", "origin", remote)
+	_, err = f.Command("sh", "-c", recovery)
+	f.Must(err)
+	_, err = kernel.Brief(f.State(), f.Epic+".final.r1.lens")
+	f.Must(err)
 }
+func TestS135FinalBriefFallbackContainsSubject(t *testing.T) {
+	f, _, subject := s135Final(t, 0, "feature\n")
+	r := f.Fake.Records[f.Epic]
+	delete(r.Metadata, "mindspec_fork_sha")
+	f.Fake.Records[r.ID] = r
+	child := s135Git(t, f, "-c", "user.name=K", "-c", "user.email=k@example.invalid", "commit-tree", subject+"^{tree}", "-p", subject, "-m", "landed")
+	s135Git(t, f, "update-ref", "refs/remotes/origin/main", child)
+	for _, render := range []func() (string, error){
+		func() (string, error) { return kernel.Brief(f.State(), f.Epic+".final.r1.lens") },
+		func() (string, error) { return kernel.ReviewSlotBody(f.State(), f.Epic+".final") },
+	} {
+		body, err := render()
+		if err == nil || body != "" || !strings.Contains(err.Error(), "origin/main") || !strings.Contains(err.Error(), subject) {
+			t.Fatalf("fallback must refuse with ref and subject: body=%q error=%v", body, err)
+		}
+	}
+}
+
+func TestS135FinalBriefRecovery(t *testing.T) {
+	f, base, subject := s135Final(t, 0, "feature\n")
+	for _, contains := range []bool{false, true} {
+		if contains {
+			child := s135Git(t, f, "-c", "user.name=K", "-c", "user.email=k@example.invalid", "commit-tree", subject+"^{tree}", "-p", subject, "-m", "landed")
+			s135Git(t, f, "update-ref", "refs/remotes/origin/main", child)
+		}
+		f.Must(f.Store.WriteMetadata(f.Epic, map[string]any{"mindspec_fork_sha": subject}))
+		_, err := kernel.ReviewSlotBody(f.State(), f.Epic+".final")
+		if err == nil {
+			t.Fatal("equal base accepted")
+		}
+		_, recovery, ok := strings.Cut(err.Error(), "\nrecovery: ")
+		if !ok {
+			t.Fatal(err)
+		}
+		if contains {
+			// This state needs the operator to select the original fork.
+			if recovery != "origin/main contains subject "+subject+". Select and record the original fork commit, which must be a strict ancestor of the subject" {
+				t.Fatal(recovery)
+			}
+		} else {
+			want := "bd update '" + f.Epic + "' --set-metadata mindspec_fork_sha='" + base + "'"
+			if recovery != want {
+				t.Fatalf("wrong recovery: %s", recovery)
+			}
+			// Apply the printed metadata update through the isolated store.
+			base = strings.TrimSuffix(strings.TrimPrefix(recovery, "bd update '"+f.Epic+"' --set-metadata mindspec_fork_sha='"), "'")
+		}
+		f.Must(f.Store.WriteMetadata(f.Epic, map[string]any{"mindspec_fork_sha": base}))
+		body, err := kernel.ReviewSlotBody(f.State(), f.Epic+".final")
+		f.Must(err)
+		briefContains(t, body, "Base: "+base, "+feature")
+	}
+}
+
 func TestS135FinalBriefCap(t *testing.T) {
 	f, base, subject := s135Final(t, 0, strings.Repeat("LARGE-DIFF-SENTINEL\n", 16000))
 	for _, render := range []func() (string, error){func() (string, error) { return kernel.Brief(f.State(), f.Epic+".final.r1.lens") }, func() (string, error) { return kernel.ReviewSlotBody(f.State(), f.Epic+".final") }} {

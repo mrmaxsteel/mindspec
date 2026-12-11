@@ -1,7 +1,6 @@
 package kernel
 
 import (
-	"encoding/hex"
 	"fmt"
 	"path/filepath"
 	"strings"
@@ -319,30 +318,25 @@ func briefScope(s State, gate string, round GateRound) ([]string, error) {
 }
 func briefBase(s State, item, subject string) (string, error) {
 	if item == "" {
-		if value, exists := s.Records[s.Epic].Metadata["mindspec_fork_sha"]; exists {
-			recovery := fmt.Sprintf("bd update %s --set-metadata mindspec_fork_sha=\"$(git merge-base %s %s)\"", briefQuote(s.Epic), briefQuote(briefDefaultRef(s.Root)), briefQuote(subject))
-			base, ok := value.(string)
-			raw, err := hex.DecodeString(base)
-			if !ok || err != nil || len(raw) != 20 {
-				return "", termsafe.NewFailure("recorded fork commit is invalid", recovery)
-			}
-			if _, err := actorGit(s.Root, "rev-parse", "--verify", base+"^{commit}"); err != nil {
-				return "", termsafe.NewFailure("recorded fork commit is absent", recovery)
-			}
-			if strings.EqualFold(base, subject) {
-				return "", termsafe.NewFailure("recorded fork commit equals the reviewed subject", recovery)
-			}
-			if _, err := actorGit(s.Root, "merge-base", "--is-ancestor", base, subject); err != nil {
-				return "", termsafe.NewFailure("recorded fork commit is not an ancestor of the reviewed subject", recovery)
-			}
-			return base, nil
-		}
 		ref := briefDefaultRef(s.Root)
+		if value, exists := s.Records[s.Epic].Metadata["mindspec_fork_sha"]; exists {
+			base, _ := value.(string)
+			checked, err := strictBriefBase(s.Root, base, subject)
+			if err != nil {
+				return "", termsafe.NewFailure("recorded fork commit "+err.Error(), briefForkRecovery(s, ref, subject))
+			}
+			return checked, nil
+		}
 		base, err := actorGit(s.Root, "merge-base", ref, subject)
 		if err != nil {
-			return "", termsafe.NewFailure("cannot resolve brief base from "+ref, "fetch "+ref+" and run the brief command again")
+			branch := strings.TrimPrefix(ref, "origin/")
+			return "", termsafe.NewFailure("cannot resolve brief base from "+ref, "git fetch origin "+briefQuote("refs/heads/"+branch+":refs/remotes/"+ref))
 		}
-		return base, nil
+		checked, err := strictBriefBase(s.Root, base, subject)
+		if err != nil {
+			return "", termsafe.NewFailure("brief base from "+ref+" for subject "+subject+" "+err.Error(), briefForkRecovery(s, ref, subject))
+		}
+		return checked, nil
 	}
 	for _, id := range s.Steps {
 		r := s.Records[id]
@@ -353,11 +347,50 @@ func briefBase(s State, item, subject string) (string, error) {
 				return "", err
 			}
 			if has && lease.ClaimBase != "" {
-				return lease.ClaimBase, nil
+				base, err := strictBriefBase(s.Root, lease.ClaimBase, subject)
+				if err != nil {
+					return "", termsafe.NewFailure("implementation claim base "+err.Error(), "check the implementation claim base and the reviewed subject")
+				}
+				return base, nil
 			}
 		}
 	}
 	return "", fmt.Errorf("work item has no passed implementation claim base")
+}
+
+// strictBriefBase checks every base source and returns its full commit id.
+func strictBriefBase(root, base, subject string) (string, error) {
+	if !objectID(base) {
+		return "", fmt.Errorf("is invalid")
+	}
+	commit, err := actorGit(root, "rev-parse", "--verify", strings.ToLower(base)+"^{commit}")
+	if err != nil || !objectID(commit) {
+		return "", fmt.Errorf("is absent")
+	}
+	target, err := actorGit(root, "rev-parse", "--verify", subject+"^{commit}")
+	if err != nil {
+		return "", fmt.Errorf("cannot resolve the reviewed subject")
+	}
+	if commit == target {
+		return "", fmt.Errorf("equals the reviewed subject")
+	}
+	if _, err := actorGit(root, "merge-base", "--is-ancestor", commit, target); err != nil {
+		return "", fmt.Errorf("is not an ancestor of the reviewed subject")
+	}
+	return commit, nil
+}
+
+func briefForkRecovery(s State, ref, subject string) string {
+	base, err := actorGit(s.Root, "merge-base", ref, subject)
+	if err == nil {
+		if checked, err := strictBriefBase(s.Root, base, subject); err == nil {
+			return fmt.Sprintf("bd update %s --set-metadata mindspec_fork_sha=%s", briefQuote(s.Epic), briefQuote(checked))
+		}
+		if base == subject {
+			return fmt.Sprintf("%s contains subject %s. Select and record the original fork commit, which must be a strict ancestor of the subject", ref, subject)
+		}
+	}
+	return "Select and record the original fork commit, which must be a strict ancestor of the reviewed subject"
 }
 
 const inlineDiffLimit = 256 * 1024
