@@ -149,7 +149,7 @@ func PriorRoundItems(dir, slot string, round int) (PriorItemsResult, error) {
 		if submission.FileSHA256 != findingHash(data) {
 			return unavailablePriorItems("file digest differs from the latest submission"), nil
 		}
-		v, err := ParseVerdictV2(data)
+		v, err := ParseStoredVerdictV2(data)
 		if err != nil {
 			return unavailablePriorItems("file does not contain a valid verdict"), nil
 		}

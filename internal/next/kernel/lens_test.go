@@ -262,10 +262,7 @@ func TestS134Lens_RepairAndRetry(t *testing.T) {
 				if err == nil {
 					t.Fatal("fault did not fire")
 				}
-				// The interrupted write is not the repair's output. Force repair to rebuild it.
-				round := tallyRound(t, f, gate)
-				round.Lenses = []kernel.SlotLens{{Slot: "R1", Lens: "stale"}}
-				f.Must(f.Store.WriteMetadata(gate, kernel.Metadata(kernel.KeyRound, round)))
+
 			}
 			f.Must(f.Store.SetStatusIf(id, "in_progress", "closed"))
 			out := reduce(t, f, true)
@@ -275,7 +272,7 @@ func TestS134Lens_RepairAndRetry(t *testing.T) {
 				}
 				_, err := kernel.Submit(f.State(), kernel.SubmitOptions{Step: id, Repair: true, Reason: "recover interrupted close"})
 				f.Must(err)
-				if !reflect.DeepEqual(tallyRound(t, f, gate).Lenses, record.Lenses) {
+				if !reflect.DeepEqual(roundLensesForTest(t, f, gate), record.Lenses) {
 					t.Fatal("repair wrote a receipt without replacing lenses")
 				}
 				f.Must(kernel.CheckRoundLens(f.State(), tallyRound(t, f, gate)))
@@ -317,7 +314,7 @@ func TestS134Lens_CrashTakeAndClosedRefusal(t *testing.T) {
 	l2 := lensRecordFor(t, f, gate, id, "L2")
 	_, err = submitLens(t, f, id, second, l2, nil)
 	f.Must(err)
-	if !reflect.DeepEqual(tallyRound(t, f, gate).Lenses, l2.Lenses) {
+	if !reflect.DeepEqual(roundLensesForTest(t, f, gate), l2.Lenses) {
 		t.Fatal("generation two did not replace all lenses")
 	}
 	before := kerneltest.Snapshot(t, f)
@@ -325,7 +322,7 @@ func TestS134Lens_CrashTakeAndClosedRefusal(t *testing.T) {
 	if err == nil {
 		t.Fatal("closed step accepted revoked generation")
 	}
-	if before != kerneltest.Snapshot(t, f) || !reflect.DeepEqual(tallyRound(t, f, gate).Lenses, l2.Lenses) {
+	if before != kerneltest.Snapshot(t, f) || !reflect.DeepEqual(roundLensesForTest(t, f, gate), l2.Lenses) {
 		t.Fatal("refused closed submit made close writes")
 	}
 	reduce(t, f, true)
@@ -498,4 +495,11 @@ func TestS134Lens_ImplementationSubmitAuthorizesLens(t *testing.T) {
 			t.Fatalf("implementation submit bypassed lens: %+v", doc)
 		}
 	}
+}
+
+func roundLensesForTest(t *testing.T, f *kerneltest.Fixture, gate string) []kernel.SlotLens {
+	t.Helper()
+	lenses, err := kernel.RoundLenses(f.State(), tallyRound(t, f, gate))
+	f.Must(err)
+	return lenses
 }

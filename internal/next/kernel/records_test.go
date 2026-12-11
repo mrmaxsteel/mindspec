@@ -108,7 +108,7 @@ func TestS134Records_AmendmentRoundTrips(t *testing.T) {
 		"take-via":         kernel.TakeReason{Reason: "take", At: fixedTime, Generation: 2, Via: "lease", RevokedTokenHash: "hash", Subject: "subject"},
 		"decision-slots":   kernel.DecisionRecord{Options: []string{"redispatch", "halt"}, Cause: "uncounted", Gate: "gate", Slots: []kernel.DecisionSlot{{Slot: "R2", Attempt: 3}}},
 		"prior-minimal":    minimal, "prior": prior,
-		"round-expanded": kernel.GateRound{Round: 2, Subject: "subject", Slots: []string{"slot"}, SlotCount: 1, Lenses: []kernel.SlotLens{{Slot: "R1", Lens: "inspect paths"}}, Lens: "lens", Verify: "verify", Prior: &prior, Judged: &kernel.Judged{Judge: "judge", Value: "carry-over", NewSubject: "subject"}},
+		"round-expanded": kernel.GateRound{Round: 2, Subject: "subject", Slots: []string{"slot"}, SlotCount: 1, Lens: "lens", Verify: "verify", Prior: &prior, Judged: &kernel.Judged{Judge: "judge", Value: "carry-over", NewSubject: "subject"}},
 		"record-receipt": kernel.Receipt{Kind: "passed", RecordSHA256: "digest", Generation: 1, SupersededGeneration: 2, Via: "repair", At: fixedTime.Format("2006-01-02T15:04:05Z07:00"), Retally: "verify"},
 	}
 	for name, value := range cases {

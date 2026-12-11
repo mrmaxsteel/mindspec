@@ -47,12 +47,7 @@ func (b commandToolBackend) SubmitSlot(t panel.ToolTarget, token string, payload
 		if err != nil {
 			return resolved, err
 		}
-		beadID := ""
-		if p.BeadID != nil {
-			beadID = *p.BeadID
-		}
-		resolved.Landed, err = landedBindingFor(checkoutReadMetadataFn, beadID, filepath.Base(t.Dir), p.Round)
-		return resolved, err
+		return resolvePanelLanding(resolved, p, filepath.Base(t.Dir), p.Round, checkoutReadMetadataFn)
 	}}
 	return backend.SubmitSlot(t, token, payload)
 }

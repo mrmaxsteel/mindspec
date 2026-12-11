@@ -121,7 +121,11 @@ func Submit(state State, options SubmitOptions) (Output, error) {
 			slot := tuple.Kind == "review-slot"
 			stored := recordKind(tuple.Kind) || slot
 			if slot && options.Artifact != "" {
-				if record, err = slotRecord(s, tuple, options.Artifact); err != nil {
+				read := slotRecord
+				if options.Repair {
+					read = slotRepairRecord
+				}
+				if record, err = read(s, tuple, options.Artifact); err != nil {
 					return err
 				}
 			}
@@ -141,7 +145,7 @@ func Submit(state State, options SubmitOptions) (Output, error) {
 						if err != nil {
 							return err
 						}
-						if record, err = slotRecord(s, tuple, path); err != nil {
+						if record, err = slotRepairRecord(s, tuple, path); err != nil {
 							return err
 						}
 					}
@@ -194,6 +198,17 @@ func Submit(state State, options SubmitOptions) (Output, error) {
 				}
 			} else if recordKind(tuple.Kind) != (options.Record != "" || storedRepair) || (tuple.Kind == "implement" || tuple.Kind == "fix") != (options.Commit != "") {
 				return actorFailure("artifact does not fit the step kind")
+			}
+			if slot {
+				// All sources, including metadata repair, normalise before hashing.
+				if record, err = normaliseSlotVerdict(s, []byte(record), true); err != nil {
+					return err
+				}
+				if options.Repair {
+					if err = slotRecordReceipted(s, r, []byte(record)); err != nil {
+						return err
+					}
+				}
 			}
 			var receipt Receipt
 			if stored {
@@ -722,7 +737,7 @@ func checkVerdict(s State, r Record, receipt Receipt) error {
 	if err != nil {
 		return err
 	}
-	verdict, err := panel.ParseVerdictV2(bytes)
+	verdict, err := panel.ParseStoredVerdictV2(bytes)
 	if err != nil {
 		return err
 	}

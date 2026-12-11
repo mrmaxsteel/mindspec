@@ -579,6 +579,7 @@ var hygieneTokens = []string{"/Users/", "/tmp/"}
 // otherwise schema-valid, and R6(b)'s append op runs both gates before
 // any file mutation.
 func HygienePredicate(data []byte) error {
+	MarkDispositionEvent("hygiene")
 	m, err := decodeRecord(data)
 	if err != nil {
 		return err

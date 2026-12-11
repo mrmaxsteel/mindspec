@@ -74,7 +74,7 @@ func unsafeCanonicalFixture(t *testing.T, kind string) (cliV2Fixture, *panel.Res
 	case "directory":
 		err = os.Mkdir(path, 0o700)
 	case "oversize":
-		err = os.WriteFile(path, append(raw, []byte(strings.Repeat(" ", panel.MaxVerdictBytes))...), 0o600)
+		err = os.WriteFile(path, append(raw, []byte(strings.Repeat(" ", panel.MaxStoredVerdictBytes))...), 0o600)
 	default:
 		t.Fatalf("unknown fixture kind %s", kind)
 	}

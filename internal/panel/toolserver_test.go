@@ -442,13 +442,28 @@ func TestS135ToolServerEndBeforeSubmitLock(t *testing.T) {
 func TestS135ToolServerEndBeforeEndAppend(t *testing.T) {
 	target, token, data, backend := toolFixture(t)
 	resolve := backend.Resolve
-	fired := false
+	resolved, fired := false, false
 	backend.Resolve = func(p Panel, slot RosterSlot) (SubmitResolution, error) {
-		if fired {
+		if resolved {
 			t.Fatal("resolver ran twice")
 		}
+		resolved = true
+		return resolve(p, slot)
+	}
+	// Submit has checked the attempt and stored the result. End the attempt
+	// after Submit's last write, so only the final end append can see it.
+	restore := SetDispositionLockHookForTest(func(event string, held bool) {
+		if fired || event != "store-write" || !held {
+			return
+		}
+		latest, err := LatestSubmissions(target.Dir, 1)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if latest[target.Slot].Seq != 1 {
+			return
+		}
 		fired = true
-		// Submit has checked the attempt. End it before Submit releases its lock.
 		raw, err := json.Marshal(submitLaunch(1, 1, "no_result"))
 		if err != nil {
 			t.Fatal(err)
@@ -456,14 +471,17 @@ func TestS135ToolServerEndBeforeEndAppend(t *testing.T) {
 		if err := appendRecordsLocked(target.Dir, raw); err != nil {
 			t.Fatal(err)
 		}
-		return resolve(p, slot)
-	}
+	})
+	defer restore()
 	_, err := backend.SubmitSlot(target, token, data)
 	if err == nil || !strings.Contains(err.Error(), "attempt has ended") {
 		t.Errorf("ended attempt needs a refusal: %v", err)
 	}
-	if !fired {
+	if !resolved {
 		t.Fatal("resolver did not run")
+	}
+	if !fired {
+		t.Fatal("attempt was not ended after the stored result")
 	}
 	latest, err := LatestSubmissions(target.Dir, 1)
 	if err != nil {
