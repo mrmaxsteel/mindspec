@@ -1,0 +1,176 @@
+package kernel_test
+
+import (
+	"bytes"
+	"encoding/json"
+	"fmt"
+	"os"
+	"path/filepath"
+	"reflect"
+	"strings"
+	"testing"
+
+	"github.com/mrmaxsteel/mindspec/internal/next/kernel"
+	"github.com/mrmaxsteel/mindspec/internal/next/kernel/kerneltest"
+	"github.com/mrmaxsteel/mindspec/internal/panel"
+	"github.com/mrmaxsteel/mindspec/internal/panel/paneltest"
+)
+
+func TestS135ReceiptMatchesRecord(t *testing.T) {
+	for _, kind := range []string{"APPROVE", "VOID", "REQUEST_CHANGES", "REJECT", "hard_block"} {
+		t.Run(kind, func(t *testing.T) {
+			f, id, lease, subject := slotRecordFixture(t)
+			v := paneltest.Verdict(kind)
+			if kind == "hard_block" {
+				v.Verdict, v.HardBlock = "APPROVE", true
+			}
+			v.Model, v.ReviewedSHA = "test-model", subject[:7]
+			v.Rationale = strings.Repeat("r", 10240) + " /tmp/source"
+			v.InputsRead = []string{"source.go"}
+			for i := 0; i < 100; i++ {
+				v.CommandsRun = append(v.CommandsRun, panel.CommandRun{Cmd: strings.Repeat("c", 4096), Exit: json.Number(fmt.Sprint(i % 2)), Tail: strings.Repeat("t", 4096)})
+			}
+			data := paneltest.Bytes(t, v)
+			file := attemptVerdict(t, f, "R1", string(data))
+			_, err := kernel.Submit(f.State(), kernel.SubmitOptions{Step: id, Lease: lease.Token, Artifact: file})
+			f.Must(err)
+			row := actorRecord(t, f, id)
+			receipt := actorReceipt(t, f, id)
+			stored, err := kernel.ReceiptBytes(row, receipt)
+			f.Must(err)
+			if receipt.RecordSHA256 != digestOf(string(stored)) || receipt.RecordSHA256 == digestOf(string(data)) {
+				t.Fatal("receipt did not hash the normalised stored record")
+			}
+			got, err := panel.ParseVerdictV2(stored)
+			f.Must(err)
+			if got.ReviewedSHA != subject || bytes.Contains(stored, []byte(`"inputs_read"`)) || len(got.CommandsRun) != 100 {
+				t.Fatal("kernel slot did not normalise its record")
+			}
+			for _, cmd := range got.CommandsRun {
+				if len(cmd.Cmd) > 160 || cmd.Tail != "" {
+					t.Fatal("kernel slot retained command output or an uncapped command")
+				}
+			}
+			if kind == "APPROVE" || kind == "VOID" {
+				if len(got.Rationale) > 500 {
+					t.Fatal("kernel rationale exceeds cap")
+				}
+			} else if got.Rationale != panel.RedactFindingPaths(v.Rationale) {
+				t.Fatal("kernel shortened blocking text")
+			}
+			row.Metadata[kernel.KeyRecord] = string(stored) + " "
+			if _, err := kernel.ReceiptBytes(row, receipt); err == nil {
+				t.Fatal("receipt accepted altered stored bytes")
+			}
+		})
+	}
+}
+
+func TestS135VetoIdentity(t *testing.T) {
+	for _, kind := range []string{"REJECT", "REQUEST_CHANGES", "APPROVE", "unparseable"} {
+		t.Run(kind, func(t *testing.T) {
+			f := reducerFixture(t)
+			gate := f.Items[0] + ".review"
+			registerGate(t, f, gate, "review", 1)
+			dir := filepath.Join(f.SpecDir, "reviews", "review")
+			want, wantText := "", ""
+			for i := 1; i <= 3; i++ {
+				v := paneltest.Verdict("APPROVE")
+				v.Slot, v.Model, v.ReviewedSHA = fmt.Sprintf("R%d", i), "test-model", gateHead(t, f, gate)
+				if i == 1 && kind != "unparseable" {
+					v.Verdict = kind
+					v.HardBlock = kind != "REJECT"
+					v.Rationale = strings.Repeat("r", 10240) + " /tmp/source"
+					texts := []string{panel.RedactFindingPaths(v.Rationale)}
+					if kind == "REQUEST_CHANGES" {
+						v.ConcreteChangesRequired = []panel.ChangeRequired{{Text: strings.Repeat("c", 10240) + " /tmp/change", Basis: "traced"}}
+						texts = append(texts, panel.RedactFindingPaths(v.ConcreteChangesRequired[0].Text))
+					}
+					if kind == "APPROVE" {
+						v.Findings = []string{"minor note is not a veto identity"}
+					}
+					wantText = strings.Join(texts, "\n")
+					want = digestOf(wantText)
+				}
+				data := paneltest.Bytes(t, v)
+				_, err := panel.Submit(panel.SubmitTarget{Dir: dir, Slot: v.Slot, Round: 1}, data, verifyResolution)
+				f.Must(err)
+				stored, err := os.ReadFile(filepath.Join(dir, v.Slot+"-round-1.json"))
+				f.Must(err)
+				closeSlotPass(t, f, gate+".r1."+v.Slot, stored)
+				if i == 1 && kind != "unparseable" {
+					got, err := panel.ParseVerdictV2(stored)
+					f.Must(err)
+					texts := []string{got.Rationale}
+					for _, item := range got.ConcreteChangesRequired {
+						texts = append(texts, item.Text)
+					}
+					if digestOf(strings.Join(texts, "\n")) != want {
+						t.Fatal("stored veto identity differs from the payload")
+					}
+				}
+			}
+			if kind == "unparseable" {
+				data := `{"verdict":"REJECT"}`
+				put(t, filepath.Join(dir, "R9-round-1.json"), data)
+				want, wantText = digestOf(data), "the verdict file gives no reason"
+			}
+			reduce(t, f, true)
+			id, _ := verifyRecord(t, f, gate, 0)
+			findings, _, err := kernel.Decode[[]kernel.Finding](record(t, f, id).Metadata, kernel.KeyFindings)
+			f.Must(err)
+			if len(findings) != 1 || findings[0].Finding != "veto" || findings[0].FindingSHA256 != want || findings[0].Text != wantText {
+				t.Fatalf("veto did not hash the full redacted rationale and changes: %+v", findings)
+			}
+		})
+	}
+}
+
+func TestS135LensStoredOnce(t *testing.T) {
+	f, gate, id := lensFixture(t)
+	lease := leaseActor(t, f, id, kernel.LeaseDeps{})
+	lens := lensRecordFor(t, f, gate, id, "inspect this exact focus")
+	_, err := submitLens(t, f, id, lease, lens, nil)
+	f.Must(err)
+	round := tallyRound(t, f, gate)
+	data, err := json.Marshal(record(t, f, gate).Metadata[kernel.KeyRound])
+	f.Must(err)
+	var fields map[string]any
+	f.Must(json.Unmarshal(data, &fields))
+	if _, copied := fields["lenses"]; copied || round.Lens != id {
+		t.Fatalf("round copied the lens list: %s", data)
+	}
+	got, err := kernel.RoundLenses(f.State(), round)
+	f.Must(err)
+	if !reflect.DeepEqual(got, lens.Lenses) {
+		t.Fatal("round did not read the named lens record")
+	}
+	// A newer unused attempt must not replace the record this round names.
+	other := lens
+	other.Step = id + ".a2"
+	other.Lenses = []kernel.SlotLens{{Slot: "R1", Lens: "wrong attempt"}}
+	f.Create(other.Step, gate)
+	encoded, err := json.Marshal(other)
+	f.Must(err)
+	f.Must(f.Store.WriteMetadata(other.Step, kernel.Metadata(kernel.KeyRecord, string(encoded))))
+	got, err = kernel.RoundLenses(f.State(), round)
+	f.Must(err)
+	if !reflect.DeepEqual(got, lens.Lenses) {
+		t.Fatal("round selected another lens attempt")
+	}
+	missing := round
+	missing.Lens = "absent"
+	if _, err := kernel.RoundLenses(f.State(), missing); err == nil {
+		t.Fatal("missing lens record was accepted")
+	}
+	// The shared seeder must produce the same shape as a real lens close.
+	seed := reducerFixture(t)
+	kerneltest.Authorise(seed, seed.Items[0]+".review", gateRound(t, seed, seed.Items[0]+".review", 1, gateHead(t, seed, seed.Items[0]+".review")))
+	metadata := record(t, seed, seed.Items[0]+".review").Metadata[kernel.KeyRound]
+	data, err = json.Marshal(metadata)
+	f.Must(err)
+	f.Must(json.Unmarshal(data, &fields))
+	if _, copied := fields["lenses"]; copied {
+		t.Fatal("seeder copied the lens list")
+	}
+}

@@ -186,7 +186,7 @@ func lensCreate(s State) (Changes, error) {
 		if scope.Judge != "" {
 			w.Create.Metadata[KeyRePanel] = scope
 		}
-		round.Lens, round.Lenses = id, nil
+		round.Lens = id
 		// Publish the pointer first. A crash before create reconstructs this attempt.
 		c.Writes = append(c.Writes, Write{Kind: "metadata", ID: gate, Metadata: Metadata(KeyRound, round)}, w)
 	}
@@ -228,7 +228,7 @@ func lensRetryBasis(s State, r Record) Record {
 }
 
 func lensCloseWrites(s State, r Record, _ Receipt) ([]Write, error) {
-	round, err := activeActorRound(s, r)
+	_, err := activeActorRound(s, r)
 	if err != nil {
 		return nil, err
 	}
@@ -236,13 +236,32 @@ func lensCloseWrites(s State, r Record, _ Receipt) ([]Write, error) {
 	if err != nil {
 		return nil, err
 	}
-	lens, err := strictRecord[LensRecord](data)
+	_, err = strictRecord[LensRecord](data)
 	if err != nil {
 		return nil, err
 	}
-	t, _, _ := r.Tuple()
-	round.Lenses = lens.Lenses
-	return []Write{{Kind: "metadata", ID: activeGate(s, t.Gate), Metadata: Metadata(KeyRound, round)}}, nil
+	return nil, nil
+}
+
+// RoundLenses reads the single lens record named by round. It never selects
+// another attempt or substitutes lens text from the round metadata.
+func RoundLenses(s State, round GateRound) ([]SlotLens, error) {
+	r, exists := s.Records[round.Lens]
+	if round.Lens == "" || !exists {
+		return nil, actorFailure("the round's lens record is missing")
+	}
+	data, err := recordBytes(r)
+	if err != nil {
+		return nil, err
+	}
+	record, err := strictRecord[LensRecord](data)
+	if err != nil {
+		return nil, err
+	}
+	if record.Step != round.Lens || record.Lenses == nil {
+		return nil, actorFailure("lens record does not match the round's lens step")
+	}
+	return record.Lenses, nil
 }
 
 // CheckRoundLens checks only the lens attempt explicitly named by the round.

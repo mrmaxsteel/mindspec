@@ -213,12 +213,7 @@ func launchSubmit(root string, reg panel.Registration, slot string, k int, data 
 		if err != nil {
 			return resolved, err
 		}
-		beadID := ""
-		if p.BeadID != nil {
-			beadID = *p.BeadID
-		}
-		resolved.Landed, err = landedBindingFor(checkoutReadMetadataFn, beadID, reg.Slug(), p.Round)
-		return resolved, err
+		return resolvePanelLanding(resolved, p, reg.Slug(), p.Round, checkoutReadMetadataFn)
 	})
 }
 

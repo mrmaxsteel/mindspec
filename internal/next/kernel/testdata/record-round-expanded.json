@@ -5,12 +5,6 @@
     "slot"
   ],
   "slot_count": 1,
-  "lenses": [
-    {
-      "slot": "R1",
-      "lens": "inspect paths"
-    }
-  ],
   "lens": "lens",
   "verify": "verify",
   "prior": {

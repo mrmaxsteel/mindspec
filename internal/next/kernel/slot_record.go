@@ -48,7 +48,16 @@ func slotRecord(s State, t Tuple, name string) (string, error) {
 	if !utf8.Valid(data) {
 		return "", termsafe.NewFailure("verdict file is not valid UTF-8", slotRecovery(s, t))
 	}
-	return string(data), nil
+	stored, warnings, err := panel.NormaliseVerdict(data, func(short string) (string, error) {
+		return actorGit(s.Root, "rev-parse", "--verify", short+"^{commit}")
+	})
+	if err != nil {
+		return "", err
+	}
+	for _, warning := range warnings {
+		fmt.Fprintln(os.Stderr, "warning: "+warning)
+	}
+	return string(stored), nil
 }
 
 // slotFileInPanel accepts a verdict file outside the attempt directories only

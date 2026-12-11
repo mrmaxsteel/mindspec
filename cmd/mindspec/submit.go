@@ -125,12 +125,7 @@ func publishSubmittedReview(state kernel.State, step string, receipt kernel.Rece
 			if err != nil {
 				return resolved, err
 			}
-			item := ""
-			if p.BeadID != nil {
-				item = *p.BeadID
-			}
-			resolved.Landed, err = landedBindingFor(panelSubmitMetadataFn, item, reg.Slug(), tuple.Round)
-			return resolved, err
+			return resolvePanelLanding(resolved, p, reg.Slug(), tuple.Round, panelSubmitMetadataFn)
 		})
 		return err
 	}
