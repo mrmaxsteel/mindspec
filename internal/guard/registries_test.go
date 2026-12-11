@@ -8,13 +8,13 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
-	"runtime"
 	"strconv"
 	"strings"
 	"testing"
 
 	"github.com/mrmaxsteel/mindspec/internal/idvalidate"
 	"github.com/mrmaxsteel/mindspec/internal/idvalidate/idrender"
+	"github.com/mrmaxsteel/mindspec/internal/testroot"
 	"github.com/mrmaxsteel/mindspec/internal/workspace/containment"
 )
 
@@ -1301,10 +1301,7 @@ func closedChildDeletionRefusal(id string) error {
 
 func repoRootFromGuardTestDir(t *testing.T) string {
 	t.Helper()
-	_, thisFile, _, ok := runtime.Caller(0)
-	if !ok {
-		t.Fatal("runtime.Caller failed")
-	}
+	thisFile := filepath.Join(testroot.Dir(t), "registries_test.go")
 	return filepath.Join(filepath.Dir(thisFile), "..", "..")
 }
 

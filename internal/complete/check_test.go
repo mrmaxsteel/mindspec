@@ -12,13 +12,13 @@ import (
 	"path/filepath"
 	"reflect"
 	"regexp"
-	"runtime"
 	"strconv"
 	"strings"
 	"testing"
 
 	"github.com/mrmaxsteel/mindspec/internal/bead"
 	"github.com/mrmaxsteel/mindspec/internal/guard"
+	"github.com/mrmaxsteel/mindspec/internal/testroot"
 	"github.com/mrmaxsteel/mindspec/internal/validate"
 )
 
@@ -306,10 +306,7 @@ func TestS133CompleteCheck_SurfaceHasNoInternalCitations(t *testing.T) {
 	if !forbidden.MatchString("see ADR-0041") {
 		t.Fatal("reference detector did not fire")
 	}
-	_, file, _, ok := runtime.Caller(0)
-	if !ok {
-		t.Fatal("missing source location")
-	}
+	file := filepath.Join(testroot.Dir(t), "check_test.go")
 	root := filepath.Clean(filepath.Join(filepath.Dir(file), "../.."))
 	for _, path := range []string{"internal/complete/check.go", "cmd/mindspec/complete.go", "internal/complete/complete.go", "internal/complete/materialize.go", "internal/validate/divergence.go"} {
 		data, err := os.ReadFile(filepath.Join(root, path))

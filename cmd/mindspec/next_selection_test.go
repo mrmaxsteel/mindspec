@@ -10,7 +10,6 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"runtime"
 	"strings"
 	"testing"
 
@@ -19,6 +18,7 @@ import (
 	"github.com/mrmaxsteel/mindspec/internal/next"
 	"github.com/mrmaxsteel/mindspec/internal/phase"
 	"github.com/mrmaxsteel/mindspec/internal/rules"
+	"github.com/mrmaxsteel/mindspec/internal/testroot"
 	"github.com/mrmaxsteel/mindspec/internal/validate/readiness"
 	"github.com/mrmaxsteel/mindspec/internal/workspace"
 	"github.com/spf13/cobra"
@@ -1103,10 +1103,7 @@ func TestNextMenu_PrintsSpecIDForm(t *testing.T) {
 
 // Both fixture constructors must consume the production pflag definitions.
 func TestNextSelection_UsesProductionFlagRegistration(t *testing.T) {
-	_, source, _, ok := runtime.Caller(0)
-	if !ok {
-		t.Fatal("missing source location")
-	}
+	source := filepath.Join(testroot.Dir(t), "next_selection_test.go")
 	file, err := parser.ParseFile(token.NewFileSet(), source, nil, 0)
 	if err != nil {
 		t.Fatal(err)

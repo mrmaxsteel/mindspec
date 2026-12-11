@@ -9,7 +9,6 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"runtime"
 	"strings"
 	"sync"
 	"testing"
@@ -17,6 +16,7 @@ import (
 
 	"github.com/mrmaxsteel/mindspec/internal/next/kernel"
 	"github.com/mrmaxsteel/mindspec/internal/next/kernel/kerneltest"
+	"github.com/mrmaxsteel/mindspec/internal/testroot"
 )
 
 func actorCmdGit(t *testing.T, f *kerneltest.Fixture, args ...string) string {
@@ -219,12 +219,7 @@ func fakeBDBinary(t *testing.T) string {
 		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
 		defer cancel()
 		cmd := exec.CommandContext(ctx, "go", "build", "-race=false", "-o", path, "./internal/next/kernel/kerneltest/fakebd")
-		_, source, _, ok := runtime.Caller(0)
-		if !ok {
-			fakeBDBuild.err = fmt.Errorf("cannot locate fake bd source")
-			return
-		}
-		cmd.Dir = filepath.Clean(filepath.Join(filepath.Dir(source), "..", ".."))
+		cmd.Dir = testroot.Root(t)
 		if out, err := cmd.CombinedOutput(); err != nil {
 			fakeBDBuild.err = fmt.Errorf("build fake bd: %w: %s", err, out)
 			return

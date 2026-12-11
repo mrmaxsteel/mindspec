@@ -34,9 +34,10 @@ import (
 	"go/token"
 	"os"
 	"path/filepath"
-	"runtime"
 	"strings"
 	"testing"
+
+	"github.com/mrmaxsteel/mindspec/internal/testroot"
 )
 
 const allowlistPrefix = "boundary-allowlisted:"
@@ -105,7 +106,7 @@ func itoa(n int) string {
 // TestEnforcementHasNoGitLeaks is the lifetime invariant installed by
 // spec 085. See the package doc-comment for the full doctrine.
 func TestEnforcementHasNoGitLeaks(t *testing.T) {
-	_, thisFile, _, _ := runtime.Caller(0)
+	thisFile := filepath.Join(testroot.Dir(t), "boundary_test.go")
 	thisDir := filepath.Dir(thisFile)
 	repoRoot := filepath.Join(thisDir, "..", "..")
 	enforcementPkgs := []string{

@@ -4,17 +4,15 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
-	"runtime"
 	"strings"
 	"testing"
+
+	"github.com/mrmaxsteel/mindspec/internal/testroot"
 )
 
 func panelDocRoot(t *testing.T) string {
 	t.Helper()
-	_, file, _, ok := runtime.Caller(0)
-	if !ok {
-		t.Fatal("cannot find repository")
-	}
+	file := filepath.Join(testroot.Dir(t), "user_docs_spec131_test.go")
 	return filepath.Join(filepath.Dir(file), "..", "..")
 }
 func readPanelDoc(t *testing.T, rel string) string {

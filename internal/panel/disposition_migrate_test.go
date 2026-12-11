@@ -13,9 +13,10 @@ import (
 	"bytes"
 	"os"
 	"path/filepath"
-	"runtime"
 	"sort"
 	"testing"
+
+	"github.com/mrmaxsteel/mindspec/internal/testroot"
 )
 
 // wantGateMapping is the R4 short→canonical gate table pinned as a
@@ -379,10 +380,7 @@ func TestSplitJSONLLines_OversizedLineFailsClosed(t *testing.T) {
 // three directories up.
 func repoRootFromMigrateTest(t *testing.T) string {
 	t.Helper()
-	_, thisFile, _, ok := runtime.Caller(0)
-	if !ok {
-		t.Fatal("runtime.Caller(0) failed to resolve this test file's path")
-	}
+	thisFile := filepath.Join(testroot.Dir(t), "disposition_migrate_test.go")
 	root := filepath.Dir(filepath.Dir(filepath.Dir(thisFile)))
 	if _, err := os.Stat(filepath.Join(root, "go.mod")); err != nil {
 		t.Fatalf("resolved repo root %s has no go.mod: %v", root, err)
