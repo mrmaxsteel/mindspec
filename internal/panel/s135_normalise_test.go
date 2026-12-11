@@ -391,3 +391,62 @@ func TestS135SubmitLockScope(t *testing.T) {
 		}
 	})
 }
+
+func TestS135NormaliseGrowth(t *testing.T) {
+	for _, kind := range []string{"REQUEST_CHANGES", "REJECT", "hard_block"} {
+		t.Run(kind, func(t *testing.T) {
+			target, data, resolve := submitFixture(t)
+			v, err := ParseVerdictV2(data)
+			if err != nil {
+				t.Fatal(err)
+			}
+			v.Verdict = kind
+			if kind == "hard_block" {
+				v.Verdict, v.HardBlock = "APPROVE", true
+			}
+			if kind == "REQUEST_CHANGES" {
+				v.ConcreteChangesRequired = []ChangeRequired{{Text: strings.Repeat("/tmp/ ", 10000), Basis: "hypothesis"}}
+			}
+			v.Rationale = ""
+			room := MaxVerdictBytes - len(mustMarshal(t, v)) - 1
+			v.Rationale = strings.Repeat("/tmp/ ", room/6) + strings.Repeat("x", room%6)
+			raw := mustMarshal(t, v)
+			if len(raw) != MaxVerdictBytes-1 {
+				t.Fatal("payload is not just below the incoming limit")
+			}
+			if _, err := ParseVerdictV2(raw); err != nil {
+				t.Fatal(err)
+			}
+			receipt, err := Submit(target, raw, resolve)
+			if err != nil {
+				t.Fatalf("valid growing verdict was refused: %v", err)
+			}
+			stored, err := ReadVerdictFile(filepath.Join(target.Dir, "R1-round-1.json"), 2)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if len(stored) <= MaxVerdictBytes || receipt.FileSHA256 != findingHash(stored) {
+				t.Fatal("stored growth or receipt hash is wrong")
+			}
+			got, err := ParseStoredVerdictV2(stored)
+			if err != nil {
+				t.Fatalf("stored verdict does not parse: %v", err)
+			}
+			if got.Rationale != RedactFindingPaths(v.Rationale) || len(got.ConcreteChangesRequired) != len(v.ConcreteChangesRequired) {
+				t.Fatal("blocking text was shortened")
+			}
+			for i, item := range v.ConcreteChangesRequired {
+				if got.ConcreteChangesRequired[i].Text != RedactFindingPaths(item.Text) {
+					t.Fatal("blocking change text was shortened")
+				}
+			}
+			result, err := TallyRecords(target.Dir, map[string][]byte{"R1-round-1.json": stored})
+			if err != nil || len(result.Verdicts) != 1 || result.InvalidCount() != 0 {
+				t.Fatalf("stored verdict did not tally: %v, %v", result, err)
+			}
+			if _, _, err := NormaliseVerdict(append(raw, ' ', ' '), nil); err == nil {
+				t.Fatal("oversize incoming payload was accepted")
+			}
+		})
+	}
+}

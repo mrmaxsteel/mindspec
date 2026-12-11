@@ -173,7 +173,7 @@ func Submit(target SubmitTarget, data []byte, resolve SubmitResolver) (Submissio
 					fmt.Fprintln(os.Stderr, "warning: "+warning)
 				}
 			}
-			v, err = ParseVerdictV2(data)
+			v, err = ParseStoredVerdictV2(data)
 			if err != nil {
 				return err
 			}

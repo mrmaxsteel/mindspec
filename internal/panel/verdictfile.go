@@ -8,7 +8,7 @@ import (
 )
 
 // ReadVerdictFile reads a regular verdict file without following its final
-// symlink or waiting on a pipe. Only v2 rounds enforce MaxVerdictBytes.
+// symlink or waiting on a pipe. Only v2 rounds enforce MaxStoredVerdictBytes.
 func ReadVerdictFile(path string, schema int) ([]byte, error) {
 	f, err := safefile.Open(path)
 	if err != nil {
@@ -16,7 +16,7 @@ func ReadVerdictFile(path string, schema int) ([]byte, error) {
 	}
 	var reader io.Reader = f
 	if schema == 2 {
-		reader = io.LimitReader(f, MaxVerdictBytes+1)
+		reader = io.LimitReader(f, MaxStoredVerdictBytes+1)
 	}
 	data, err := io.ReadAll(reader)
 	closeErr := f.Close()
@@ -26,8 +26,8 @@ func ReadVerdictFile(path string, schema int) ([]byte, error) {
 	if closeErr != nil {
 		return nil, closeErr
 	}
-	if schema == 2 && len(data) > MaxVerdictBytes {
-		return nil, fmt.Errorf("verdict file exceeds 1 MiB")
+	if schema == 2 && len(data) > MaxStoredVerdictBytes {
+		return nil, fmt.Errorf("stored verdict exceeds %d bytes", MaxStoredVerdictBytes)
 	}
 	return data, nil
 }

@@ -80,7 +80,7 @@ func roundFindings(s State, res *panel.Result) ([]Finding, map[string]string, er
 		data := bytesByName[v.File]
 		var payload panel.FindingVerdict
 		parsed := false
-		if verdict, err := panel.ParseVerdictV2(data); err == nil {
+		if verdict, err := panel.ParseStoredVerdictV2(data); err == nil {
 			payload.Rationale, parsed = verdict.Rationale, true
 			for _, change := range verdict.ConcreteChangesRequired {
 				payload.ConcreteChangesRequired = append(payload.ConcreteChangesRequired, change.Text)

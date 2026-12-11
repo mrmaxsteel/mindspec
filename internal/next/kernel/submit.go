@@ -722,7 +722,7 @@ func checkVerdict(s State, r Record, receipt Receipt) error {
 	if err != nil {
 		return err
 	}
-	verdict, err := panel.ParseVerdictV2(bytes)
+	verdict, err := panel.ParseStoredVerdictV2(bytes)
 	if err != nil {
 		return err
 	}

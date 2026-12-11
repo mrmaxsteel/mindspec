@@ -625,7 +625,7 @@ func tallyWithPanel(dir string, readLedger func(string) ([][]byte, error), regis
 		var payload FindingVerdict
 		payloadErr := json.Unmarshal(data, &payload)
 		if round.VerdictSchema == 2 {
-			if parsed, parseErr := ParseVerdictV2(data); parseErr == nil {
+			if parsed, parseErr := ParseStoredVerdictV2(data); parseErr == nil {
 				payload, payloadErr = parsed.FindingVerdict(), nil
 				for i, item := range parsed.ConcreteChangesRequired {
 					if item.ArtifactPath != "" {
@@ -704,7 +704,7 @@ func ReadSubmittedFindingVerdictRecords(dir, slot string, round int, records map
 			if err != nil {
 				return FindingVerdict{}, err
 			}
-			parsed, err := ParseVerdictV2(data)
+			parsed, err := ParseStoredVerdictV2(data)
 			return parsed.FindingVerdict(), err
 		}
 	}
@@ -828,8 +828,8 @@ func verdictBytes(dir, name string, schema int, records map[string][]byte) ([]by
 	if data == nil {
 		return nil, fmt.Errorf("stored record does not match its receipt")
 	}
-	if schema == 2 && len(data) > MaxVerdictBytes {
-		return nil, fmt.Errorf("verdict file exceeds 1 MiB")
+	if schema == 2 && len(data) > MaxStoredVerdictBytes {
+		return nil, fmt.Errorf("stored verdict exceeds %d bytes", MaxStoredVerdictBytes)
 	}
 	return data, nil
 }

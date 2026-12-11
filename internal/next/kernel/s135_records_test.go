@@ -174,3 +174,34 @@ func TestS135LensStoredOnce(t *testing.T) {
 		t.Fatal("seeder copied the lens list")
 	}
 }
+
+func TestS135NormaliseGrowth(t *testing.T) {
+	f, id, lease, subject := slotRecordFixture(t)
+	v := paneltest.Verdict("REQUEST_CHANGES")
+	v.Model, v.ReviewedSHA, v.Rationale = "test-model", subject, ""
+	room := panel.MaxVerdictBytes - len(paneltest.Bytes(t, v)) - 1
+	v.Rationale = strings.Repeat("/tmp/ ", room/6) + strings.Repeat("x", room%6)
+	raw := paneltest.Bytes(t, v)
+	if len(raw) != panel.MaxVerdictBytes-1 {
+		t.Fatal("payload is not just below the incoming limit")
+	}
+	_, err := panel.ParseVerdictV2(raw)
+	f.Must(err)
+	file := attemptVerdict(t, f, "R1", string(raw))
+	_, err = kernel.Submit(f.State(), kernel.SubmitOptions{Step: id, Lease: lease.Token, Artifact: file})
+	f.Must(err)
+	row, receipt := actorRecord(t, f, id), actorReceipt(t, f, id)
+	stored, err := kernel.ReceiptBytes(row, receipt)
+	f.Must(err)
+	if row.Status != "closed" || len(stored) <= panel.MaxVerdictBytes {
+		t.Fatal("kernel did not store the growing verdict")
+	}
+	got, err := panel.ParseStoredVerdictV2(stored)
+	f.Must(err)
+	if got.Rationale != panel.RedactFindingPaths(v.Rationale) || !reflect.DeepEqual(got.ConcreteChangesRequired, v.ConcreteChangesRequired) {
+		t.Fatal("kernel shortened blocking text")
+	}
+	// An identical retry reads and validates the stored record.
+	_, err = kernel.Submit(f.State(), kernel.SubmitOptions{Step: id, Lease: lease.Token, Artifact: file})
+	f.Must(err)
+}

@@ -16,6 +16,12 @@ import (
 )
 
 const MaxVerdictBytes = 1 << 20
+
+// MaxStoredVerdictBytes covers NormaliseVerdict output. JSON escaping uses at
+// most six bytes per input byte. A redacted /tmp/ uses 16 bytes for five input
+// bytes, including HTML escapes. Other tokens are longer. Resolving a seven
+// digit commit id adds at most 33 bytes. Caps and field removal cannot add bytes.
+const MaxStoredVerdictBytes = 6*MaxVerdictBytes + 33
 const MaxCommandTailBytes = 4096
 
 type ChangeRequired struct {
@@ -103,7 +109,7 @@ func verdictV2Definition() *verdictSchemaNode {
 	})
 	s.Properties["findings"].Description = "Minor notes on APPROVE verdicts. Use panel defer with ccr[i] to defer a note. These notes do not count toward the gate."
 	s.Properties["concrete_changes_required"].Items.Properties["command"].Description = "Required for executed items. Submit drops command on a traced item and warns with its field path. Forbidden on hypothesis items."
-	s.Description = "Transport and relation checks outside this schema: file size at most 1 MiB; UTF-8 tail size at most 4096 bytes; void_reason presence only for VOID; non-empty rationale unless VOID; executed command index binding; command dropped on traced items with a field-path warning and forbidden on hypothesis items; verdict and concrete_changes_required cardinality."
+	s.Description = "Transport and relation checks outside this schema: incoming file size at most 1 MiB; UTF-8 tail size at most 4096 bytes; void_reason presence only for VOID; non-empty rationale unless VOID; executed command index binding; command dropped on traced items with a field-path warning and forbidden on hypothesis items; verdict and concrete_changes_required cardinality."
 	return s
 }
 
@@ -263,11 +269,22 @@ func normalizeIntegers(v any) any {
 	}
 	return v
 }
+
+// ParseVerdictV2 checks an incoming payload, including its transport limit.
 func ParseVerdictV2(data []byte) (VerdictV2, error) {
+	if len(data) > MaxVerdictBytes {
+		return VerdictV2{}, verdictError("", "file exceeds 1 MiB")
+	}
+	return ParseStoredVerdictV2(data)
+}
+
+// ParseStoredVerdictV2 checks the full schema and relations after normalisation.
+// Stored records can exceed the incoming limit due to redaction and escaping.
+func ParseStoredVerdictV2(data []byte) (VerdictV2, error) {
 	MarkDispositionEvent("parse")
 	var v VerdictV2
-	if len(data) > MaxVerdictBytes {
-		return v, verdictError("", "file exceeds 1 MiB")
+	if len(data) > MaxStoredVerdictBytes {
+		return v, verdictError("", fmt.Sprintf("stored verdict exceeds %d bytes", MaxStoredVerdictBytes))
 	}
 	if !utf8.Valid(data) {
 		return v, verdictError("", "file is not UTF-8")

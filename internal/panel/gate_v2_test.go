@@ -562,7 +562,7 @@ func TestGate_PreV2LargeVerdict(t *testing.T) {
 
 func TestGateV2_OversizeVerdictWithoutSubmission(t *testing.T) {
 	target, _, _ := submitFixture(t)
-	createWrite(t, target.Dir, "R1-round-1.json", `{"verdict":"APPROVE","rationale":"`+strings.Repeat("x", MaxVerdictBytes)+`"}`)
+	createWrite(t, target.Dir, "R1-round-1.json", `{"verdict":"APPROVE","rationale":"`+strings.Repeat("x", MaxStoredVerdictBytes)+`"}`)
 	r := gateV2Read(t, target.Dir)
 	if r.InvalidCount() != 1 || len(r.Verdicts) != 1 || r.Verdicts[0].ReadError == "" || r.PassRule(true) {
 		t.Fatalf("oversize v2 verdict must be INVALID: %+v", r)
@@ -578,7 +578,7 @@ func TestGateV2_OversizeVerdictAfterClosedFinal(t *testing.T) {
 	if _, err := Submit(target, data, resolve); err != nil {
 		t.Fatal(err)
 	}
-	createWrite(t, target.Dir, "R1-round-1.json", strings.Repeat("x", MaxVerdictBytes+1))
+	createWrite(t, target.Dir, "R1-round-1.json", strings.Repeat("x", MaxStoredVerdictBytes+1))
 	slots, err := ReadSlotStatuses(gateV2Read(t, target.Dir), nil, time.Now())
 	if err != nil || len(slots) != 2 || slots[0].Status != "damaged" || slots[1].Status != "missing" {
 		t.Fatalf("unreadable closed final verdict must be damaged: %+v %v", slots, err)
@@ -619,7 +619,7 @@ func TestGateV2_UnreadableVerdictStatusOrder(t *testing.T) {
 					seedTestRecords(t, target.Dir, submitLaunch(1, 1, "launch_failed"))
 				}
 			}
-			createWrite(t, target.Dir, "R1-round-1.json", strings.Repeat("x", MaxVerdictBytes+1))
+			createWrite(t, target.Dir, "R1-round-1.json", strings.Repeat("x", MaxStoredVerdictBytes+1))
 			slots, err := ReadSlotStatuses(gateV2Read(t, target.Dir), nil, time.Now())
 			if err != nil || len(slots) != 2 || slots[0].Status != tc.want || len(slots[0].Annotations) == 0 || !strings.HasPrefix(slots[0].Annotations[0], "verdict read failed: ") {
 				t.Fatalf("unreadable file must keep the ordered status %s: %+v %v", tc.want, slots, err)

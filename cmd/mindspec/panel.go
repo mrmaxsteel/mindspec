@@ -1054,7 +1054,7 @@ func collectSlotChanges(reg panel.Registration, res *panel.Result, records map[s
 		}
 		var items []string
 		if res.VerdictSchema == 2 {
-			v2, err := panel.ParseVerdictV2(data)
+			v2, err := panel.ParseStoredVerdictV2(data)
 			if err != nil {
 				sc.DecodeErr = err.Error()
 			} else {
