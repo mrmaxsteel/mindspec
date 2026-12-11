@@ -8,10 +8,11 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
-	"runtime"
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/mrmaxsteel/mindspec/internal/testroot"
 )
 
 // JudgeFault describes the source rewrite and the test that consumes it.
@@ -29,11 +30,7 @@ func JudgeRefusalFault(t *testing.T, producer string, fault JudgeFault) bool {
 	if os.Getenv("S134_JUDGE_FAULT") == producer {
 		return true
 	}
-	_, here, _, ok := runtime.Caller(0)
-	if !ok {
-		t.Fatal("cannot locate fault fixture source")
-	}
-	root := filepath.Clean(filepath.Join(filepath.Dir(here), "../../../.."))
+	root := testroot.Root(t)
 	replacements := map[string]string{}
 	// Keep any caller's mutation overlay when this fixture adds its IO fault.
 	if name := os.Getenv("S134_SOURCE_OVERLAY"); name != "" {
