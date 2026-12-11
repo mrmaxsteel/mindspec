@@ -60,13 +60,15 @@ func RequirementsAtTip(root, specID, path string) (string, error) {
 }
 
 // ResolveRequirements expands a recorded reference only when its digest matches.
-// Design fields from earlier releases remain readable.
+// A missing reference is valid only while the branch section is empty.
 func ResolveRequirements(root, specID, design string) (string, error) {
 	lines := strings.Split(design, "\n")
+	referenced := false
 	for i, line := range lines {
 		if !strings.HasPrefix(line, requirementsMarker) {
 			continue
 		}
+		referenced = true
 		var ref requirementsRef
 		err := json.Unmarshal([]byte(strings.TrimPrefix(line, requirementsMarker)), &ref)
 		digest, hexErr := hex.DecodeString(ref.SHA256)
@@ -81,6 +83,29 @@ func ResolveRequirements(root, specID, design string) (string, error) {
 			return "", requirementsDigestFailure(specID)
 		}
 		lines[i] = section
+	}
+	// An empty design must still detect a section added after enrolment.
+	if !referenced && specID != "" {
+		absolute, err := filepath.Abs(root)
+		if err != nil {
+			return "", err
+		}
+		specDir, err := workspace.SpecDir(absolute, specID)
+		if err != nil {
+			return "", err
+		}
+		tree := workspace.TreeRootForSpecDir(specDir)
+		path, err := filepath.Rel(tree, filepath.Join(specDir, "spec.md"))
+		if err != nil {
+			return "", err
+		}
+		section, err := RequirementsAtTip(root, specID, filepath.ToSlash(path))
+		if err != nil {
+			return "", err
+		}
+		if section != "" {
+			return "", requirementsDigestFailure(specID)
+		}
 	}
 	return strings.Join(lines, "\n"), nil
 }

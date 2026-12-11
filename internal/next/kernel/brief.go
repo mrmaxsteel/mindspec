@@ -261,7 +261,11 @@ func renderBriefContext(b *strings.Builder, s State, item string) error {
 	if item == "" {
 		items = s.Items
 		if _, recorded := s.Records[s.Epic].Metadata["mindspec_fork_sha"]; !recorded {
-			fmt.Fprintf(b, "Base fallback: merge-base %s and the reviewed subject.\n", termsafe.Escape(briefDefaultRef(s.Root)))
+			ref, err := briefDefaultRef(s.Root)
+			if err != nil {
+				return err
+			}
+			fmt.Fprintf(b, "Base fallback: merge-base %s and the reviewed subject.\n", termsafe.Escape(ref))
 		}
 	}
 	for i, id := range items {
@@ -318,53 +322,49 @@ func briefScope(s State, gate string, round GateRound) ([]string, error) {
 }
 func briefBase(s State, item, subject string) (string, error) {
 	if item == "" {
-		ref := briefDefaultRef(s.Root)
 		if value, exists := s.Records[s.Epic].Metadata["mindspec_fork_sha"]; exists {
 			base, _ := value.(string)
 			checked, err := strictBriefBase(s.Root, base, subject)
 			if err != nil {
-				return "", termsafe.NewFailure("recorded fork commit "+err.Error(), briefForkRecovery(s, ref, subject))
+				return "", termsafe.NewFailure("recorded fork commit "+err.Error(), briefForkRecovery(s, subject))
 			}
 			return checked, nil
 		}
-		if _, err := actorGit(s.Root, "rev-parse", "--verify", ref+"^{commit}"); err != nil {
-			branch := strings.TrimPrefix(ref, "origin/")
-			return "", termsafe.NewFailure("cannot resolve brief base from "+ref, "git fetch origin "+briefQuote("refs/heads/"+branch+":refs/remotes/"+ref))
+		ref, err := briefDefaultRef(s.Root)
+		if err != nil {
+			return "", err
 		}
 		if shallow, err := actorGit(s.Root, "rev-parse", "--is-shallow-repository"); err == nil && shallow == "true" {
 			return "", termsafe.NewFailure("cannot select a brief base: the history is shallow", "git fetch --unshallow origin")
 		}
 		base, err := actorGit(s.Root, "merge-base", ref, subject)
 		if err != nil {
-			return "", termsafe.NewFailure(ref+" and subject "+subject+" share no history", briefForkRecovery(s, ref, subject))
+			return "", termsafe.NewFailure(ref+" and subject "+subject+" share no history", briefForkRecovery(s, subject))
 		}
 		checked, err := strictBriefBase(s.Root, base, subject)
 		if err != nil {
-			return "", termsafe.NewFailure("brief base from "+ref+" for subject "+subject+" "+err.Error(), briefForkRecovery(s, ref, subject))
+			return "", termsafe.NewFailure("brief base from "+ref+" for subject "+subject+" "+err.Error(), briefForkRecovery(s, subject))
 		}
 		return checked, nil
 	}
+	claimRecovery := "restore the passed implementation claim and its original lease for work item " + briefQuote(item) + " before rendering the brief"
 	for _, id := range s.Steps {
 		r := s.Records[id]
 		t, _, _ := r.Tuple()
 		if t.Kind == "implement" && t.WorkItem == item && passed(s, r) {
 			lease, has, err := Decode[LeaseRecord](r.Metadata, KeyLease)
 			if err != nil {
-				return "", err
+				return "", termsafe.NewWrappedFailure(err, "implementation claim lease is invalid", claimRecovery)
 			}
 			if has && lease.ClaimBase != "" {
-				base, err := strictBriefBase(s.Root, lease.ClaimBase, subject)
-				if err != nil {
-					return "", termsafe.NewFailure("implementation claim base "+err.Error(), "check the implementation claim base and the reviewed subject")
-				}
-				return base, nil
+				return lease.ClaimBase, nil
 			}
 		}
 	}
-	return "", fmt.Errorf("work item has no passed implementation claim base")
+	return "", termsafe.NewFailure("work item has no passed implementation claim base", claimRecovery)
 }
 
-// strictBriefBase checks every base source and returns its full commit id.
+// strictBriefBase checks a final brief base and returns its full commit id.
 func strictBriefBase(root, base, subject string) (string, error) {
 	if !objectID(base) {
 		return "", fmt.Errorf("is invalid")
@@ -386,7 +386,8 @@ func strictBriefBase(root, base, subject string) (string, error) {
 	return commit, nil
 }
 
-func briefForkRecovery(s State, ref, subject string) string {
+func briefForkRecovery(s State, subject string) string {
+	ref, _ := briefDefaultRef(s.Root)
 	base, err := actorGit(s.Root, "merge-base", ref, subject)
 	if err == nil {
 		if checked, err := strictBriefBase(s.Root, base, subject); err == nil {
@@ -413,16 +414,19 @@ func renderBriefPathLines(b *strings.Builder, paths []string, prefix string) {
 	}
 }
 
-func briefDefaultRef(root string) string {
+// briefDefaultRef uses a candidate only when it resolves to a commit.
+func briefDefaultRef(root string) (string, error) {
+	candidates := []string{}
 	if ref, err := actorGit(root, "symbolic-ref", "--quiet", "refs/remotes/origin/HEAD"); err == nil && strings.HasPrefix(ref, "refs/remotes/origin/") {
-		return strings.TrimPrefix(ref, "refs/remotes/")
+		candidates = append(candidates, strings.TrimPrefix(ref, "refs/remotes/"))
 	}
-	for _, ref := range []string{"origin/main", "origin/master"} {
-		if _, err := actorGit(root, "rev-parse", "--verify", ref); err == nil {
-			return ref
+	candidates = append(candidates, "origin/main", "origin/master")
+	for _, ref := range candidates {
+		if _, err := actorGit(root, "rev-parse", "--verify", ref+"^{commit}"); err == nil {
+			return ref, nil
 		}
 	}
-	return "origin/main"
+	return "", termsafe.NewFailure("cannot resolve brief base from "+strings.Join(candidates, ", "), "git fetch origin '+refs/heads/*:refs/remotes/origin/*' && git remote set-head origin --auto")
 }
 
 func renderBriefDiff(b *strings.Builder, s State, old, newest string, paths []string) error {

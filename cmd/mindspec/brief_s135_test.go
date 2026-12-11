@@ -126,6 +126,15 @@ func TestS135RepairRequirementsDigest(t *testing.T) {
 }
 
 func TestS135RepairRequirementsEmpty(t *testing.T) {
+	s135RepairRequirementsSections(t, []string{"", "first", "changed", "", ""}, "## ADR Decisions\nKeep these citations.")
+}
+
+func TestS135RepairRequirementsAdded(t *testing.T) {
+	s135RepairRequirementsSections(t, []string{"", "added after enrolment"}, "")
+}
+
+func s135RepairRequirementsSections(t *testing.T, sections []string, citations string) {
+	t.Helper()
 	f := kerneltest.Enrolled(t, kerneltest.WithFake(true))
 	actorCmdGit(t, f, "add", ".")
 	actorCmdGit(t, f, "-c", "user.name=Kernel Test", "-c", "user.email=kernel@example.invalid", "commit", "-qm", "no requirements")
@@ -135,7 +144,6 @@ func TestS135RepairRequirementsEmpty(t *testing.T) {
 		f.Fake.Records[id] = r
 	}
 	id := f.Items[0]
-	citations := "## ADR Decisions\nKeep these citations."
 	r := f.Fake.Records[id]
 	r.Design = citations
 	f.Fake.Records[id] = r
@@ -143,7 +151,9 @@ func TestS135RepairRequirementsEmpty(t *testing.T) {
 	repairFindRootFn = func() (string, error) { return f.Root, nil }
 	repairRequirementsRunBD = func(_ string, args ...string) ([]byte, error) { return f.Fake.Run(args...) }
 	t.Cleanup(func() { repairFindRootFn = oldRoot; repairRequirementsRunBD = oldRun })
-	for _, section := range []string{"", "first", "changed", "", ""} {
+	gate := id + ".review"
+	f.Must(f.Store.WriteMetadata(gate, kernel.Metadata(kernel.KeyRound, kernel.GateRound{Round: 1, Paths: []string{"feature.txt"}})))
+	for _, section := range sections {
 		subjectCLIWrite(t, f.Root, ".mindspec/specs/"+f.SpecID+"/spec.md", "# Spec\n"+func() string {
 			if section == "" {
 				return ""
@@ -153,18 +163,24 @@ func TestS135RepairRequirementsEmpty(t *testing.T) {
 		actorCmdGit(t, f, "add", ".")
 		actorCmdGit(t, f, "-c", "user.name=Kernel Test", "-c", "user.email=kernel@example.invalid", "commit", "--allow-empty", "-qm", "section")
 		design := f.Fake.Records[id].Design
-		_, err := contextpack.ResolveRequirements(f.Root, f.SpecID, design)
-		if strings.Contains(design, "Requirements reference:") && (err == nil || !strings.Contains(err.Error(), "repair requirements-digest")) {
-			t.Fatalf("changed section did not refuse: %v", err)
-		}
-		if !strings.Contains(design, "Requirements reference:") {
+		_, err := kernel.ReviewSlotBody(f.State(), gate)
+		if strings.Contains(design, "Requirements reference:") || section != "" {
+			want := "requirements digest does not match the spec branch\nrecovery: mindspec repair requirements-digest " + f.SpecID
+			if err == nil || !strings.Contains(err.Error(), want) {
+				t.Fatalf("changed section did not refuse: %v", err)
+			}
+			_, recovery, _ := strings.Cut(err.Error(), "\nrecovery: ")
+			if recovery != "mindspec repair requirements-digest "+f.SpecID {
+				t.Fatal(recovery)
+			}
+		} else {
 			f.Must(err)
 		}
 		if out, err := runRepairRequirements(t, f.SpecID); err != nil {
 			t.Fatalf("%v %s", err, out)
 		}
 		design = f.Fake.Records[id].Design
-		rendered, err := contextpack.ResolveRequirements(f.Root, f.SpecID, design)
+		rendered, err := kernel.ReviewSlotBody(f.State(), gate)
 		f.Must(err)
 		if !strings.Contains(rendered, citations) || (section != "" && !strings.Contains(rendered, section)) {
 			t.Fatalf("repair lost section or citations: %q", rendered)

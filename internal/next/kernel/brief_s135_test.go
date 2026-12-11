@@ -65,6 +65,11 @@ func s135Final(t *testing.T, stale int, content string) (*kerneltest.Fixture, st
 	}
 	s135Write(t, filepath.Join(f.Root, ".mindspec", "config.yaml"), "enforcement:\n  panel_gate: false\n")
 	s135Write(t, filepath.Join(f.SpecDir, "spec.md"), "# Spec\n\n## Requirements\nSPEC-TEXT-SENTINEL\n\n## Acceptance Criteria\n- [ ] Works.\n")
+	for _, id := range f.Items {
+		r := f.Fake.Records[id]
+		r.Design = contextpack.RequirementsDesign(f.SpecDir, "SPEC-TEXT-SENTINEL")
+		f.Fake.Records[id] = r
+	}
 	s135Commit(t, f)
 	s135Git(t, f, "branch", "-M", "main")
 	// The remote base has real changes absent from the local main branch.
@@ -175,18 +180,20 @@ func s135MissingRef(t *testing.T, branch string) {
 	f.Fake.Records[r.ID] = r
 	s135Git(t, f, "update-ref", "-d", "refs/remotes/origin/main")
 	s135Git(t, f, "symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/"+branch)
+	remote := filepath.Join(t.TempDir(), "remote.git")
+	s135Git(t, f, "clone", "--bare", "--no-hardlinks", f.Root, remote)
+	s135Git(t, f, "--git-dir="+remote, "update-ref", "refs/heads/"+branch, base)
+	s135Git(t, f, "--git-dir="+remote, "symbolic-ref", "HEAD", "refs/heads/"+branch)
+	s135Git(t, f, "remote", "add", "origin", remote)
 	_, err := kernel.Brief(f.State(), f.Epic+".final.r1.lens")
 	if err == nil || !strings.Contains(err.Error(), "origin/"+branch) {
 		t.Fatalf("missing ref accepted: %v", err)
 	}
 	_, recovery, _ := strings.Cut(err.Error(), "\nrecovery: ")
-	if recovery != "git fetch origin 'refs/heads/"+branch+":refs/remotes/origin/"+branch+"'" {
+	if recovery != "git fetch origin '+refs/heads/*:refs/remotes/origin/*' && git remote set-head origin --auto" {
 		t.Fatal(recovery)
 	}
-	remote := filepath.Join(t.TempDir(), "remote.git")
-	s135Git(t, f, "clone", "--bare", "--no-hardlinks", f.Root, remote)
-	s135Git(t, f, "--git-dir="+remote, "update-ref", "refs/heads/"+branch, base)
-	s135Git(t, f, "remote", "add", "origin", remote)
+
 	_, err = f.Command("sh", "-c", recovery)
 	f.Must(err)
 	_, err = kernel.Brief(f.State(), f.Epic+".final.r1.lens")
@@ -451,5 +458,99 @@ func TestS135FinalBriefCapPaths(t *testing.T) {
 	}
 	if !strings.Contains(body, "Read the diff with:\ngit diff '"+base+".."+subject+"' --\n") {
 		t.Fatal("missing bounded full diff command")
+	}
+}
+
+// Each candidate must resolve to a commit before the brief uses it.
+func TestS135FinalBriefDefaultCandidates(t *testing.T) {
+	for _, state := range []string{"dangling-head", "no-head-trunk", "tree-head", "master-only", "tree-main-recovery"} {
+		t.Run(state, func(t *testing.T) {
+			f, base, _ := s135Final(t, 0, "feature\n")
+			s := f.State()
+			delete(s.Records[s.Epic].Metadata, "mindspec_fork_sha")
+			ref := "origin/main"
+			switch state {
+			case "dangling-head":
+				s135Git(t, f, "symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/master")
+			case "tree-head":
+				tree := s135Git(t, f, "rev-parse", base+"^{tree}")
+				s135Git(t, f, "update-ref", "refs/remotes/origin/develop", tree)
+				s135Git(t, f, "symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/develop")
+			case "master-only":
+				s135Git(t, f, "update-ref", "refs/remotes/origin/master", base)
+				s135Git(t, f, "update-ref", "-d", "refs/remotes/origin/main")
+				ref = "origin/master"
+			case "no-head-trunk", "tree-main-recovery":
+				branch := "trunk"
+				if state == "tree-main-recovery" {
+					branch = "main"
+				}
+				remote := filepath.Join(t.TempDir(), "remote.git")
+				s135Git(t, f, "clone", "--bare", "--no-hardlinks", f.Root, remote)
+				s135Git(t, f, "--git-dir="+remote, "update-ref", "refs/heads/"+branch, base)
+				s135Git(t, f, "--git-dir="+remote, "symbolic-ref", "HEAD", "refs/heads/"+branch)
+				if branch == "trunk" {
+					s135Git(t, f, "--git-dir="+remote, "update-ref", "-d", "refs/heads/main")
+				}
+				s135Git(t, f, "remote", "add", "origin", remote)
+				s135Git(t, f, "symbolic-ref", "--delete", "refs/remotes/origin/HEAD")
+				s135Git(t, f, "update-ref", "-d", "refs/remotes/origin/main")
+				if state == "tree-main-recovery" {
+					tree := s135Git(t, f, "rev-parse", base+"^{tree}")
+					s135Git(t, f, "update-ref", "refs/remotes/origin/main", tree)
+				}
+				_, before := kernel.ReviewSlotBody(s, f.Epic+".final")
+				if before == nil {
+					t.Fatal("missing default refs accepted")
+				}
+				_, recovery, ok := strings.Cut(before.Error(), "\nrecovery: ")
+				if !ok {
+					t.Fatal(before)
+				}
+				out, err := f.Command("sh", "-c", recovery)
+				if err != nil {
+					t.Fatalf("recovery: %v %s", err, out)
+				}
+				ref = "origin/" + branch
+			}
+			body, err := kernel.ReviewSlotBody(s, f.Epic+".final")
+			f.Must(err)
+			briefContains(t, body, "Base: "+base, "Base fallback: merge-base "+ref, "+feature")
+		})
+	}
+}
+
+func TestS135BriefClaimRecovery(t *testing.T) {
+	for _, state := range []string{"invalid-lease", "empty-lease", "no-passed-claim"} {
+		t.Run(state, func(t *testing.T) {
+			f, base, subject := s135Final(t, 0, "feature\n")
+			item := f.Items[0]
+			id := item + ".impl.a1"
+			f.Create(id, item)
+			f.Must(f.Store.WriteReceipt(id, kernel.Receipt{Kind: "passed", Retally: "fixture"}))
+			f.Must(f.Store.SetStatusIf(id, "open", "closed"))
+			var lease any = kernel.LeaseRecord{}
+			if state == "invalid-lease" {
+				lease = "invalid"
+			}
+			f.Must(f.Store.WriteMetadata(id, kernel.Metadata(kernel.KeyLease, lease)))
+			if state == "no-passed-claim" {
+				f.Must(f.Store.SetStatusIf(id, "closed", "open"))
+			}
+			gate := item + ".review"
+			f.Must(f.Store.WriteMetadata(gate, kernel.Metadata(kernel.KeyRound, kernel.GateRound{Round: 1, Subject: subject})))
+			_, err := kernel.ReviewSlotBody(f.State(), gate)
+			if err == nil || !strings.Contains(err.Error(), "recovery: restore the passed implementation claim and its original lease for work item '"+item+"' before rendering the brief") {
+				t.Fatalf("claim refusal has no repair: %v", err)
+			}
+			// Restore the original claim and lease as the recovery directs.
+			f.Must(f.Store.WriteMetadata(id, kernel.Metadata(kernel.KeyLease, kernel.LeaseRecord{ClaimBase: base})))
+			if state == "no-passed-claim" {
+				f.Must(f.Store.SetStatusIf(id, "open", "closed"))
+			}
+			body, err := kernel.ReviewSlotBody(f.State(), gate)
+			f.Must(err)
+			briefContains(t, body, "feature.txt")
+		})
 	}
 }

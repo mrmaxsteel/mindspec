@@ -28,18 +28,17 @@ func TestS135BriefBaseAllSources(t *testing.T) {
 			git("-c", "user.name=K", "-c", "user.email=k@example.invalid", "commit", "-q", "--allow-empty", "-m", "subject")
 			subject := git("rev-parse", "HEAD")
 			side := git("-c", "user.name=K", "-c", "user.email=k@example.invalid", "commit-tree", base+"^{tree}", "-p", base, "-m", "side")
-			for _, source := range []string{"fork", "claim"} {
+			for _, source := range []string{"fork", "validation"} {
 				for name, value := range map[string]string{"valid": strings.ToUpper(base), "equal": subject, "side": side, "short": base[:12], "absent": strings.Repeat("f", len(base)), "invalid": "main"} {
 					t.Run(source+"/"+name, func(t *testing.T) {
 						s := State{Root: dir, Epic: "e", Steps: []string{"i"}, Records: map[string]Record{
 							"e": {Metadata: map[string]any{"mindspec_fork_sha": value}},
 							"i": {Status: "closed", Metadata: map[string]any{KeyTuple: Tuple{Kind: "implement", WorkItem: "item"}, KeyClose: Receipt{Kind: "passed", Retally: "fixture"}, KeyLease: LeaseRecord{ClaimBase: value}}},
 						}}
-						item := ""
-						if source == "claim" {
-							item = "item"
+						got, err := briefBase(s, "", subject)
+						if source == "validation" {
+							got, err = strictBriefBase(dir, value, subject)
 						}
-						got, err := briefBase(s, item, subject)
 						if name == "valid" {
 							if err != nil || got != base {
 								t.Fatalf("full ancestor: got %q, error %v", got, err)
@@ -47,9 +46,34 @@ func TestS135BriefBaseAllSources(t *testing.T) {
 						} else if err == nil || got != "" {
 							t.Fatalf("accepted %s base %q: %q, %v", source, value, got, err)
 						}
+						if source == "fork" && name != "valid" {
+							_, recovery, ok := strings.Cut(err.Error(), "\nrecovery: ")
+							_, selected, field := strings.Cut(recovery, "mindspec_fork_sha='")
+							if !ok || !field {
+								t.Fatal(err)
+							}
+							selected = strings.TrimSuffix(selected, "'")
+							if selected == "<strict-ancestor-commit>" {
+								selected = base
+							}
+							s.Records["e"].Metadata["mindspec_fork_sha"] = selected
+							if got, err := briefBase(s, "", subject); err != nil || got != base {
+								t.Fatalf("recovery did not repair the fork: %q, %v", got, err)
+							}
+						}
 					})
 				}
 			}
 		})
+	}
+}
+
+func TestS135BriefClaimBaseEqualsSubject(t *testing.T) {
+	s := State{Steps: []string{"i"}, Records: map[string]Record{
+		"i": {Status: "closed", Metadata: map[string]any{KeyTuple: Tuple{Kind: "implement", WorkItem: "item"}, KeyClose: Receipt{Kind: "passed", Retally: "fixture"}, KeyLease: LeaseRecord{ClaimBase: "same-subject"}}},
+	}}
+	got, err := briefBase(s, "item", "same-subject")
+	if err != nil || got != "same-subject" {
+		t.Fatalf("claim base changed: %q, %v", got, err)
 	}
 }

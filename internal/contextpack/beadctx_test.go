@@ -2,20 +2,25 @@ package contextpack
 
 import (
 	"encoding/json"
+	"path/filepath"
 	"strings"
 	"testing"
 )
 
 func TestRenderBeadContext_FullFields(t *testing.T) {
+	requirements := "1. Widget must frob\n2. Widget must grob"
+	root := buildFixtureRepo(t, []fixtureFile{{rel: ".mindspec/docs/specs/099-test/spec.md", body: "## Requirements\n" + requirements + "\n"}})
+	withChdir(t, root)
+	design := RequirementsDesign(filepath.Join(root, ".mindspec/docs/specs/099-test"), requirements) + "\n\n## ADR Decisions\n\n### ADR-0023\n\nUse beads as single state store."
 	restore := SetBeadShowForTest(func(args ...string) ([]byte, error) {
 		entry := []beadShowEntry{{
 			ID:                 "bead-123",
 			Title:              "[074-test] Bead 1: Widget Factory",
 			Description:        "**Steps**\n1. Create widget.go\n2. Add tests\n\n**Verification**\n- [ ] `go test ./...` passes",
 			AcceptanceCriteria: "- [ ] Widget frobs correctly\n- [ ] Widget grobs correctly",
-			Design:             "## Requirements\n\n1. Widget must frob\n2. Widget must grob\n\n## ADR Decisions\n\n### ADR-0023\n\nUse beads as single state store.",
+			Design:             design,
 			Metadata: map[string]interface{}{
-				"spec_id":    "074-test",
+				"spec_id":    "099-test",
 				"file_paths": []interface{}{"internal/widget/frob.go", "internal/widget/grob.go"},
 			},
 		}}
