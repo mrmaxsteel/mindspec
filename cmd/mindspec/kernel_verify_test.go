@@ -91,7 +91,8 @@ func TestS134PanelRefute_CrashTake(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "verify.json")
 	f.Must(os.WriteFile(path, data, 0600))
 	killed := errors.New("killed after close writes")
-	_, err = kernel.Submit(f.State(), kernel.SubmitOptions{Step: v.Step, Lease: lease.Token, Record: path, BeforeClose: func(kernel.State, kernel.Receipt) error { return killed }})
+	kerneltest.FailCloseOnce(f, v.Step, killed)
+	_, err = kernel.Submit(f.State(), kernel.SubmitOptions{Step: v.Step, Lease: lease.Token, Record: path})
 	if !errors.Is(err, killed) {
 		t.Fatalf("crash seam did not run: %v", err)
 	}
@@ -101,9 +102,13 @@ func TestS134PanelRefute_CrashTake(t *testing.T) {
 	data, err = json.Marshal(v)
 	f.Must(err)
 	f.Must(os.WriteFile(path, data, 0600))
+	beforeRetry := kerneltest.Snapshot(t, f)
 	_, err = kernel.Submit(f.State(), kernel.SubmitOptions{Step: v.Step, Lease: lease.Token, Record: path})
 	if err == nil || !strings.Contains(err.Error(), "mindspec_closing") {
 		t.Fatalf("generation 2 overwrote generation 1's closing pin: %v", err)
+	}
+	if kerneltest.Snapshot(t, f) != beforeRetry {
+		t.Fatal("conflicting submission changed the store")
 	}
 	v2 := kernelPanelVerifyRecord(t, f, gate, 1)
 	kernelPanelSubmitVerify(t, f, v2)

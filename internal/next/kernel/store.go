@@ -86,6 +86,21 @@ func NewStore(root, epic string, run Runner) *Store {
 
 func (s *Store) All() ([]Record, error) {
 	if s.loaded {
+		if s.stage != nil {
+			for _, r := range s.stage.source.index {
+				before, exists := s.stage.before[r.Key()]
+				if exists && sameRecord(before, r) {
+					continue
+				}
+				for _, w := range s.stage.writes {
+					if w.Key == r.Key() {
+						return nil, ErrCASMismatch
+					}
+				}
+				s.put(r)
+				s.stage.before[r.Key()] = r
+			}
+		}
 		return s.index, nil
 	}
 	if s.Spec == "" && s.Epic != "" {
@@ -159,6 +174,28 @@ func (s *Store) ResetIndex() { s.loaded = false; s.index = nil; s.keyed = nil }
 
 // Remember adds a record returned by a command-owned write to the index.
 func (s *Store) Remember(r Record) { s.put(r) }
+
+// RefreshWritten imports an external writer's result for a known write target.
+// Call it under the phase lock before preparing the next write pass.
+func (s *Store) RefreshWritten(key string) error {
+	r, err := s.owned(key)
+	if err != nil {
+		return err
+	}
+	out, err := s.Run("show", r.ID, "--json")
+	if err != nil {
+		return err
+	}
+	var rows []Record
+	if err := json.Unmarshal(out, &rows); err != nil {
+		return err
+	}
+	if len(rows) != 1 || rows[0].ID != r.ID {
+		return ErrCASMismatch
+	}
+	s.put(rows[0])
+	return nil
+}
 
 func (s *Store) put(r Record) {
 	// Own writes must have the same value types as a JSON read of the store.

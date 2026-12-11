@@ -162,14 +162,36 @@ func ID(t testing.TB, f *Fixture, computed string) string {
 }
 func (f *Fixture) ID(computed string) string { return ID(f.t, f, computed) }
 
+// FailCloseOnce models a tracker failure after prepared close writes reach disk.
+func FailCloseOnce(f *Fixture, step string, failure error) {
+	f.t.Helper()
+	id := f.ID(step)
+	prior := f.Fake.Hook
+	f.Fake.Hook = func(args []string) error {
+		if len(args) > 1 && args[0] == "update" && args[1] == id {
+			for i, arg := range args {
+				if arg == "--status" && i+1 < len(args) && args[i+1] == "closed" {
+					f.Fake.Hook = prior
+					return failure
+				}
+			}
+		}
+		if prior != nil {
+			return prior(args)
+		}
+		return nil
+	}
+	f.t.Cleanup(func() { f.Fake.Hook = prior })
+}
+
 // Snapshot captures raw store rows, dependency lists, refs and repository status.
 func Snapshot(t testing.TB, f *Fixture) string {
 	t.Helper()
 	f.Store.ResetIndex()
-	records, err := f.Store.All()
-	f.Must(err)
 	data, err := f.Store.Run("list", "--all", "--json", "-n", "0")
 	f.Must(err)
+	var records []kernel.Record
+	f.Must(json.Unmarshal(data, &records))
 	for _, record := range records {
 		if f.Fake == nil {
 			if err := idvalidate.BeadID(record.ID); err != nil {

@@ -16,7 +16,7 @@ func submissionIdentity(options SubmitOptions, record string) string {
 }
 
 func resumeSubmission(s State, options SubmitOptions) (bool, Output, error) {
-	if s.Store == nil {
+	if s.Store == nil || options.Repair {
 		return false, Output{}, nil
 	}
 	r, err := s.Store.Lookup(options.Step)
@@ -31,6 +31,9 @@ func resumeSubmission(s State, options SubmitOptions) (bool, Output, error) {
 		return true, Output{}, err
 	}
 	if pending.Identity == "" {
+		return false, Output{}, nil
+	}
+	if receipt, has, _ := Decode[Receipt](r.Metadata, KeyClose); has && receipt.Kind == "superseded" {
 		return false, Output{}, nil
 	}
 	if err := validatePendingWrites(pending); err != nil {
@@ -59,7 +62,11 @@ func resumeSubmission(s State, options SubmitOptions) (bool, Output, error) {
 		return true, Output{}, err
 	}
 	if submissionIdentity(options, record) != pending.Identity {
-		return true, Output{}, actorFailure("submission differs from the pending result; retry with the same evidence and lease")
+		message := "submission differs from the pending result; retry with the same evidence and lease"
+		if t, _, _ := r.Tuple(); t.Kind == "verify" {
+			message = "mindspec_closing differs from this submission"
+		}
+		return true, Output{}, actorFailure(message)
 	}
 	if options.Answer == "" && !options.Repair {
 		lease, _, err := CurrentLease(s, *r)

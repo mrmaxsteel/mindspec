@@ -217,7 +217,10 @@ func TestS134Verify_UncountedSubmitPrepass(t *testing.T) {
 					f.Must(err)
 					var values map[string]json.RawMessage
 					f.Must(json.Unmarshal(data, &values))
-					if _, ok := values[kernel.KeyAnswer]; ok {
+					if _, ok := values[kernel.KeyAnswer]; ok && !sawAnswer {
+						if _, hasReceipt := values[kernel.KeyClose]; hasReceipt {
+							t.Fatal("answer receipt preceded the dependent writes")
+						}
 						sawAnswer = true
 						retry, err := f.Store.Lookup(gate + ".r1.R2.a2")
 						f.Must(err)

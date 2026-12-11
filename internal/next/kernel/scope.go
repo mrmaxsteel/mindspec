@@ -2,6 +2,7 @@ package kernel
 
 import (
 	"fmt"
+	"path/filepath"
 	"strings"
 
 	"github.com/mrmaxsteel/mindspec/internal/idvalidate"
@@ -28,6 +29,17 @@ func ResolveScope(store *Store, cwd, spec, target string) (string, error) {
 			}
 			if strings.HasPrefix(id, spec+"-") || strings.HasSuffix(id, "-"+spec) {
 				matches = append(matches, id)
+			}
+		}
+		// A finalized spec has no branch. Its exact slug can still name
+		// the spec document published in this checkout's current commit.
+		if len(matches) == 0 && idvalidate.SpecID(spec) == nil {
+			if dir, err := workspace.SpecDir(store.Root, spec); err == nil {
+				if rel, err := filepath.Rel(store.Root, filepath.Join(dir, "spec.md")); err == nil {
+					if _, err := actorGit(store.Root, "cat-file", "-e", "HEAD:"+filepath.ToSlash(rel)); err == nil {
+						matches = []string{spec}
+					}
+				}
 			}
 		}
 		if len(matches) != 1 {

@@ -205,6 +205,10 @@ func applyWrite(s *Store, w Write) error {
 		if w.Panel == nil {
 			return actorFailure("panel close write is absent")
 		}
+		if s.stage != nil {
+			s.stage.writes = append(s.stage.writes, stagedWrite{Kind: "panel", Panel: w.Panel})
+			return nil
+		}
 		if err := panel.AppendRecords(w.Panel.Dir, w.Panel.Records...); err != nil {
 			return pathFailure(err, "cannot append verify dispositions: ", "restore the panel ledger, then retry submit")
 		}

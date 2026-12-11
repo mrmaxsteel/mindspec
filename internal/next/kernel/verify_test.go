@@ -315,7 +315,8 @@ func TestS134Verify_CrashAndConflict(t *testing.T) {
 			lease, err := kernel.Lease(f.State(), kernel.LeaseOptions{Step: id}, kernel.LeaseDeps{})
 			f.Must(err)
 			killed := errors.New("killed after close writes")
-			_, err = submitVerify(t, f, v, lease, func(kernel.State, kernel.Receipt) error { return killed })
+			kerneltest.FailCloseOnce(f, id, killed)
+			_, err = submitVerify(t, f, v, lease, nil)
 			if !errors.Is(err, killed) {
 				t.Fatalf("kill seam did not run: %v", err)
 			}
@@ -341,6 +342,7 @@ func TestS134Verify_CrashAndConflict(t *testing.T) {
 					f.Must(err)
 				}
 			}
+			beforeRetry := kerneltest.Snapshot(t, f)
 			_, err = submitVerify(t, f, v, lease, nil)
 			if conflict == "none" {
 				f.Must(err)
@@ -366,6 +368,9 @@ func TestS134Verify_CrashAndConflict(t *testing.T) {
 			} else {
 				if err == nil || !strings.Contains(err.Error(), "mindspec_closing") {
 					t.Fatalf("conflicting submission accepted: %v", err)
+				}
+				if kerneltest.Snapshot(t, f) != beforeRetry {
+					t.Fatal("conflicting submission changed the store")
 				}
 				// Change the files so recomputing the pin cannot equal copying it.
 				put(t, filepath.Join(f.SpecDir, "reviews", "review", "R9-round-1.json"), `{"verdict":"REJECT","rationale":"late stray veto"}`)
@@ -852,7 +857,8 @@ func TestS134Verify_CrashRetiredDeferrals(t *testing.T) {
 	lease, err := kernel.Lease(f.State(), kernel.LeaseOptions{Step: id}, kernel.LeaseDeps{})
 	f.Must(err)
 	killed := errors.New("stopped after deferral close writes")
-	_, err = submitVerify(t, f, v, lease, func(kernel.State, kernel.Receipt) error { return killed })
+	kerneltest.FailCloseOnce(f, id, killed)
+	_, err = submitVerify(t, f, v, lease, nil)
 	if !errors.Is(err, killed) {
 		t.Fatalf("crash seam did not run: %v", err)
 	}
@@ -888,8 +894,12 @@ func TestS134Verify_CrashRetiredDeferrals(t *testing.T) {
 	lease, err = kernel.Lease(f.State(), kernel.LeaseOptions{Step: id, Take: true, Reason: "retry after crash"}, kernel.LeaseDeps{})
 	f.Must(err)
 	v.Returns[0].Return, v.Returns[0].Target, v.Returns[0].Reason = "reproduced", "", ""
+	beforeRetry := kerneltest.Snapshot(t, f)
 	_, err = submitVerify(t, f, v, lease, nil)
 	assertSubmitRefusal(t, err, "mindspec_closing differs from this submission", "mindspec next-action")
+	if kerneltest.Snapshot(t, f) != beforeRetry {
+		t.Fatal("conflicting submission changed the store")
+	}
 	reduce(t, f, true)
 	next := record(t, f, id+".a2")
 	if next.Status != "open" {
@@ -940,7 +950,8 @@ func TestS134Verify_CrashMatchingDeferrals(t *testing.T) {
 	lease, err := kernel.Lease(f.State(), kernel.LeaseOptions{Step: id}, kernel.LeaseDeps{})
 	f.Must(err)
 	killed := errors.New("stopped after deferral close writes")
-	_, err = submitVerify(t, f, v, lease, func(kernel.State, kernel.Receipt) error { return killed })
+	kerneltest.FailCloseOnce(f, id, killed)
+	_, err = submitVerify(t, f, v, lease, nil)
 	if !errors.Is(err, killed) {
 		t.Fatalf("crash seam did not run: %v", err)
 	}

@@ -6,6 +6,7 @@ import (
 
 	"github.com/mrmaxsteel/mindspec/internal/idvalidate/idrender"
 	"github.com/mrmaxsteel/mindspec/internal/next/kernel"
+	"github.com/mrmaxsteel/mindspec/internal/phase"
 	"github.com/mrmaxsteel/mindspec/internal/workspace"
 )
 
@@ -41,6 +42,7 @@ var completeKernelStateFn = func(root, spec, epic string) (*kernel.State, error)
 }
 
 func prepareKernelComplete(s kernel.State, item string, apply bool) (kernel.State, error) {
+	store := s.Store
 	if err := kernel.CheckHalt(s); err != nil {
 		return s, err
 	}
@@ -84,10 +86,23 @@ func prepareKernelComplete(s kernel.State, item string, apply bool) (kernel.Stat
 		s = result.State
 		return errors.Join(kernel.CheckWorkItem(s, item), kernel.CheckPassedGate(s, kernel.GateBase(item)))
 	})
+	s.Store = store
 	return s, err
 }
 
 func finishKernelComplete(s kernel.State, item string) error {
+	current, err := kernel.ReadState(s.Store, s.SpecID, s.SpecDir)
+	if err != nil {
+		return err
+	}
+	if err := errors.Join(kernel.CheckHalt(current), kernel.CheckWorkItem(current, item), kernel.CheckPassedGate(current, kernel.GateBase(item))); err != nil {
+		return err
+	}
+	// The completion writer closes and annotates the item outside the kernel.
+	// Import its result before preparing the final completion write pass.
+	if err := phase.WithPhaseLock(s.Root, func() error { return s.Store.RefreshWritten(item) }); err != nil {
+		return err
+	}
 	return kernel.WithWritePlan(s, func(prepared kernel.State) error {
 		s = prepared
 		fresh, err := kernel.ReadState(s.Store, s.SpecID, s.SpecDir)

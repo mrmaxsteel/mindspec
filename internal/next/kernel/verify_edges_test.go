@@ -169,7 +169,8 @@ func TestS134Verify_DeferralAttemptHistory(t *testing.T) {
 	lease, err := kernel.Lease(f.State(), kernel.LeaseOptions{Step: id}, kernel.LeaseDeps{})
 	f.Must(err)
 	killed := errors.New("stopped after deferral close writes")
-	_, err = submitVerify(t, f, v, lease, func(kernel.State, kernel.Receipt) error { return killed })
+	kerneltest.FailCloseOnce(f, id, killed)
+	_, err = submitVerify(t, f, v, lease, nil)
 	if !errors.Is(err, killed) {
 		t.Fatalf("crash seam did not run: %v", err)
 	}
@@ -181,8 +182,12 @@ func TestS134Verify_DeferralAttemptHistory(t *testing.T) {
 	kerneltest.SetClock(t, fixedTime.Add(time.Second))
 	lease, err = kernel.Lease(f.State(), kernel.LeaseOptions{Step: id, Take: true, Reason: "retry after crash"}, kernel.LeaseDeps{})
 	f.Must(err)
+	beforeRetry := kerneltest.Snapshot(t, f)
 	_, err = submitVerify(t, f, v, lease, nil)
 	assertSubmitRefusal(t, err, "mindspec_closing differs from this submission", "mindspec next-action")
+	if kerneltest.Snapshot(t, f) != beforeRetry {
+		t.Fatal("conflicting submission changed the store")
+	}
 	reduce(t, f, true)
 	receipt, _, err := kernel.Decode[kernel.Receipt](record(t, f, id).Metadata, kernel.KeyClose)
 	f.Must(err)

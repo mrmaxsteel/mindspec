@@ -22,6 +22,7 @@ type stagedWrite struct {
 	Create   *CreateRecord  `json:"create,omitempty"`
 	Upstream string         `json:"upstream,omitempty"`
 	Receipt  bool           `json:"receipt,omitempty"`
+	Panel    *PanelWrite    `json:"panel,omitempty"`
 }
 type pendingSubmission struct {
 	Identity string        `json:"identity"`
@@ -64,6 +65,8 @@ func (s *Store) submissionIdentity(identity string) {
 
 func (w stagedWrite) apply(dst *Store) error {
 	switch w.Kind {
+	case "panel":
+		return applyWrite(dst, Write{Kind: "panel", Panel: w.Panel})
 	case "create":
 		_, err := dst.Create(*w.Create)
 		return err
@@ -284,6 +287,9 @@ func (s *Store) Commit() error {
 				w.Metadata = mergedMetadata(nil, w.Metadata)
 				delete(w.Metadata, KeyRecord)
 			}
+			if p.identity != "" && w.Key == p.lastReceipt && w.Metadata[KeyAnswer] != nil {
+				initial[KeyAnswer] = w.Metadata[KeyAnswer]
+			}
 			if p.identity != "" && w.Receipt && w.Key == p.lastReceipt {
 				w.Metadata = mergedMetadata(w.Metadata, Metadata(KeyPending, nil))
 			}
@@ -320,6 +326,9 @@ func (s *Store) commitPlan(plan pendingSubmission, initial map[string]any) error
 		}
 		sort.Strings(ordered)
 		if err := s.CheckUnchanged(ordered...); err != nil {
+			if !errors.Is(err, ErrCASMismatch) {
+				return err
+			}
 			return fmt.Errorf("store changed before the write: %w\nrecovery: rerun the same command", err)
 		}
 		if err := s.checkCreates(plan.Writes); err != nil {
