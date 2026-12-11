@@ -1260,7 +1260,7 @@ func buildDesignField(specDir, requirements string, adrCitationIDs []string) str
 	var parts []string
 
 	if requirements != "" {
-		parts = append(parts, "## Requirements\n\n"+requirements)
+		parts = append(parts, contextpack.RequirementsDesign(specDir, requirements))
 	}
 
 	if len(adrCitationIDs) > 0 {

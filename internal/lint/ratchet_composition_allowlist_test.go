@@ -9,6 +9,10 @@ package lint
 // (string, error), fail-closed — spec 120 R2/AC-2); Gate additionally
 // names the earlier ingress/D-gate where one fires first.
 var compositionCallAllowlist = map[string]compEntry{
+	"cmd/mindspec/repair_requirements.go repairRequirementsRunE workspace.SpecDir":                                      {Count: 1, Gate: "SpecID validates the command argument before SpecDir validates it again. TestS135RepairRequirementsIDGate covers refusal before root lookup."},
+	"internal/contextpack/requirements.go RequirementsAtTip workspace.SpecBranch":                                       {Count: 1, Gate: "SpecID validates the identity before SpecBranch validates it again. TestS135RequirementsIDGate covers invalid IDs; TestS135RequirementsRepairAllReferences covers the branch read."},
+	"internal/contextpack/requirements.go ResolveRequirements workspace.SpecDir":                                        {Count: 1, Gate: "SpecDir validates the identity before path composition and returns an error before the branch read. TestS135RequirementsIDGate covers this refusal."},
+	"internal/next/kernel/brief.go briefRequirements workspace.SpecBranch":                                              {Count: 1, Gate: "SpecBranch validates the state identity and returns an error before git show. TestS135RepairRequirementsAdded covers the committed requirements lookup."},
 	"cmd/mindspec/next_kernel.go readNextKernelStates workspace.SpecDir":                                                {Count: 1, Gate: "waist: SpecDir validates the resolved identity; TestS134Next_LeaseAndNoForeignWrites covers dispatch"},
 	"internal/complete/kernel.go completeKernelStateFn workspace.SpecDir":                                               {Count: 1, Gate: "waist: SpecDir validates the lineage identity; TestS134Complete_PassingGateCannotBeSkipped covers refusal"},
 	"cmd/mindspec/panel_kernel.go panelCreateKernelGate workspace.SpecDir":                                              {Count: 1, Gate: "SpecID validates the requested spec before SpecDir validates it again. Invalid IDs return no kernel gate. TestS134PanelCreate_InferGateIds covers the shorthand and invalid IDs."},

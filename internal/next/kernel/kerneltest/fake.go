@@ -73,6 +73,9 @@ func (f *FakeBD) Run(args ...string) ([]byte, error) {
 	case "list":
 		records := []kernel.Record{}
 		for _, r := range f.Records {
+			if label := value("--label"); label != "" && !slices.Contains(r.Labels, label) {
+				continue
+			}
 			if p := value("--parent"); p != "" && r.Parent != p {
 				continue
 			}
@@ -108,7 +111,7 @@ func (f *FakeBD) Run(args ...string) ([]byte, error) {
 		if title == "" && len(args) > 1 && !strings.HasPrefix(args[1], "--") {
 			title = args[1]
 		}
-		r := kernel.Record{ID: id, Parent: value("--parent"), Title: title, Description: value("--description"), Type: value("--type"), Status: "open", Metadata: map[string]any{}}
+		r := kernel.Record{ID: id, Parent: value("--parent"), Title: title, Description: value("--description"), Design: value("--design"), Type: value("--type"), Status: "open", Metadata: map[string]any{}}
 		if m := value("--metadata"); m != "" {
 			data, err := metadataBytes(m)
 			if err != nil {
@@ -131,6 +134,9 @@ func (f *FakeBD) Run(args ...string) ([]byte, error) {
 		}
 		if expected := value("--if-status"); expected != "" && r.Status != expected {
 			return nil, ExitError(13)
+		}
+		if design := value("--design"); slices.Contains(args, "--design") {
+			r.Design = design
 		}
 		if title := value("--title"); title != "" {
 			r.Title = title

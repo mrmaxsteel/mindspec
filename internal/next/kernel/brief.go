@@ -2,13 +2,15 @@ package kernel
 
 import (
 	"fmt"
-	"os"
 	"path/filepath"
 	"strings"
+	"unicode"
 
+	"github.com/mrmaxsteel/mindspec/internal/contextpack"
 	"github.com/mrmaxsteel/mindspec/internal/idvalidate/idrender"
 	"github.com/mrmaxsteel/mindspec/internal/rules"
 	"github.com/mrmaxsteel/mindspec/internal/termsafe"
+	"github.com/mrmaxsteel/mindspec/internal/workspace"
 )
 
 const briefRecovery = "mindspec next-action"
@@ -180,6 +182,15 @@ func ReviewSlotBody(s State, gate string) (body string, err error) {
 		return "", err
 	}
 	renderPaths(&b, "Files in Scope", paths)
+	if t.Kind == "final-gate" {
+		base, err := briefBase(s, "", round.Subject)
+		if err != nil {
+			return "", err
+		}
+		if err := renderBriefDiff(&b, s, base, round.Subject, paths); err != nil {
+			return "", err
+		}
+	}
 	if round.Round > 1 && round.Prior != nil {
 		paths, err := subjectPaths(s, gate, round.Prior.Subject, round.Subject)
 		if err != nil {
@@ -243,30 +254,86 @@ func renderPaths(b *strings.Builder, title string, paths []string) {
 	if len(paths) == 0 {
 		b.WriteString("None.\n")
 	}
-	for _, path := range paths {
-		fmt.Fprintf(b, "- Path: %s\n", termsafe.Escape(path))
-	}
+	renderBriefPathLines(b, paths, "- Path: ")
 }
 func renderBriefContext(b *strings.Builder, s State, item string) error {
 	fmt.Fprintf(b, "Spec: %s\nPlan: %s\n", termsafe.Escape(filepath.Join(s.SpecDir, "spec.md")), termsafe.Escape(filepath.Join(s.SpecDir, "plan.md")))
 	items := []string{item}
 	if item == "" {
-		data, err := os.ReadFile(filepath.Join(s.SpecDir, "spec.md"))
-		if err != nil {
-			return err
-		}
-		fmt.Fprintf(b, "Spec summary: %s\n", termsafe.Escape(string(data)))
 		items = s.Items
+		if _, recorded := s.Records[s.Epic].Metadata["mindspec_fork_sha"]; !recorded {
+			// Base selection owns refusals; a summary does not require a base.
+			if ref, err := briefDefaultRef(s.Root); err == nil {
+				fmt.Fprintf(b, "Base fallback: merge-base %s and the reviewed subject.\n", termsafe.Escape(ref))
+			}
+		}
 	}
-	for _, id := range items {
+	for i, id := range items {
 		r, ok := s.Records[id]
 		if !ok {
 			return fmt.Errorf("work-item context is absent")
 		}
-		fmt.Fprintf(b, "Work item: %s\nTitle: %s\nContext: %s\n", termsafe.Escape(id), termsafe.Escape(r.Title), termsafe.Escape(r.Description))
+		fmt.Fprintf(b, "Work item: %s\nTitle: %s\n", termsafe.Escape(id), termsafe.Escape(r.Title))
+		if item == "" {
+			heading := r.Title
+			for strings.HasPrefix(heading, "[") {
+				_, rest, found := strings.Cut(heading, "] ")
+				if !found {
+					break
+				}
+				heading = rest
+			}
+			anchor := strings.Map(func(r rune) rune {
+				if r == ' ' {
+					return '-'
+				}
+				if unicode.IsLetter(r) || unicode.IsDigit(r) || r == '-' || r == '_' {
+					return unicode.ToLower(r)
+				}
+				return -1
+			}, heading)
+			if anchor == "" {
+				anchor = fmt.Sprintf("bead-%d", i+1)
+			}
+			fmt.Fprintf(b, "Plan section: %s#%s\n", termsafe.Escape(filepath.Join(s.SpecDir, "plan.md")), termsafe.Escape(anchor))
+		} else {
+			renderBriefFence(b, "Context", r.Description)
+			design, err := briefRequirements(s, r.Design)
+			if err != nil {
+				return err
+			}
+			if design != "" {
+				renderBriefFence(b, "Design", design)
+			}
+		}
 	}
 	return nil
 }
+
+// briefRequirements checks unrecorded requirements only on the kernel brief path.
+func briefRequirements(s State, design string) (string, error) {
+	if !strings.Contains("\n"+design, "\nRequirements reference: ") {
+		tree := workspace.TreeRootForSpecDir(s.SpecDir)
+		if tree == "" {
+			tree = s.Root
+		}
+		path, err := filepath.Rel(tree, filepath.Join(s.SpecDir, "spec.md"))
+		if err != nil {
+			return "", err
+		}
+		branch, err := workspace.SpecBranch(s.SpecID)
+		if err != nil {
+			return "", err
+		}
+		// Older designs may have no spec branch or committed spec file.
+		text, err := actorGit(s.Root, "show", "refs/heads/"+branch+":"+filepath.ToSlash(path))
+		if err == nil && contextpack.ExtractSection(text, "Requirements") != "" {
+			return "", termsafe.NewFailure("requirements digest does not match the spec branch", "mindspec repair requirements-digest "+idrender.Spec(s.SpecID))
+		}
+	}
+	return contextpack.ResolveRequirements(s.Root, s.SpecID, design)
+}
+
 func briefScope(s State, gate string, round GateRound) ([]string, error) {
 	if len(round.Paths) > 0 {
 		return round.Paths, nil
@@ -280,38 +347,171 @@ func briefScope(s State, gate string, round GateRound) ([]string, error) {
 }
 func briefBase(s State, item, subject string) (string, error) {
 	if item == "" {
-		return actorGit(s.Root, "merge-base", "main", subject)
+		if value, exists := s.Records[s.Epic].Metadata["mindspec_fork_sha"]; exists {
+			base, _ := value.(string)
+			checked, err := strictBriefBase(s.Root, base, subject)
+			if err != nil {
+				return "", termsafe.NewFailure("recorded fork commit "+err.Error(), briefForkRecovery(s, subject))
+			}
+			return checked, nil
+		}
+		ref, err := briefDefaultRef(s.Root)
+		if err != nil {
+			return "", termsafe.NewFailure(err.Error(), briefForkRecovery(s, subject))
+		}
+		if shallow, err := actorGit(s.Root, "rev-parse", "--is-shallow-repository"); err == nil && shallow == "true" {
+			return "", termsafe.NewFailure("cannot select a brief base: the history is shallow", "git fetch --unshallow origin")
+		}
+		base, err := actorGit(s.Root, "merge-base", ref, subject)
+		if err != nil {
+			return "", termsafe.NewFailure(ref+" and subject "+subject+" share no history", briefForkRecovery(s, subject))
+		}
+		checked, err := strictBriefBase(s.Root, base, subject)
+		if err != nil {
+			return "", termsafe.NewFailure("brief base from "+ref+" for subject "+subject+" "+err.Error(), briefForkRecovery(s, subject))
+		}
+		return checked, nil
 	}
+	claimRecovery := "restore the passed implementation claim and its original lease for work item " + briefQuote(item) + " before rendering the brief"
 	for _, id := range s.Steps {
 		r := s.Records[id]
 		t, _, _ := r.Tuple()
 		if t.Kind == "implement" && t.WorkItem == item && passed(s, r) {
 			lease, has, err := Decode[LeaseRecord](r.Metadata, KeyLease)
 			if err != nil {
-				return "", err
+				return "", termsafe.NewWrappedFailure(err, "implementation claim lease is invalid", claimRecovery)
 			}
 			if has && lease.ClaimBase != "" {
 				return lease.ClaimBase, nil
 			}
 		}
 	}
-	return "", fmt.Errorf("work item has no passed implementation claim base")
+	return "", termsafe.NewFailure("work item has no passed implementation claim base", claimRecovery)
 }
+
+// strictBriefBase checks a final brief base and returns its full commit id.
+func strictBriefBase(root, base, subject string) (string, error) {
+	if !objectID(base) {
+		return "", fmt.Errorf("is invalid")
+	}
+	commit, err := actorGit(root, "rev-parse", "--verify", strings.ToLower(base)+"^{commit}")
+	if err != nil || !objectID(commit) {
+		return "", fmt.Errorf("is absent")
+	}
+	target, err := actorGit(root, "rev-parse", "--verify", subject+"^{commit}")
+	if err != nil {
+		return "", fmt.Errorf("cannot resolve the reviewed subject")
+	}
+	if commit == target {
+		return "", fmt.Errorf("equals the reviewed subject")
+	}
+	if _, err := actorGit(root, "merge-base", "--is-ancestor", commit, target); err != nil {
+		return "", fmt.Errorf("is not an ancestor of the reviewed subject")
+	}
+	return commit, nil
+}
+
+func briefForkRecovery(s State, subject string) string {
+	ref, _ := briefDefaultRef(s.Root)
+	base, err := actorGit(s.Root, "merge-base", ref, subject)
+	if err == nil {
+		if checked, err := strictBriefBase(s.Root, base, subject); err == nil {
+			return fmt.Sprintf("bd update %s --set-metadata mindspec_fork_sha=%s", briefQuote(s.Epic), briefQuote(checked))
+		}
+	}
+	return fmt.Sprintf("Select a fork commit that is a strict ancestor of subject %s; run bd update %s --set-metadata mindspec_fork_sha='<strict-ancestor-commit>'", subject, briefQuote(s.Epic))
+}
+
+const inlineDiffLimit = 256 * 1024
+const briefPathListLimit = 8 * 1024
+
+// renderBriefPathLines bounds the rendered text, including escape expansion.
+func renderBriefPathLines(b *strings.Builder, paths []string, prefix string) {
+	used := 0
+	for i, path := range paths {
+		line := prefix + termsafe.Escape(path) + "\n"
+		if used+len(line) > briefPathListLimit {
+			fmt.Fprintf(b, "%d paths omitted.\n", len(paths)-i)
+			return
+		}
+		b.WriteString(line)
+		used += len(line)
+	}
+}
+
+// briefDefaultRef uses a candidate only when it resolves to a commit.
+func briefDefaultRef(root string) (string, error) {
+	candidates := []string{}
+	if ref, err := actorGit(root, "symbolic-ref", "--quiet", "refs/remotes/origin/HEAD"); err == nil && strings.HasPrefix(ref, "refs/remotes/origin/") {
+		candidates = append(candidates, ref)
+	}
+	candidates = append(candidates, "refs/remotes/origin/main", "refs/remotes/origin/master")
+	for _, ref := range candidates {
+		if _, err := actorGit(root, "rev-parse", "--verify", ref+"^{commit}"); err == nil {
+			return ref, nil
+		}
+	}
+	return "", fmt.Errorf("cannot resolve brief base from %s", strings.Join(candidates, ", "))
+}
+
 func renderBriefDiff(b *strings.Builder, s State, old, newest string, paths []string) error {
 	b.WriteString("\n## Diff\n\n")
+	fmt.Fprintf(b, "Base: %s\n", termsafe.Escape(old))
 	if len(paths) == 0 {
 		b.WriteString("None.\n")
 		return nil
 	}
-	args := []string{"diff", "--no-ext-diff", "--no-textconv", "--no-renames", old, newest, "--"}
+	span := old + ".." + newest
+	args := []string{"diff", "--no-ext-diff", "--no-textconv", "--no-renames", span, "--"}
 	data, err := actorGitBytes(s.Root, append(args, paths...)...)
 	if err != nil {
 		return err
 	}
-	// Label the escaped value so source text cannot become brief instructions.
-	fmt.Fprintf(b, "Diff text: %s\n", termsafe.Escape(string(data)))
+	escaped := termsafe.Escape(string(data))
+	if len(escaped) > inlineDiffLimit {
+		b.WriteString("Diff exceeds the inline limit. Changed paths with added and deleted line counts:\n")
+		stats, err := actorGitBytes(s.Root, append([]string{"diff", "--no-ext-diff", "--no-textconv", "--no-renames", "--numstat", span, "--"}, paths...)...)
+		if err != nil {
+			return err
+		}
+		b.WriteString("Line counts:\n")
+		renderBriefPathLines(b, strings.Split(strings.TrimSuffix(string(stats), "\n"), "\n"), "")
+		fmt.Fprintf(b, "List all changed paths with:\ngit diff --name-only %s --\n", briefQuote(span))
+		fmt.Fprintf(b, "Read the diff with:\ngit diff %s --", briefQuote(span))
+		var quoted strings.Builder
+		for _, path := range paths {
+			value := " " + briefQuote(path)
+			if quoted.Len()+len(value) > briefPathListLimit {
+				// With no path arguments, git shows the full diff.
+				quoted.Reset()
+				break
+			}
+			quoted.WriteString(value)
+		}
+		b.WriteString(quoted.String())
+		b.WriteString("\n")
+		return nil
+	}
+	fmt.Fprintf(b, "Diff text: %s\n", escaped)
 	return nil
 }
+
+// renderBriefFence keeps newlines and escapes each line before it is fenced.
+func renderBriefFence(b *strings.Builder, label, value string) {
+	lines := strings.Split(value, "\n")
+	fence := "```"
+	for _, line := range lines {
+		for strings.Contains(line, fence) {
+			fence += "`"
+		}
+	}
+	fmt.Fprintf(b, "%s:\n%s text\n", label, fence)
+	for _, line := range lines {
+		fmt.Fprintln(b, termsafe.Escape(line))
+	}
+	fmt.Fprintln(b, fence)
+}
+
 func briefQuote(value string) string {
 	return "'" + strings.ReplaceAll(termsafe.EscapeRecovery(value), "'", "'\"'\"'") + "'"
 }

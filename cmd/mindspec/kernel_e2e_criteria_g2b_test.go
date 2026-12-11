@@ -216,9 +216,8 @@ func (e *kernelE2E) refutations(gate string) []panel.RefutationRecord {
 	return out
 }
 
-// AC22: the final-gate slot prompt has the spec summary from spec.md, and its
-// files in scope are the diff from the final base (the merge base with main)
-// to the reviewed subject, so the work item's file is in scope.
+// AC22: the final prompt names the spec and plan without spec text.
+// Its scope covers the diff from the final base to the reviewed subject.
 func TestS134E2E_CriterionFinalPromptScope(t *testing.T) {
 	t.Parallel()
 	e := newKernelE2E(t, kernelE2EBinary(t), 1)
@@ -236,9 +235,13 @@ func TestS134E2E_CriterionFinalPromptScope(t *testing.T) {
 		t.Fatalf("no registration for %s", gate)
 	}
 	prompt := e.ok("panel", "prompt", reg.Slug, "--spec", e.f.SpecID, "--slot", "R1")
-	summary := strings.Index(prompt, "Spec summary: ")
-	if summary < 0 || !strings.Contains(prompt[summary:], "Exercise the kernel.") {
-		t.Fatalf("the final prompt must carry the spec summary from spec.md:\n%s", prompt)
+	for _, want := range []string{"Spec: ", "Plan: ", "Base: ", "Work item: " + item, "Plan section: "} {
+		if !strings.Contains(prompt, want) {
+			t.Fatalf("final prompt lacks %q", want)
+		}
+	}
+	if strings.Contains(prompt, "Spec summary:") || strings.Contains(prompt, "Exercise the kernel.") {
+		t.Fatal("final prompt includes spec text")
 	}
 	scope := strings.Index(prompt, "## Files in Scope")
 	if scope < 0 || !strings.Contains(prompt[scope:], "- Path: item-0.txt\n") {

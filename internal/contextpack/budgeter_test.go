@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"regexp"
 	"strings"
@@ -31,6 +32,15 @@ func buildFixtureRepo(t *testing.T, files []fixtureFile) string {
 		}
 		if err := os.WriteFile(p, []byte(f.body), 0o644); err != nil {
 			t.Fatalf("write %s: %v", p, err)
+		}
+	}
+	t.Setenv("GIT_CONFIG_GLOBAL", "/dev/null")
+	t.Setenv("GIT_CONFIG_SYSTEM", "/dev/null")
+	for _, args := range [][]string{{"init", "-q", "-b", "spec/099-test"}, {"add", "."}, {"-c", "user.name=Context Test", "-c", "user.email=context@example.invalid", "commit", "-qm", "spec fixture"}} {
+		cmd := exec.Command("git", args...)
+		cmd.Dir = root
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("git %v: %v %s", args, err, out)
 		}
 	}
 	return root

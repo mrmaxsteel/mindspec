@@ -176,6 +176,7 @@ func TestS134Brief_FinalAndJudge(t *testing.T) {
 	gate := f.Epic + ".final"
 	base := gateHead(t, f, gate)
 	reducerGit(t, f, "branch", "main", base)
+	reducerGit(t, f, "update-ref", "refs/remotes/origin/main", base)
 	reducerGit(t, f, "switch", "main")
 	actorCommit(t, f, "main-only.go", "destination only", "main")
 	reducerGit(t, f, "switch", "spec/"+f.SpecID)
@@ -186,7 +187,9 @@ func TestS134Brief_FinalAndJudge(t *testing.T) {
 	f.Must(f.Store.WriteMetadata(gate, kernel.Metadata(kernel.KeyRound, kernel.GateRound{Round: 1, Subject: head, SlotCount: 3})))
 	body, err := kernel.ReviewSlotBody(f.State(), gate)
 	f.Must(err)
-	briefContains(t, body, "Spec-owned summary")
+	if strings.Contains(body, "Spec-owned summary") {
+		t.Fatal("final brief inlined spec text")
+	}
 	scope := briefSection(t, body, "Files in Scope")
 	briefContains(t, scope, "- Path: first-feature.go", "- Path: feature.go")
 	if strings.Contains(scope, "main-only.go") {

@@ -439,6 +439,20 @@ func tryKernelPanelCreate(cmd *cobra.Command, slug, spec, kind string) (bool, er
 		if e != nil {
 			return e
 		}
+		specPath, e := filepath.Rel(panelRoot, filepath.Join(specDir, "spec.md"))
+		if e != nil {
+			return e
+		}
+		specData, present, e := fileAtRefForPanelBriefFn(s.Root, round.Subject, filepath.ToSlash(specPath))
+		if e != nil {
+			return e
+		}
+		if !present {
+			return guard.NewFailure(fmt.Sprintf("reviewed file %s is absent at commit %s", termsafe.Escape(filepath.ToSlash(specPath)), termsafe.Escape(round.Subject)), "add the spec file and commit it, then authorize a new review round")
+		}
+		if panel.AcceptanceCriteriaSection(string(specData)) == "no acceptance criteria section found" {
+			return guard.NewFailure("reviewed file "+termsafe.Escape(filepath.ToSlash(specPath))+" has no Acceptance Criteria section", "add an Acceptance Criteria section and commit it, then authorize a new review round")
+		}
 		regions, e := resolvePanelBriefRegions(s.Root, specDir, s.SpecID, round.Subject, p.Gate, cfg)
 		if e != nil {
 			return e
