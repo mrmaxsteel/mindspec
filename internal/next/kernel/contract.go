@@ -147,6 +147,11 @@ func Rules() *Registry {
 	}
 	return DefaultRegistry
 }
+
+// RuleForTest returns a registered rule so a serial test can trace one contract.
+func RuleForTest(name string) Rule {
+	return DefaultRegistry.entries[name].fn
+}
 func RegisterRule(name string, mode Mode, fn Rule) error {
 	for _, s := range RuleContracts {
 		if name == s.Name {

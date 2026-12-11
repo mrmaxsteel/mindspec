@@ -68,14 +68,15 @@ func fixture(t testing.TB, enrolled bool, options ...Option) *Fixture {
 	if enrolled {
 		phase = "plan"
 	}
-	epic := raw("create", "--title", fmt.Sprintf("[mindspec] [SPEC %s] kernel fixture", idrender.Spec(f.SpecID)), "--type", "epic", "--labels", "mindspec", "--metadata", fmt.Sprintf(`{"spec_id":%q,"mindspec_phase":%q}`, f.SpecID, phase), "--json")
+	epic := raw("create", "--title", fmt.Sprintf("[mindspec] [SPEC %s] kernel fixture", idrender.Spec(f.SpecID)), "--type", "epic", "--labels", "mindspec,spec:"+f.SpecID, "--metadata", fmt.Sprintf(`{"spec_id":%q,"mindspec_phase":%q}`, f.SpecID, phase), "--json")
 	f.Epic = epic.ID
 	f.Store = kernel.NewStore(f.Root, f.Epic, run)
+	f.Store.Spec = f.SpecID
 	if o.fake {
 		f.Store.NativeIDs = o.native
 	}
 	for i := 1; i <= 3; i++ {
-		r := raw("create", "--title", fmt.Sprintf("[mindspec] [%s] Bead %d: Item %d", idrender.Spec(f.SpecID), i, i), "--type", "task", "--labels", "mindspec", "--parent", f.Epic, "--description", EnrolmentBody(), "--metadata", fmt.Sprintf(`{"spec_id":%q,"file_paths":null}`, f.SpecID), "--json")
+		r := raw("create", "--title", fmt.Sprintf("[mindspec] [%s] Bead %d: Item %d", idrender.Spec(f.SpecID), i, i), "--type", "task", "--labels", "mindspec,spec:"+f.SpecID, "--parent", f.Epic, "--description", EnrolmentBody(), "--metadata", fmt.Sprintf(`{"spec_id":%q,"file_paths":null}`, f.SpecID), "--json")
 		f.Items = append(f.Items, r.ID)
 	}
 	links := kernel.Links{{ID: f.Items[0], Upstream: []string{}}, {ID: f.Items[1], Upstream: []string{f.Items[0]}}, {ID: f.Items[2], Upstream: []string{f.Items[0]}}}
@@ -122,6 +123,7 @@ func (f *Fixture) Must(err error) {
 }
 func (f *Fixture) State() kernel.State {
 	f.t.Helper()
+	f.Store.ResetIndex()
 	s, err := kernel.ReadState(f.Store, f.SpecID, f.SpecDir)
 	f.Must(err)
 	return s
@@ -156,6 +158,7 @@ func (f *Fixture) ID(computed string) string { return ID(f.t, f, computed) }
 // Snapshot captures raw store rows, dependency lists, refs and repository status.
 func Snapshot(t testing.TB, f *Fixture) string {
 	t.Helper()
+	f.Store.ResetIndex()
 	records, err := f.Store.All()
 	f.Must(err)
 	data, err := f.Store.Run("list", "--all", "--json", "-n", "0")

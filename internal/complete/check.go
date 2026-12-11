@@ -3,6 +3,7 @@ package complete
 import (
 	"errors"
 	"fmt"
+	"github.com/mrmaxsteel/mindspec/internal/phase"
 	"io"
 	"strings"
 
@@ -18,6 +19,7 @@ import (
 // runCheck forks before migration, stage-marker reconciliation and panel reads.
 // Snapshot and landing-tree operations use temporary indexes and write no refs.
 func runCheck(root, beadID, specID string, exec executor.Executor, opts CompleteOpts) (*Result, error) {
+	phase.ObserveOperation("gate")
 	refuse := func(state string) (*Result, error) {
 		return nil, guard.NewFailure("cannot check bead "+idrender.Bead(beadID)+": "+state, "run complete --check on an open bead with a branch and no pending merge-only run")
 	}

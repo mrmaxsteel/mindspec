@@ -3,6 +3,7 @@ package executor
 import (
 	"errors"
 	"fmt"
+	"github.com/mrmaxsteel/mindspec/internal/phase"
 	"os"
 	"os/exec"
 	"path"
@@ -2060,6 +2061,7 @@ func slotGit(workdir string, args ...string) ([]byte, error) {
 // The query removes inherited GIT_* variables except GIT_CONFIG_GLOBAL.
 // It passes the values in order as protected config to the isolated command.
 func slotMainGit(workdir string, args ...string) ([]byte, error) {
+	phase.ObserveOperation("git:slot-main")
 	queryDir, err := os.MkdirTemp("", "mindspec-slot-trust-")
 	if err != nil {
 		return nil, fmt.Errorf("create repository trust query directory: %w", err)

@@ -57,6 +57,7 @@ func approveEnrolment(root, specID, approvedBy, specDir, planPath string, result
 			return err
 		}
 		store := kernel.NewStore(root, epic, planRunBDFn)
+		store.Spec = specID
 		records, err := store.All()
 		if err != nil {
 			return err
@@ -138,7 +139,7 @@ func approveEnrolment(root, specID, approvedBy, specDir, planPath string, result
 			if acceptance == "" {
 				acceptance = fallbackAC
 			}
-			args := []string{"create", "--title", "[mindspec] [" + specID + "] " + section.Heading, "--type", "task", "--parent", epic, "--labels", "mindspec", "--description", bodies[section.Heading], "--acceptance", acceptance, "--design", design, "--metadata", buildBeadMetadata(specID, paths), "--json"}
+			args := []string{"create", "--title", "[mindspec] [" + specID + "] " + section.Heading, "--type", "task", "--parent", epic, "--labels", "mindspec,spec:" + specID, "--description", bodies[section.Heading], "--acceptance", acceptance, "--design", design, "--metadata", buildBeadMetadata(specID, paths), "--json"}
 			out, err := planRunBDFn(args...)
 			if err != nil {
 				return err
@@ -150,6 +151,7 @@ func approveEnrolment(root, specID, approvedBy, specDir, planPath string, result
 			if err = idvalidate.BeadID(record.ID); err != nil {
 				return err
 			}
+			store.Remember(record)
 			for len(ids) <= i {
 				ids = append(ids, "")
 			}
@@ -374,16 +376,28 @@ func enrolMarkEpic(store *kernel.Store) error {
 		return err
 	}
 	if epic == nil {
-		return fmt.Errorf("epic is absent")
+		epic, err = store.ReadKey(store.Epic)
+		if err != nil {
+			return err
+		}
 	}
 	title := epic.Title
 	if !strings.HasPrefix(title, "[mindspec]") {
 		title = "[mindspec] " + title
 	}
-	if title == epic.Title && slices.Contains(epic.Labels, "mindspec") {
+	if title == epic.Title && slices.Contains(epic.Labels, "mindspec") && slices.Contains(epic.Labels, "spec:"+store.Spec) {
 		return nil
 	}
-	_, err = store.Run("update", epic.ID, "--title", title, "--add-label", "mindspec")
+	_, err = store.Run("update", epic.ID, "--title", title, "--add-label", "mindspec", "--add-label", "spec:"+store.Spec)
+	if err == nil {
+		epic.Title = title
+		for _, label := range []string{"mindspec", "spec:" + store.Spec} {
+			if !slices.Contains(epic.Labels, label) {
+				epic.Labels = append(epic.Labels, label)
+			}
+		}
+		store.Remember(*epic)
+	}
 	return err
 }
 

@@ -259,7 +259,7 @@ func TestSlotLock_StableAcrossPrune(t *testing.T) {
 	}
 	defer paused.Close()
 	before, _ := paused.Stat()
-	release, e := cleanupPanelCheckouts(f.root, panel.Registration{Dir: f.dir, Panel: f.p}, f.isolation, 0, "R1")
+	release, e := cleanupPanelCheckouts(f.root, panel.Registration{Dir: f.dir, Panel: f.p}, f.isolation, 0, "R1", newExecutor(f.root).CheckSlotIgnore(f.root, f.isolation) == nil)
 	if e != nil {
 		t.Fatal(e)
 	}

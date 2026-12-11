@@ -177,7 +177,7 @@ func revision(s State) string {
 			Metadata                 map[string]any
 			Dependencies             []Dependency
 		}{r.ID, r.Parent, r.Type, r.Status, r.Labels, r.Metadata, r.Dependencies}
-		if lease, ok, _ := Decode[LeaseRecord](r.Metadata, KeyLease); ok {
+		if lease, ok, _ := CurrentLease(s, r); ok {
 			expired[id] = !s.At.Before(lease.Expires)
 		}
 	}

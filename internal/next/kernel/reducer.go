@@ -327,7 +327,7 @@ func implement(s State) (Changes, error) {
 		if r.Status == "closed" || t.Kind == "decision" || blocked(s, id) || gateDecision(s, t.Gate, t.Kind == "fix") {
 			continue
 		}
-		lease, ok, err := Decode[LeaseRecord](r.Metadata, KeyLease)
+		lease, ok, err := CurrentLease(s, r)
 		if err != nil {
 			return c, err
 		}

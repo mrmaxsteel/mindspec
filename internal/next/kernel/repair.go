@@ -30,7 +30,7 @@ func repairable(r Record, lease LeaseRecord, valid bool) error {
 // repairEvidence uses durable evidence only. It never runs a close-write hook.
 func repairEvidence(s State, r Record) (SubmitOptions, error) {
 	o := SubmitOptions{Step: r.Key(), Repair: true, Reason: "<text>"}
-	lease, _, err := Decode[LeaseRecord](r.Metadata, KeyLease)
+	lease, _, err := CurrentLease(s, r)
 	if err != nil {
 		return o, err
 	}

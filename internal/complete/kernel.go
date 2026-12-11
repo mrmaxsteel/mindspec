@@ -6,7 +6,6 @@ import (
 
 	"github.com/mrmaxsteel/mindspec/internal/idvalidate/idrender"
 	"github.com/mrmaxsteel/mindspec/internal/next/kernel"
-	"github.com/mrmaxsteel/mindspec/internal/phase"
 	"github.com/mrmaxsteel/mindspec/internal/workspace"
 )
 
@@ -19,6 +18,7 @@ var completeKernelStateFn = func(root, spec, epic string) (*kernel.State, error)
 		return nil, err
 	}
 	store := kernel.NewStore(root, epic, runBDFn)
+	store.Spec = spec
 	rows, err := store.All()
 	if err != nil {
 		return nil, err
@@ -44,7 +44,8 @@ func prepareKernelComplete(s kernel.State, item string, apply bool) (kernel.Stat
 	if err := kernel.CheckHalt(s); err != nil {
 		return s, err
 	}
-	err := phase.WithPhaseLock(s.Root, func() error {
+	err := kernel.WithWritePlan(s, func(prepared kernel.State) error {
+		s = prepared
 		fresh, err := kernel.ReadState(s.Store, s.SpecID, s.SpecDir)
 		if err != nil {
 			return err
@@ -87,7 +88,8 @@ func prepareKernelComplete(s kernel.State, item string, apply bool) (kernel.Stat
 }
 
 func finishKernelComplete(s kernel.State, item string) error {
-	return phase.WithPhaseLock(s.Root, func() error {
+	return kernel.WithWritePlan(s, func(prepared kernel.State) error {
+		s = prepared
 		fresh, err := kernel.ReadState(s.Store, s.SpecID, s.SpecDir)
 		if err != nil {
 			return err
@@ -120,7 +122,8 @@ func finishKernelComplete(s kernel.State, item string) error {
 }
 
 func recheckKernelComplete(s kernel.State, item string) error {
-	return phase.WithPhaseLock(s.Root, func() error {
+	return kernel.WithWritePlan(s, func(prepared kernel.State) error {
+		s = prepared
 		fresh, err := kernel.ReadState(s.Store, s.SpecID, s.SpecDir)
 		if err != nil {
 			return err

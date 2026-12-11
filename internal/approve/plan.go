@@ -328,11 +328,21 @@ func ApprovePlan(root, specID, approvedBy string, exec executor.Executor) (*Plan
 		return nil, fmt.Errorf("misaligned plan: %w", err)
 	}
 	var metadata map[string]interface{}
-	if _, err := resolveTargetEpic(specID, &metadata); err != nil {
+	epicID, err := resolveTargetEpic(specID, &metadata)
+	if err != nil {
 		return nil, err
 	}
 	if err := checkPlanResolutions(worktree, specID, content, metadata, exec); err != nil {
 		return nil, err
+	}
+	if fork, _ := metadata["mindspec_fork_sha"].(string); fork == "" {
+		fork, err := specForkSHA(specID, exec)
+		if err != nil {
+			return nil, err
+		}
+		if err := planMergeMetadataFn(epicID, map[string]any{"mindspec_fork_sha": fork}); err != nil {
+			return nil, err
+		}
 	}
 	result.Warnings = append(result.Warnings, planLintDoubleAssignedFiles(sections)...)
 	if len(fm.WorkChunks) == 0 {
@@ -513,6 +523,7 @@ func createBeadsFromParsed(specDir, specID, parentID, planContent string, sectio
 			"--title", title,
 			"--type", "task",
 			"--parent", parentID,
+			"--labels", "mindspec,spec:" + specID,
 			"--description", workChunk,
 			"--acceptance", beadAC,
 			"--design", design,
@@ -992,7 +1003,8 @@ func evaluateChildProvenance(root, specBranch, beadID string) childProvenanceEvi
 // treats every non-in_progress/non-closed status as safe-to-supersede,
 // same as it always has.)
 func queryExistingChildren(parentID, specID string) ([]existingChildBead, error) {
-	out, err := planListJSONFn("--parent", parentID, "--all", "-n", "0")
+	out, err := planListJSONFn("--parent", parentID,
+		"--labels", "mindspec,spec:"+specID, "--all", "-n", "0")
 	if err != nil {
 		return nil, guard.NewFailure(
 			fmt.Sprintf("querying existing beads under epic %s failed: %v", parentID, err),

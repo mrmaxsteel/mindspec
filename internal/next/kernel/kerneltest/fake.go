@@ -23,8 +23,11 @@ type FakeBD struct {
 	Records        map[string]kernel.Record
 	Calls          [][]string
 	MetadataWrites map[int]map[string]any
+	ReadIDs        map[int][]string
 	Hook           func([]string) error
 	next           int
+	FailWrite      int
+	Writes         int
 }
 
 func (f *FakeBD) blockedBy(r kernel.Record) []string {
@@ -49,6 +52,13 @@ func (f *FakeBD) Run(args ...string) ([]byte, error) {
 	callIndex := len(f.Calls) - 1
 	if len(f.Calls) == 1 {
 		f.MetadataWrites = map[int]map[string]any{}
+		f.ReadIDs = map[int][]string{}
+	}
+	if IsWrite(args) {
+		f.Writes++
+		if f.FailWrite > 0 && f.Writes == f.FailWrite {
+			return nil, fmt.Errorf("injected write failure %d", f.Writes)
+		}
 	}
 	if f.Hook != nil {
 		if err := f.Hook(args); err != nil {
@@ -73,18 +83,25 @@ func (f *FakeBD) Run(args ...string) ([]byte, error) {
 	case "list":
 		records := []kernel.Record{}
 		for _, r := range f.Records {
+			if label := value("--label"); label != "" && !slices.Contains(r.Labels, label) {
+				continue
+			}
 			if p := value("--parent"); p != "" && r.Parent != p {
 				continue
 			}
 			records = append(records, r)
 		}
 		sort.Slice(records, func(i, j int) bool { return records[i].ID < records[j].ID })
+		for _, r := range records {
+			f.ReadIDs[callIndex] = append(f.ReadIDs[callIndex], r.ID)
+		}
 		return json.Marshal(records)
 	case "show":
 		r, ok := f.Records[args[1]]
 		if !ok {
 			return nil, ExitError(1)
 		}
+		f.ReadIDs[callIndex] = []string{r.ID}
 		return json.Marshal([]kernel.Record{r})
 	case "create":
 		id := value("--id")
@@ -108,7 +125,13 @@ func (f *FakeBD) Run(args ...string) ([]byte, error) {
 		if title == "" && len(args) > 1 && !strings.HasPrefix(args[1], "--") {
 			title = args[1]
 		}
-		r := kernel.Record{ID: id, Parent: value("--parent"), Title: title, Description: value("--description"), Type: value("--type"), Status: "open", Metadata: map[string]any{}}
+		typ := value("--type")
+		for _, arg := range args {
+			if strings.HasPrefix(arg, "--type=") {
+				typ = strings.TrimPrefix(arg, "--type=")
+			}
+		}
+		r := kernel.Record{ID: id, Parent: value("--parent"), Title: title, Description: value("--description"), Type: typ, Status: "open", Metadata: map[string]any{}}
 		if m := value("--metadata"); m != "" {
 			data, err := metadataBytes(m)
 			if err != nil {
@@ -135,13 +158,9 @@ func (f *FakeBD) Run(args ...string) ([]byte, error) {
 		if title := value("--title"); title != "" {
 			r.Title = title
 		}
-		if label := value("--add-label"); label != "" {
-			found := false
-			for _, old := range r.Labels {
-				found = found || old == label
-			}
-			if !found {
-				r.Labels = append(r.Labels, label)
+		for i, arg := range args {
+			if arg == "--add-label" && i+1 < len(args) && !slices.Contains(r.Labels, args[i+1]) {
+				r.Labels = append(r.Labels, args[i+1])
 			}
 		}
 		if typ := value("--type"); typ != "" {
@@ -165,6 +184,7 @@ func (f *FakeBD) Run(args ...string) ([]byte, error) {
 			if err != nil {
 				return nil, err
 			}
+			r.Metadata = map[string]any{}
 			if err := json.Unmarshal(data, &r.Metadata); err != nil {
 				return nil, err
 			}
@@ -215,4 +235,12 @@ func (f *FakeBD) Run(args ...string) ([]byte, error) {
 		return []byte(`{}`), nil
 	}
 	return nil, fmt.Errorf("unsupported fake bd command %v", args)
+}
+
+// IsWrite classifies calls that change tracker records.
+func IsWrite(args []string) bool {
+	if len(args) == 0 {
+		return false
+	}
+	return args[0] == "create" || args[0] == "update" || args[0] == "close" || (args[0] == "dep" && len(args) > 1 && args[1] == "add")
 }

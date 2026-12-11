@@ -1,0 +1,235 @@
+package kernel_test
+
+import (
+	"encoding/json"
+	"fmt"
+	"path/filepath"
+	"reflect"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/mrmaxsteel/mindspec/internal/next/kernel"
+	"github.com/mrmaxsteel/mindspec/internal/next/kernel/kerneltest"
+	"github.com/mrmaxsteel/mindspec/internal/phase"
+)
+
+func TestS135ScopedIndex(t *testing.T) {
+	f := kerneltest.Enrolled(t, kerneltest.WithFake(false))
+	f.Store.ResetIndex()
+	f.Fake.Calls = nil
+	for i := 0; i < 5; i++ {
+		rows, err := f.Store.All()
+		f.Must(err)
+		for _, r := range rows {
+			_, err = f.Store.Lookup(r.Key())
+			f.Must(err)
+		}
+	}
+	if len(f.Fake.Calls) != 1 {
+		t.Fatalf("read index made %d calls: %v", len(f.Fake.Calls), f.Fake.Calls)
+	}
+	if !reflect.DeepEqual(f.Fake.Calls[0], []string{"list", "--label", "spec:" + f.SpecID, "--all", "--json", "-n", "0"}) {
+		t.Fatal(f.Fake.Calls)
+	}
+	id := f.Items[0] + ".impl.a1"
+	f.Create(id, f.Items[0])
+	r, err := f.Store.Lookup(id)
+	f.Must(err)
+	if r == nil {
+		t.Fatal("create did not update index")
+	}
+	f.Must(f.Store.WriteMetadata(id, map[string]any{"test": "value"}))
+	r, err = f.Store.Lookup(id)
+	f.Must(err)
+	if r.Metadata["test"] != "value" {
+		t.Fatal("metadata did not update index")
+	}
+	f.Must(f.Store.SetStatusIf(id, "open", "in_progress"))
+	r, err = f.Store.Lookup(id)
+	f.Must(err)
+	if r.Status != "in_progress" {
+		t.Fatal("status did not update index")
+	}
+}
+
+func TestS135TwoSpecs(t *testing.T) {
+	f := kerneltest.Enrolled(t, kerneltest.WithFake(false))
+	f.Fake.Records["other-abc"] = kernel.Record{ID: "other-abc", Type: "epic", Labels: []string{"mindspec", "spec:002-other"}, Metadata: map[string]any{"spec_id": "002-other"}}
+	f.Store.ResetIndex()
+	rows, err := f.Store.All()
+	f.Must(err)
+	if len(rows) == 0 {
+		t.Fatal("empty scoped read")
+	}
+	for _, r := range rows {
+		if r.ID == "other-abc" {
+			t.Fatal("scoped read leaked another spec")
+		}
+	}
+	// The fake must reject an exact-label mismatch, not a prefix match.
+	out, err := f.Fake.Run("list", "--label", "spec:001", "--all", "--json", "-n", "0")
+	f.Must(err)
+	var none []kernel.Record
+	f.Must(json.Unmarshal(out, &none))
+	if len(none) != 0 {
+		t.Fatal("label match is not exact")
+	}
+}
+
+func s135Snapshot(t *testing.T, f *kerneltest.Fixture) []byte {
+	t.Helper()
+	data, err := json.Marshal(f.Fake.Records)
+	f.Must(err)
+	return data
+}
+func s135Restore(t *testing.T, f *kerneltest.Fixture, data []byte) {
+	t.Helper()
+	f.Fake.Records = nil
+	f.Must(json.Unmarshal(data, &f.Fake.Records))
+	f.Fake.Calls = nil
+	f.Fake.Writes = 0
+	f.Fake.FailWrite = 0
+	f.Store.ResetIndex()
+}
+
+func s135FailureCase(t *testing.T, receiptOnly bool) {
+	f, id, deps := actorFixture(t)
+	lease := leaseActor(t, f, id, deps)
+	commit := actorCommit(t, f, "proof.json", "{}", "bead/"+f.Items[0])
+	options := kernel.SubmitOptions{Step: id, Lease: lease.Token, Commit: commit}
+	initial := s135Snapshot(t, f)
+	f.Fake.Calls = nil
+	f.Fake.Writes = 0
+	_, err := kernel.Submit(f.State(), options)
+	f.Must(err)
+	expected := s135Snapshot(t, f)
+	count := f.Fake.Writes
+	if count < 2 {
+		t.Fatalf("no non-receipt writes: %d", count)
+	}
+	last := -1
+	for i, c := range f.Fake.Calls {
+		if kerneltest.IsWrite(c) {
+			last = i
+		}
+	}
+	if f.Fake.MetadataWrites[last][kernel.KeyClose] == nil {
+		t.Fatal("receipt is not the last write")
+	}
+	for fail := 1; fail <= count; fail++ {
+		if receiptOnly != (fail == count) {
+			continue
+		}
+		t.Run(fmt.Sprintf("write-%d", fail), func(t *testing.T) {
+			s135Restore(t, f, initial)
+			f.Fake.FailWrite = fail
+			_, err := kernel.Submit(f.State(), options)
+			if err == nil {
+				t.Fatal("injected write did not fail")
+			}
+			r := f.Fake.Records[f.ID(id)]
+			if _, ok := r.Metadata[kernel.KeyClose]; ok {
+				t.Fatal("failed command stored a receipt")
+			}
+			f.Fake.FailWrite = 0
+			_, err = kernel.Submit(f.State(), options)
+			f.Must(err)
+			if got := s135Snapshot(t, f); string(got) != string(expected) {
+				t.Fatalf("retry differs from clean run\ngot %s\nwant %s", got, expected)
+			}
+		})
+	}
+}
+func TestS135ResumeAfterWriteFailure(t *testing.T) { s135FailureCase(t, false) }
+func TestS135ReceiptWriteFailure(t *testing.T)     { s135FailureCase(t, true) }
+
+func TestS135LockScope(t *testing.T) {
+	for _, name := range []string{"next-action-apply", "lease"} {
+		t.Run(name, func(t *testing.T) {
+			f, id, deps := actorFixture(t)
+			put(t, filepath.Join(f.Root, ".beads", "config.yaml"), "types.custom: gate,step\n")
+			if name == "next-action-apply" {
+				delete(f.Fake.Records, f.ID(id))
+			}
+			events, writes, gits := 0, 0, 0
+			t.Cleanup(phase.SetOperationHookForTest(func(event string, held bool) {
+				events++
+				if event == "git" {
+					gits++
+				}
+				if held && event != "bd:show" && event != "bd:update" && event != "bd:create" && event != "bd:dep" && event != "token-check" {
+					t.Errorf("%s ran with lock held", event)
+				}
+				if event == "bd:update" || event == "bd:create" || event == "bd:dep" {
+					writes++
+					if !held {
+						t.Errorf("%s ran without lock", event)
+					}
+				}
+			}))
+			if name == "lease" {
+				_, err := kernel.Lease(f.State(), kernel.LeaseOptions{Step: id}, deps)
+				f.Must(err)
+			} else {
+				_, err := kernel.NextAction(f.State(), true)
+				f.Must(err)
+			}
+			if events == 0 || gits == 0 || writes == 0 {
+				t.Fatalf("missing real events: %d git %d writes %d", events, gits, writes)
+			}
+		})
+	}
+}
+
+func TestS135LeaseTTLHalt(t *testing.T) {
+	f, id, deps := actorFixture(t)
+	put(t, filepath.Join(f.Root, ".beads", "config.yaml"), "types.custom: gate,step\n")
+	lease := leaseActor(t, f, id, deps)
+	kerneltest.SetClock(t, fixedTime.Add(30*time.Minute))
+	d := kerneltest.OpenDecision(f, f.Items[0]+".review", "reject", 1, "fix", "halt")
+	_, err := kernel.Answer(f.State(), d, "halt")
+	f.Must(err)
+	kerneltest.SetClock(t, fixedTime.Add(24*time.Hour))
+	s := f.State()
+	current, has, err := kernel.CurrentLease(s, s.Records[id])
+	f.Must(err)
+	if !has || current.TokenHash != lease.Lease.TokenHash || current.Expires.Sub(s.At) != 90*time.Minute {
+		t.Fatalf("halt consumed TTL: %+v", current)
+	}
+	// Clear the halt witness, as an operator resume does, and apply once.
+	row := f.Fake.Records[f.ID(d)]
+	delete(row.Metadata, kernel.KeyClose)
+	delete(row.Metadata, kernel.KeyAnswer)
+	row.Status = "open"
+	f.Fake.Records[row.ID] = row
+	row = f.Fake.Records[f.ID(id)]
+	delete(row.Metadata, kernel.KeyClose)
+	row.Status = "in_progress"
+	f.Fake.Records[row.ID] = row
+	restore := kernel.ReplaceRulesForTest(kernel.NewRegistry())
+	defer restore()
+	_, err = kernel.NextAction(f.State(), true)
+	f.Must(err)
+	kerneltest.SetClock(t, fixedTime.Add(24*time.Hour+15*time.Minute))
+	s = f.State()
+	current, _, err = kernel.CurrentLease(s, s.Records[id])
+	f.Must(err)
+	if current.PausedAt != nil || current.Expires.Sub(s.At) != 75*time.Minute {
+		t.Fatalf("resume did not restart TTL: %+v", current)
+	}
+}
+
+func TestS135ConcurrentWriteRefused(t *testing.T) {
+	f, id, deps := actorFixture(t)
+	deps.EnsureWorktree = func(_, _, _ string) (string, error) {
+		r := f.Fake.Records[f.ID(id)]
+		r.Title += " concurrent"
+		f.Fake.Records[r.ID] = r
+		return f.Root, nil
+	}
+	_, err := kernel.Lease(f.State(), kernel.LeaseOptions{Step: id}, deps)
+	if err == nil || !strings.Contains(err.Error(), "store changed") {
+		t.Fatalf("stale inputs were accepted: %v", err)
+	}
+}

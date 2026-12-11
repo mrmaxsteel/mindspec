@@ -284,7 +284,12 @@ Ad-hoc panels are never scanned by mindspec complete.`,
 		if err := panel.CheckCreate(dir, in); err != nil {
 			return panelCreateFailure(err, slug, in)
 		}
-		releaseCheckouts, err := cleanupPriorRound(root, dir, round)
+		isolation, err := config.IsolationRootFor(root)
+		if err != nil {
+			return err
+		}
+		ignored := newExecutor(root).CheckSlotIgnore(root, isolation) == nil
+		releaseCheckouts, err := cleanupPriorRound(root, dir, round, ignored)
 		if err != nil {
 			return checkoutError(err, "check the panel scratch paths, then repeat panel create")
 		}

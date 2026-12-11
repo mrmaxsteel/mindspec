@@ -45,6 +45,7 @@ type State struct {
 
 func ReadState(store *Store, specID, specDir string) (State, error) {
 	s := State{Store: store, Root: store.Root, SpecID: specID, SpecDir: specDir, Epic: store.Epic, At: Now().UTC(), Policy: DefaultPolicy, Records: map[string]Record{}, Refs: map[string]string{}, Ledgers: map[string][][]byte{}, Verdicts: map[string]json.RawMessage{}}
+	store.Spec = specID
 	all, err := store.All()
 	if err != nil {
 		return s, err
@@ -57,7 +58,7 @@ func ReadState(store *Store, specID, specDir string) (State, error) {
 		}
 	}
 	if epic == nil {
-		return s, fmt.Errorf("epic not found")
+		return s, NoEpicFailure(store)
 	}
 	links, _, err := Decode[Links](epic.Metadata, KeyLinks)
 	if err != nil {
@@ -166,9 +167,7 @@ func ReadState(store *Store, specID, specDir string) (State, error) {
 		}
 		names = append(names, "refs/heads/"+branch)
 	}
-	cmd := exec.Command("git", append([]string{"for-each-ref", "--format=%(refname) %(objectname)"}, names...)...)
-	cmd.Dir = s.Root
-	out, err := cmd.Output()
+	out, err := kernelGit(s.Root, append([]string{"for-each-ref", "--format=%(refname) %(objectname)"}, names...)...)
 	if err != nil {
 		return s, fmt.Errorf("read git refs: %w", err)
 	}
@@ -185,9 +184,7 @@ func ReadState(store *Store, specID, specDir string) (State, error) {
 			recorded, _ := s.Records[id].Metadata["mindspec_landed_second_parent"].(string)
 			merge, _ := s.Records[id].Metadata["mindspec_landed_merge_sha"].(string)
 			if objectID(recorded) && objectID(merge) {
-				cmd := exec.Command("git", "rev-list", "--parents", "-n", "1", merge, "--")
-				cmd.Dir = s.Root
-				out, err := cmd.Output()
+				out, err := kernelGit(s.Root, "rev-list", "--parents", "-n", "1", merge, "--")
 				if err != nil {
 					return s, fmt.Errorf("read landed merge: %w", err)
 				}
@@ -208,9 +205,7 @@ func ReadState(store *Store, specID, specDir string) (State, error) {
 		if tip == "" || target == "" {
 			continue
 		}
-		cmd := exec.Command("git", "merge-base", "--is-ancestor", tip, target)
-		cmd.Dir = s.Root
-		if err := cmd.Run(); err == nil {
+		if _, err := kernelGit(s.Root, "merge-base", "--is-ancestor", tip, target); err == nil {
 			s.Merged[id] = true
 		} else if e, ok := err.(*exec.ExitError); !ok || e.ExitCode() != 1 {
 			return s, fmt.Errorf("read merge state: %w", err)

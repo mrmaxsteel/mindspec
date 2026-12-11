@@ -95,6 +95,14 @@ var panelKernelStateFn = func(root, spec string) (*kernel.State, error) {
 		return nil, nil
 	}
 	store := kernel.NewStore(root, "", nil)
+	cwd, err := os.Getwd()
+	if err != nil {
+		return nil, err
+	}
+	spec, err = kernel.ResolveScope(store, cwd, spec, "")
+	if err != nil {
+		return nil, err
+	}
 	rows, err := store.All()
 	if err != nil {
 		return nil, panelStoreFailure(err)
@@ -118,8 +126,8 @@ var panelKernelStateFn = func(root, spec string) (*kernel.State, error) {
 		if e != nil {
 			return nil, e
 		}
-		st := kernel.NewStore(root, r.ID, nil)
-		s, e := kernel.ReadState(st, id, dir)
+		store.Epic = r.ID
+		s, e := kernel.ReadState(store, id, dir)
 		if e != nil {
 			return nil, panelVerbFailure(e)
 		}
@@ -285,7 +293,7 @@ func tryKernelPanelCreate(cmd *cobra.Command, slug, spec, kind string) (bool, er
 	if cmd.Flags().Changed("brief-file") {
 		return true, guard.NewFailure("--brief-file is not accepted for a kernel gate; the binary renders its brief", "rerun panel create without --brief-file")
 	}
-	return true, phase.WithPhaseLock(s.Root, func() error {
+	return true, func() error {
 		fresh, e := refreshPanelState(*s)
 		if e != nil {
 			return e
@@ -448,43 +456,57 @@ func tryKernelPanelCreate(cmd *cobra.Command, slug, spec, kind string) (bool, er
 		if e = panel.CheckCreate(dir, in); e != nil {
 			return panelCreateFailure(e, slug, in)
 		}
-		release, e := cleanupPriorRound(s.Root, dir, round.Round)
+		isolation, e := config.IsolationRootFor(s.Root)
 		if e != nil {
 			return e
 		}
-		defer release()
-		if e = panel.Create(dir, in); e != nil {
-			return panelCreateFailure(e, slug, in)
-		}
-		directories := []string{}
-		for _, path := range kernel.RegisteredPanelPaths(*s, gate) {
-			directories = append(directories, strings.TrimSuffix(path, "/"))
-		}
-		recordRoot := workspace.TreeRootForSpecDir(specDir)
-		if recordRoot == "" {
-			recordRoot = s.Root
-		}
-		rel, e := filepath.Rel(recordRoot, dir)
+		ignored := newExecutor(s.Root).CheckSlotIgnore(s.Root, isolation) == nil
+		e = phase.WithPhaseLock(s.Root, func() error {
+			if err := s.Store.CheckUnchanged(gate, round.Lens); err != nil {
+				return guard.NewFailure("panel inputs changed before the write", fmt.Sprintf("mindspec panel create %s --spec %s --gate %s", shellQuoteTarget(slug), shellQuoteTarget(s.SpecID), p.Gate))
+			}
+			release, e := cleanupPriorRound(s.Root, dir, round.Round, ignored)
+			if e != nil {
+				return e
+			}
+			defer release()
+			if e = panel.Create(dir, in); e != nil {
+				return panelCreateFailure(e, slug, in)
+			}
+			directories := []string{}
+			for _, path := range kernel.RegisteredPanelPaths(*s, gate) {
+				directories = append(directories, strings.TrimSuffix(path, "/"))
+			}
+			recordRoot := workspace.TreeRootForSpecDir(specDir)
+			if recordRoot == "" {
+				recordRoot = s.Root
+			}
+			rel, e := filepath.Rel(recordRoot, dir)
+			if e != nil {
+				return e
+			}
+			directories = append(directories, filepath.ToSlash(rel))
+			sort.Strings(directories)
+			directories = slices.Compact(directories)
+			registration := kernel.RegistrationRecord{Slug: slug, Round: round.Round, Subject: round.Subject, Slots: slots, Directories: directories}
+			if e = s.Store.WriteMetadata(gate, kernel.Metadata(kernel.KeyRegistration, registration)); e != nil {
+				return e
+			}
+			return nil
+		})
 		if e != nil {
-			return e
-		}
-		directories = append(directories, filepath.ToSlash(rel))
-		sort.Strings(directories)
-		directories = slices.Compact(directories)
-		registration := kernel.RegistrationRecord{Slug: slug, Round: round.Round, Subject: round.Subject, Slots: slots, Directories: directories}
-		if e = s.Store.WriteMetadata(gate, kernel.Metadata(kernel.KeyRegistration, registration)); e != nil {
 			return e
 		}
 		fresh, e = refreshPanelState(*s)
 		if e != nil {
 			return e
 		}
-		if _, e = kernel.Pass(kernel.Rules(), fresh, true); e != nil {
+		if _, e = kernel.NextAction(fresh, true); e != nil {
 			return e
 		}
 		fmt.Fprintf(cmd.OutOrStdout(), "panel %s registered: round %d, %d expected reviewer(s), reviewed_head_sha %s\n", slug, round.Round, size, round.Subject)
 		return nil
-	})
+	}()
 }
 
 func withKernelPanelVerb(cmd *cobra.Command, slug string, rebind bool, mutate func() error) error {
@@ -502,7 +524,8 @@ func withKernelPanelVerb(cmd *cobra.Command, slug string, rebind bool, mutate fu
 	if s == nil {
 		return mutate()
 	}
-	return phase.WithPhaseLock(s.Root, func() error {
+	return kernel.WithWritePlan(*s, func(prepared kernel.State) error {
+		s = &prepared
 		fresh, e := refreshPanelState(*s)
 		if e != nil {
 			return e

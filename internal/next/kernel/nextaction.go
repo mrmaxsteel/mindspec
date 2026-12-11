@@ -4,7 +4,6 @@ import (
 	"fmt"
 	"strings"
 
-	"github.com/mrmaxsteel/mindspec/internal/phase"
 	"github.com/mrmaxsteel/mindspec/internal/termsafe"
 )
 
@@ -69,7 +68,14 @@ func NextAction(state State, apply bool) (Output, error) {
 		if _, err := state.Store.All(); err != nil {
 			return out, actionError(state, err)
 		}
-		err := phase.WithPhaseLock(state.Root, run)
+		staged, err := state.Store.Stage()
+		if err != nil {
+			return out, actionError(state, err)
+		}
+		state.Store = staged
+		if err = run(); err == nil {
+			err = staged.Commit()
+		}
 		return out, actionError(state, err)
 	}
 	err = run()

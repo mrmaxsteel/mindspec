@@ -25,6 +25,14 @@ func readNextKernelStates(root, spec string) ([]kernel.State, error) {
 		return nil, nil
 	}
 	store := kernel.NewStore(root, "", nil)
+	cwd, err := os.Getwd()
+	if err != nil {
+		return nil, err
+	}
+	spec, err = kernel.ResolveScope(store, cwd, spec, "")
+	if err != nil {
+		return nil, err
+	}
 	rows, err := store.All()
 	if err != nil {
 		return nil, err
@@ -42,7 +50,8 @@ func readNextKernelStates(root, spec string) ([]kernel.State, error) {
 		if err != nil {
 			return nil, err
 		}
-		s, err := kernel.ReadState(kernel.NewStore(root, r.ID, nil), id, dir)
+		store.Epic = r.ID
+		s, err := kernel.ReadState(store, id, dir)
 		if err != nil {
 			if spec != "" {
 				return nil, err
@@ -115,7 +124,7 @@ func runKernelNext(cmd *cobra.Command, root, spec, name string, pick int, signal
 		for _, item := range items {
 			step := kernel.ImplementationStep(s, item)
 			if step != "" && s.Records[step].Status != "closed" {
-				lease, _, err := kernel.Decode[kernel.LeaseRecord](s.Records[step].Metadata, kernel.KeyLease)
+				lease, _, err := kernel.CurrentLease(s, s.Records[step])
 				if err != nil {
 					return true, err
 				}
@@ -206,7 +215,7 @@ func liveLeaseRefusal(s kernel.State, step string) error {
 	if r.Status == "closed" {
 		return nil
 	}
-	lease, _, err := kernel.Decode[kernel.LeaseRecord](r.Metadata, kernel.KeyLease)
+	lease, _, err := kernel.CurrentLease(s, r)
 	if err != nil {
 		return err
 	}

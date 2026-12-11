@@ -89,7 +89,7 @@ func TestS134Store_IDModesAndOwnership(t *testing.T) {
 					parent = work + ".review"
 				}
 				r := f.Create(id, parent)
-				if r.Title != "[mindspec] "+mustTuple(t, id).Kind || !reflect.DeepEqual(r.Labels, []string{"mindspec"}) {
+				if r.Title != "[mindspec] "+mustTuple(t, id).Kind || !reflect.DeepEqual(r.Labels, []string{"mindspec", "spec:" + f.SpecID}) {
 					t.Fatalf("unmarked create: %+v", r)
 				}
 				if f.ID(id) != r.ID {
@@ -111,7 +111,7 @@ func TestS134Store_IDModesAndOwnership(t *testing.T) {
 				physical = "foreign-abc"
 				metadata[kernel.KeyID] = collision
 			}
-			f.Fake.Records[physical] = kernel.Record{ID: physical, Parent: work, Title: "foreign", Type: "bug", Status: "open", Metadata: metadata}
+			f.Fake.Records[physical] = kernel.Record{ID: physical, Parent: work, Title: "foreign", Type: "bug", Status: "open", Labels: []string{"mindspec", "spec:" + f.SpecID}, Metadata: metadata}
 			before := kerneltest.Snapshot(t, f)
 			if err := f.Store.Collision(collision, mustTuple(t, collision)); err == nil || !strings.Contains(err.Error(), "id-collision") {
 				t.Fatalf("collision accepted %v", err)

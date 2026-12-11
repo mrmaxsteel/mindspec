@@ -38,6 +38,22 @@ func enrolInstall(t *testing.T, fake *kerneltest.FakeBD) {
 	enrolStageHook = nil
 	t.Cleanup(func() { enrolStageHook = hook })
 	t.Cleanup(SetPlanRunBDForTest(fake.Run))
+	t.Cleanup(SetPlanMergeMetadataForTest(func(id string, updates map[string]any) error {
+		r := fake.Records[id]
+		metadata := map[string]any{}
+		for key, value := range r.Metadata {
+			metadata[key] = value
+		}
+		for key, value := range updates {
+			metadata[key] = value
+		}
+		data, err := json.Marshal(metadata)
+		if err != nil {
+			return err
+		}
+		_, err = fake.Run("update", id, "--metadata", string(data))
+		return err
+	}))
 	t.Cleanup(phase.SetRunBDForTest(fake.Run))
 	t.Cleanup(phase.SetListJSONForTest(func(args ...string) ([]byte, error) {
 		out, err := fake.Run(append([]string{"list"}, args...)...)
@@ -105,7 +121,10 @@ func enrolFixture(t *testing.T) *kerneltest.Fixture {
 	return f
 }
 func enrolApprove(f *kerneltest.Fixture) (*PlanResult, error) {
-	return ApprovePlan(f.Root, f.SpecID, "operator", &executor.MockExecutor{})
+	result, err := ApprovePlan(f.Root, f.SpecID, "operator", &executor.MockExecutor{})
+	f.Store.Spec = f.SpecID
+	f.Store.ResetIndex()
+	return result, err
 }
 func enrolIDs(t *testing.T, f *kerneltest.Fixture) []string {
 	t.Helper()

@@ -1,17 +1,14 @@
 package kernel
 
 import (
-	"context"
 	"errors"
 	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"reflect"
-	"runtime"
 	"strconv"
 	"strings"
-	"time"
 
 	"github.com/mrmaxsteel/mindspec/internal/panel"
 	"github.com/mrmaxsteel/mindspec/internal/termsafe"
@@ -74,6 +71,9 @@ func Submit(state State, options SubmitOptions) (Output, error) {
 		output, err := Answer(state, options.Step, options.Answer)
 		return output, pathFailure(err, "", "mindspec next-action")
 	}
+	if resumed, out, err := resumeSubmission(state, options); resumed || err != nil {
+		return out, pathFailure(err, "", "mindspec next-action")
+	}
 	var output Output
 	err := withActorLock(state, func(s State) error {
 		var record string
@@ -108,7 +108,8 @@ func Submit(state State, options SubmitOptions) (Output, error) {
 			if err != nil {
 				return err
 			}
-			lease, _, err := Decode[LeaseRecord](r.Metadata, KeyLease)
+			s.Store.ReceiptLast(r.Key())
+			lease, _, err := CurrentLease(s, r)
 			if err != nil {
 				return err
 			}
@@ -239,7 +240,7 @@ func Submit(state State, options SubmitOptions) (Output, error) {
 				if err = actorChildren(s, r); err != nil {
 					return err
 				}
-				receipt.Repaired = r.Status == "closed"
+				receipt.Repaired = options.Repair && r.Status == "closed"
 				if options.Repair {
 					receipt.Via = "repair"
 				}
@@ -295,6 +296,7 @@ func Submit(state State, options SubmitOptions) (Output, error) {
 					}
 				}
 
+				s.Store.submissionIdentity(submissionIdentity(options, record))
 				// The receipt, repair event and superseded lease share one
 				// durable write.
 				updates[KeyClose] = receipt
@@ -423,14 +425,7 @@ func actorGit(root string, args ...string) (string, error) {
 	return strings.TrimSpace(string(data)), err
 }
 func actorGitBytes(root string, args ...string) ([]byte, error) {
-	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
-	defer cancel()
-	cmd := exec.CommandContext(ctx, "git", args...)
-	cmd.Dir = root
-	if gitNamesRoot(args) {
-		cmd.Env = rootQueryEnvironment(os.Environ(), runtime.GOOS)
-	}
-	data, err := cmd.Output()
+	data, err := kernelGit(root, args...)
 	if err != nil {
 		message := "cannot resolve committed evidence: "
 		recovery := "restore access to the repository and evidence, then run mindspec next-action"
@@ -617,7 +612,7 @@ func commitPast(s State, receipt Receipt, base, branch string) error {
 }
 func checkImplement(s State, r Record, receipt Receipt) error {
 	tuple, _, _ := r.Tuple()
-	lease, _, err := Decode[LeaseRecord](r.Metadata, KeyLease)
+	lease, _, err := CurrentLease(s, r)
 	if err != nil {
 		return err
 	}
@@ -771,6 +766,7 @@ func answerLocked(s State, decision, option string) (Output, error) {
 	} else if _, err := passExcept(Rules(), s, true, decision); err != nil {
 		return Output{}, err
 	}
+	s.Store.submissionIdentity(submissionIdentity(SubmitOptions{Step: decision, Answer: option}, ""))
 	changed := false
 	err := WithCASRetry(func() error {
 		fresh, err := refreshActorState(s)
@@ -782,6 +778,7 @@ func answerLocked(s State, decision, option string) (Output, error) {
 		if err != nil {
 			return err
 		}
+		s.Store.ReceiptLast(r.Key())
 		old, present, err := Decode[Receipt](r.Metadata, KeyClose)
 		if err != nil {
 			return err
@@ -810,6 +807,9 @@ func answerLocked(s State, decision, option string) (Output, error) {
 			}
 			answer := DecisionAnswer{Option: option, At: s.At}
 			if option == "halt" {
+				if err = pauseLeases(&s, s.At); err != nil {
+					return err
+				}
 				final := mergedMetadata(r.Metadata, map[string]any{KeyAnswer: answer, KeyClose: Receipt{Kind: "halted", HaltAnswer: r.Key(), Answer: &answer}})
 				if _, err = CheckMetadataSize(r.Key(), final); err != nil {
 					return err

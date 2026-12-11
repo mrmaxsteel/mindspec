@@ -1031,7 +1031,7 @@ func TestPanelCleanup_UnignoredSlotNoLockFile(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	release, err := cleanupPanelCheckouts(f.root, reg, f.isolation, 0, "")
+	release, err := cleanupPanelCheckouts(f.root, reg, f.isolation, 0, "", newExecutor(f.root).CheckSlotIgnore(f.root, f.isolation) == nil)
 	if err != nil {
 		t.Fatal(err)
 	}

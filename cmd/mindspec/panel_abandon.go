@@ -86,7 +86,7 @@ var panelAbandonCmd = &cobra.Command{
 		if prior != nil && !reflect.DeepEqual(pending, prior) {
 			return panelVerbFailure(fmt.Errorf("abandon record already exists with different content"))
 		}
-		releaseCheckouts, err := cleanupPanelCheckouts(root, reg, isolation, 0, "")
+		releaseCheckouts, err := cleanupPanelCheckouts(root, reg, isolation, 0, "", newExecutor(root).CheckSlotIgnore(root, isolation) == nil)
 		if err != nil {
 			return checkoutError(err, "mindspec panel verify "+shellQuoteTarget(reg.Slug())+checkoutSpecFlag(reg))
 		}

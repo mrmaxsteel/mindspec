@@ -240,6 +240,7 @@ func TestS134Lease_AtomicCASAndForeignIsolation(t *testing.T) {
 	f.Must(f.Store.WriteMetadata(f.Epic, map[string]any{"mindspec_phase": "implement"}))
 	_, err := f.Store.Run("update", f.ID(id), "--claim")
 	f.Must(err) // raw claim, no kernel lease
+	f.Store.ResetIndex()
 	if actorRecord(t, f, id).Status != "in_progress" {
 		t.Fatal("fake raw claim did not claim")
 	}
@@ -257,6 +258,7 @@ func TestS134Lease_AtomicCASAndForeignIsolation(t *testing.T) {
 			f.Must(e)
 		}
 	}
+	f.Store.ResetIndex()
 	before, err := f.Store.All()
 	f.Must(err)
 	beforeLease := kerneltest.Snapshot(t, f)
@@ -384,7 +386,7 @@ func TestS134Submit_ImplementReceiptGoldenAndRetry(t *testing.T) {
 	f.Must(err)
 	for _, args := range f.Fake.Calls[calls:] {
 		if args[0] == "update" {
-			t.Fatal("idempotent retry wrote")
+			t.Fatalf("idempotent retry wrote: %v metadata=%v", args, f.Fake.MetadataWrites[len(f.Fake.Calls)-1])
 		}
 	}
 	after, err := f.Store.Run("show", f.ID(id), "--json")

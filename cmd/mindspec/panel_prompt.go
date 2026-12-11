@@ -5,6 +5,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"github.com/mrmaxsteel/mindspec/internal/phase"
 	"path/filepath"
 
 	"github.com/mrmaxsteel/mindspec/internal/config"
@@ -21,6 +22,7 @@ var fileAtRefForPanelBriefFn = func(root, sha, path string) ([]byte, bool, error
 }
 
 func resolvePanelBriefRegions(root, specDir, specID, sha, gate string, cfg *config.Config) (panel.BriefRegions, error) {
+	phase.ObserveOperation("region")
 	acceptance := cfg.GateAcceptance(gate)
 	regions := panel.BriefRegions{Question: acceptance.Question, NotBlocking: acceptance.NotBlocking, SpecACs: "none (adhoc panel)"}
 	conduct, err := rules.Filter("reviewer", gate)
