@@ -596,6 +596,7 @@ func TestS134PanelCreate_RoundAllowanceAcrossSlugs(t *testing.T) {
 			f, gate, head := kernelPanelFixture(t)
 			extra := []string{}
 			if final {
+				f.Must(f.Store.WriteMetadata(f.Epic, map[string]any{"mindspec_fork_sha": actorCmdGit(t, f, "rev-parse", head+"^")}))
 				gate = f.Epic + ".final"
 				extra = []string{"--gate", "final_review"}
 				for _, item := range f.Items {

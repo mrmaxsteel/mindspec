@@ -190,12 +190,7 @@ func s135MissingRef(t *testing.T, branch string) {
 		t.Fatalf("missing ref accepted: %v", err)
 	}
 	_, recovery, _ := strings.Cut(err.Error(), "\nrecovery: ")
-	if recovery != "git fetch origin '+refs/heads/*:refs/remotes/origin/*' && git remote set-head origin --auto" {
-		t.Fatal(recovery)
-	}
-
-	_, err = f.Command("sh", "-c", recovery)
-	f.Must(err)
+	s135ApplyForkRecovery(t, f, recovery, base)
 	_, err = kernel.Brief(f.State(), f.Epic+".final.r1.lens")
 	f.Must(err)
 }
@@ -507,15 +502,18 @@ func TestS135FinalBriefDefaultCandidates(t *testing.T) {
 				if !ok {
 					t.Fatal(before)
 				}
-				out, err := f.Command("sh", "-c", recovery)
-				if err != nil {
-					t.Fatalf("recovery: %v %s", err, out)
-				}
-				ref = "origin/" + branch
+				s135ApplyForkRecovery(t, f, recovery, base)
+				s = f.State()
+				ref = ""
 			}
 			body, err := kernel.ReviewSlotBody(s, f.Epic+".final")
 			f.Must(err)
-			briefContains(t, body, "Base: "+base, "Base fallback: merge-base "+ref, "+feature")
+			briefContains(t, body, "Base: "+base, "+feature")
+			if ref != "" {
+				briefContains(t, body, "Base fallback: merge-base "+ref)
+			} else if strings.Contains(body, "Base fallback:") {
+				t.Fatal("recorded fork used fallback")
+			}
 		})
 	}
 }
@@ -551,6 +549,61 @@ func TestS135BriefClaimRecovery(t *testing.T) {
 			body, err := kernel.ReviewSlotBody(f.State(), gate)
 			f.Must(err)
 			briefContains(t, body, "feature.txt")
+		})
+	}
+}
+
+func TestS135RequirementsLegacyKernel(t *testing.T) {
+	for _, branch := range []bool{false, true} {
+		for _, design := range []string{"", "## Requirements\nLegacy text"} {
+			t.Run(fmt.Sprintf("branch=%t/empty=%t", branch, design == ""), func(t *testing.T) {
+				f, _, _ := s135Final(t, 0, "feature\n")
+				if !branch {
+					s135Git(t, f, "update-ref", "-d", "refs/heads/spec/"+f.SpecID)
+				}
+				r := f.Fake.Records[f.Items[0]]
+				r.Design = design
+				f.Fake.Records[r.ID] = r
+				gate := r.ID + ".review"
+				f.Must(f.Store.WriteMetadata(gate, kernel.Metadata(kernel.KeyRound, kernel.GateRound{Round: 1, Paths: []string{"feature.txt"}})))
+				body, err := kernel.ReviewSlotBody(f.State(), gate)
+				if branch {
+					if err == nil || !strings.Contains(err.Error(), "recovery: mindspec repair requirements-digest "+f.SpecID) {
+						t.Fatalf("unrecorded requirements accepted: %v", err)
+					}
+				} else if err != nil || !strings.Contains(body, design) {
+					t.Fatalf("legacy kernel brief: %q %v", body, err)
+				}
+			})
+		}
+	}
+}
+
+func TestS135FinalBriefNoOriginRecovery(t *testing.T) {
+	for _, remote := range []string{"absent", "empty"} {
+		t.Run(remote, func(t *testing.T) {
+			f, base, _ := s135Final(t, 0, "feature\n")
+			if remote == "empty" {
+				dir := filepath.Join(t.TempDir(), "remote.git")
+				s135Git(t, f, "init", "--bare", "-q", dir)
+				s135Git(t, f, "remote", "add", "origin", dir)
+			}
+			s135Git(t, f, "symbolic-ref", "--delete", "refs/remotes/origin/HEAD")
+			s135Git(t, f, "update-ref", "-d", "refs/remotes/origin/main")
+			s := f.State()
+			delete(s.Records[s.Epic].Metadata, "mindspec_fork_sha")
+			_, err := kernel.ReviewSlotBody(s, f.Epic+".final")
+			if err == nil || !strings.Contains(err.Error(), "origin/main, origin/master") {
+				t.Fatalf("missing origin accepted: %v", err)
+			}
+			_, recovery, ok := strings.Cut(err.Error(), "\nrecovery: ")
+			if !ok {
+				t.Fatalf("no fork recovery: %v", err)
+			}
+			s135ApplyForkRecovery(t, f, recovery, base)
+			body, err := kernel.ReviewSlotBody(f.State(), f.Epic+".final")
+			f.Must(err)
+			briefContains(t, body, "Base: "+base, "+feature")
 		})
 	}
 }

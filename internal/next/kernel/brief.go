@@ -10,6 +10,7 @@ import (
 	"github.com/mrmaxsteel/mindspec/internal/idvalidate/idrender"
 	"github.com/mrmaxsteel/mindspec/internal/rules"
 	"github.com/mrmaxsteel/mindspec/internal/termsafe"
+	"github.com/mrmaxsteel/mindspec/internal/workspace"
 )
 
 const briefRecovery = "mindspec next-action"
@@ -261,11 +262,10 @@ func renderBriefContext(b *strings.Builder, s State, item string) error {
 	if item == "" {
 		items = s.Items
 		if _, recorded := s.Records[s.Epic].Metadata["mindspec_fork_sha"]; !recorded {
-			ref, err := briefDefaultRef(s.Root)
-			if err != nil {
-				return err
+			// Base selection owns refusals; a summary does not require a base.
+			if ref, err := briefDefaultRef(s.Root); err == nil {
+				fmt.Fprintf(b, "Base fallback: merge-base %s and the reviewed subject.\n", termsafe.Escape(ref))
 			}
-			fmt.Fprintf(b, "Base fallback: merge-base %s and the reviewed subject.\n", termsafe.Escape(ref))
 		}
 	}
 	for i, id := range items {
@@ -298,7 +298,7 @@ func renderBriefContext(b *strings.Builder, s State, item string) error {
 			fmt.Fprintf(b, "Plan section: %s#%s\n", termsafe.Escape(filepath.Join(s.SpecDir, "plan.md")), termsafe.Escape(anchor))
 		} else {
 			renderBriefFence(b, "Context", r.Description)
-			design, err := contextpack.ResolveRequirements(s.Root, s.SpecID, r.Design)
+			design, err := briefRequirements(s, r.Design)
 			if err != nil {
 				return err
 			}
@@ -309,6 +309,27 @@ func renderBriefContext(b *strings.Builder, s State, item string) error {
 	}
 	return nil
 }
+
+// briefRequirements checks unrecorded requirements only on the kernel brief path.
+func briefRequirements(s State, design string) (string, error) {
+	if !strings.Contains("\n"+design, "\nRequirements reference: ") {
+		tree := workspace.TreeRootForSpecDir(s.SpecDir)
+		if tree == "" {
+			tree = s.Root
+		}
+		path, err := filepath.Rel(tree, filepath.Join(s.SpecDir, "spec.md"))
+		if err != nil {
+			return "", err
+		}
+		// Older designs may have no spec branch or committed spec file.
+		text, err := actorGit(s.Root, "show", "refs/heads/spec/"+s.SpecID+":"+filepath.ToSlash(path))
+		if err == nil && contextpack.ExtractSection(text, "Requirements") != "" {
+			return "", termsafe.NewFailure("requirements digest does not match the spec branch", "mindspec repair requirements-digest "+s.SpecID)
+		}
+	}
+	return contextpack.ResolveRequirements(s.Root, s.SpecID, design)
+}
+
 func briefScope(s State, gate string, round GateRound) ([]string, error) {
 	if len(round.Paths) > 0 {
 		return round.Paths, nil
@@ -332,7 +353,7 @@ func briefBase(s State, item, subject string) (string, error) {
 		}
 		ref, err := briefDefaultRef(s.Root)
 		if err != nil {
-			return "", err
+			return "", termsafe.NewFailure(err.Error(), briefForkRecovery(s, subject))
 		}
 		if shallow, err := actorGit(s.Root, "rev-parse", "--is-shallow-repository"); err == nil && shallow == "true" {
 			return "", termsafe.NewFailure("cannot select a brief base: the history is shallow", "git fetch --unshallow origin")
@@ -426,7 +447,7 @@ func briefDefaultRef(root string) (string, error) {
 			return ref, nil
 		}
 	}
-	return "", termsafe.NewFailure("cannot resolve brief base from "+strings.Join(candidates, ", "), "git fetch origin '+refs/heads/*:refs/remotes/origin/*' && git remote set-head origin --auto")
+	return "", fmt.Errorf("cannot resolve brief base from %s", strings.Join(candidates, ", "))
 }
 
 func renderBriefDiff(b *strings.Builder, s State, old, newest string, paths []string) error {

@@ -2,16 +2,19 @@ package contextpack
 
 import (
 	"encoding/json"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/mrmaxsteel/mindspec/internal/tokenize"
 )
 
 func TestRenderBeadContext_FullFields(t *testing.T) {
 	requirements := "1. Widget must frob\n2. Widget must grob"
 	root := buildFixtureRepo(t, []fixtureFile{{rel: ".mindspec/docs/specs/099-test/spec.md", body: "## Requirements\n" + requirements + "\n"}})
 	withChdir(t, root)
-	design := RequirementsDesign(filepath.Join(root, ".mindspec/docs/specs/099-test"), requirements) + "\n\n## ADR Decisions\n\n### ADR-0023\n\nUse beads as single state store."
+	design := "## Requirements\n\n" + requirements + "\n\n## ADR Decisions\n\n### ADR-0023\n\nUse beads as single state store."
 	restore := SetBeadShowForTest(func(args ...string) ([]byte, error) {
 		entry := []beadShowEntry{{
 			ID:                 "bead-123",
@@ -118,5 +121,40 @@ func TestRenderBeadContext_NotFound(t *testing.T) {
 	}
 	if !strings.Contains(err.Error(), "not found") {
 		t.Errorf("error should mention not found: %v", err)
+	}
+}
+
+func TestS135LegacyRequirementsContext(t *testing.T) {
+	for _, branch := range []bool{true, false} {
+		t.Run(map[bool]string{true: "inline", false: "no-spec-branch"}[branch], func(t *testing.T) {
+			root := buildFixtureRepo(t, []fixtureFile{{rel: ".mindspec/docs/specs/099-test/spec.md", body: "## Requirements\nWidget must frob\n"}})
+			if !branch {
+				if out, err := exec.Command("git", "-C", root, "update-ref", "-d", "refs/heads/spec/099-test").CombinedOutput(); err != nil {
+					t.Fatalf("remove fixture branch: %v %s", err, out)
+				}
+			}
+			withChdir(t, root)
+			design := "## Requirements\n\nWidget must frob\n\n## ADR Decisions\nKeep citations."
+			t.Cleanup(SetBeadShowForTest(mkBeadShow(beadShowEntry{ID: "bead-123", Design: design, Metadata: map[string]interface{}{"spec_id": "099-test"}})))
+			body, err := RenderBeadContext("bead-123")
+			if err != nil || !strings.Contains(body, design) {
+				t.Fatalf("legacy context: %q %v", body, err)
+			}
+			pack, err := BuildBead("bead-123", 8000, tokenize.Approx{})
+			if err != nil || !strings.Contains(string(pack), design) {
+				t.Fatalf("legacy pack: %q %v", pack, err)
+			}
+		})
+	}
+}
+
+func TestS135RequirementsForeignPath(t *testing.T) {
+	root := buildFixtureRepo(t, []fixtureFile{
+		{rel: ".mindspec/docs/specs/099-test/spec.md", body: "## Requirements\nOwn text\n"},
+		{rel: ".mindspec/docs/specs/098-other/spec.md", body: "## Requirements\nForeign text\n"},
+	})
+	design := RequirementsDesign(filepath.Join(root, ".mindspec/docs/specs/098-other"), "Foreign text")
+	if _, err := ResolveRequirements(root, "099-test", design); err == nil || !strings.Contains(err.Error(), "recovery: mindspec repair requirements-digest 099-test") {
+		t.Fatalf("foreign reference accepted: %v", err)
 	}
 }

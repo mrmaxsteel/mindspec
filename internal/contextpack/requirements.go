@@ -28,15 +28,19 @@ func RequirementsDesign(specDir, requirements string) string {
 	if requirements == "" {
 		return ""
 	}
+	ref := requirementsRef{Path: requirementsPath(specDir), Section: "Requirements", SHA256: fmt.Sprintf("%x", sha256.Sum256([]byte(requirements)))}
+	data, _ := json.Marshal(ref)
+	return "## Requirements\n\n" + requirementsMarker + string(data)
+}
+
+func requirementsPath(specDir string) string {
 	specDir, _ = filepath.Abs(specDir)
 	tree := workspace.TreeRootForSpecDir(specDir)
 	if tree == "" {
 		tree = filepath.Join(specDir, "..", "..", "..")
 	}
 	path, _ := filepath.Rel(tree, filepath.Join(specDir, "spec.md"))
-	ref := requirementsRef{Path: filepath.ToSlash(path), Section: "Requirements", SHA256: fmt.Sprintf("%x", sha256.Sum256([]byte(requirements)))}
-	data, _ := json.Marshal(ref)
-	return "## Requirements\n\n" + requirementsMarker + string(data)
+	return filepath.ToSlash(path)
 }
 
 // RequirementsAtTip reads the section from the spec branch, not the worktree.
@@ -60,19 +64,28 @@ func RequirementsAtTip(root, specID, path string) (string, error) {
 }
 
 // ResolveRequirements expands a recorded reference only when its digest matches.
-// A missing reference is valid only while the branch section is empty.
+// Designs without a reference pass through without a branch read.
 func ResolveRequirements(root, specID, design string) (string, error) {
 	lines := strings.Split(design, "\n")
-	referenced := false
 	for i, line := range lines {
 		if !strings.HasPrefix(line, requirementsMarker) {
 			continue
 		}
-		referenced = true
 		var ref requirementsRef
 		err := json.Unmarshal([]byte(strings.TrimPrefix(line, requirementsMarker)), &ref)
 		digest, hexErr := hex.DecodeString(ref.SHA256)
 		if err != nil || ref.Section != "Requirements" || hexErr != nil || len(digest) != sha256.Size {
+			return "", requirementsDigestFailure(specID)
+		}
+		absolute, err := filepath.Abs(root)
+		if err != nil {
+			return "", err
+		}
+		specDir, err := workspace.SpecDir(absolute, specID)
+		if err != nil {
+			return "", err
+		}
+		if ref.Path != requirementsPath(specDir) {
 			return "", requirementsDigestFailure(specID)
 		}
 		section, err := RequirementsAtTip(root, specID, ref.Path)
@@ -83,29 +96,6 @@ func ResolveRequirements(root, specID, design string) (string, error) {
 			return "", requirementsDigestFailure(specID)
 		}
 		lines[i] = section
-	}
-	// An empty design must still detect a section added after enrolment.
-	if !referenced && specID != "" {
-		absolute, err := filepath.Abs(root)
-		if err != nil {
-			return "", err
-		}
-		specDir, err := workspace.SpecDir(absolute, specID)
-		if err != nil {
-			return "", err
-		}
-		tree := workspace.TreeRootForSpecDir(specDir)
-		path, err := filepath.Rel(tree, filepath.Join(specDir, "spec.md"))
-		if err != nil {
-			return "", err
-		}
-		section, err := RequirementsAtTip(root, specID, filepath.ToSlash(path))
-		if err != nil {
-			return "", err
-		}
-		if section != "" {
-			return "", requirementsDigestFailure(specID)
-		}
 	}
 	return strings.Join(lines, "\n"), nil
 }
