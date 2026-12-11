@@ -1,12 +1,11 @@
 package main
 
 import (
+	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
-	"os/exec"
 	"path/filepath"
-	"slices"
 	"strconv"
 	"strings"
 
@@ -27,73 +26,103 @@ func readNextKernelStates(root, spec string, targets ...string) ([]kernel.State,
 	if _, err := os.Stat(filepath.Join(root, ".beads")); os.IsNotExist(err) && os.Getenv("BEADS_DIR") == "" {
 		return nil, nil
 	}
+	states, _, err := probeKernelStates(root, spec, targetArgument(targets))
+	return states, err
+}
+
+func targetArgument(targets []string) string {
+	if len(targets) > 0 && idvalidate.BeadID(targets[0]) == nil {
+		return targets[0]
+	}
+	return ""
+}
+
+// probeKernelStates reads open epics once when no spec or target is selected.
+func probeKernelStates(root, spec, target string) ([]kernel.State, bool, error) {
 	store := kernel.NewStore(root, "", nil)
 	cwd, err := os.Getwd()
 	if err != nil {
-		return nil, err
-	}
-	target := ""
-	if len(targets) > 0 && idvalidate.BeadID(targets[0]) == nil {
-		target = targets[0]
+		return nil, false, err
 	}
 	spec, err = kernel.ResolveScope(store, cwd, spec, target)
 	if err != nil && strings.HasPrefix(err.Error(), "target has no spec epic\n") {
-		return nil, nil
+		return nil, false, nil
 	}
-	if err != nil && spec == "" && target == "" && strings.Contains(err.Error(), "select a spec outside a spec worktree") {
-		ids, listErr := kernelProbeSpecs(root)
-		if listErr != nil {
-			return nil, listErr
+	if target != "" && errors.Is(err, phase.ErrNoSpecID) && store.Epic != "" {
+		epic, readErr := store.ReadKey(store.Epic)
+		if readErr != nil {
+			return nil, false, readErr
 		}
-		var states []kernel.State
-		for _, id := range ids {
-			found, readErr := readNextKernelStates(root, id)
-			if readErr != nil {
-				fmt.Fprintf(os.Stderr, "warning: cannot read spec %s: %s\n", idrender.Spec(id), termsafe.Escape(readErr.Error()))
-				continue
-			}
-			for _, state := range found {
-				if state.Records[state.Epic].Status != "closed" {
-					states = append(states, state)
-				}
-			}
+		if _, enrolled := epic.Metadata[kernel.KeyRun]; !enrolled {
+			return nil, false, nil
 		}
-		return states, nil
 	}
-	if err != nil {
-		return nil, err
-	}
-	rows, err := store.All()
-	if err != nil {
-		return nil, err
+	discovery := err != nil && target == "" && strings.Contains(err.Error(), "select a spec outside a spec worktree")
+	var rows []kernel.Record
+	switch {
+	case discovery:
+		out, e := store.Run("list", "--type", "epic", "--status", "open,in_progress", "--json", "-n", "0")
+		if e != nil {
+			return nil, true, e
+		}
+		if e = json.Unmarshal(out, &rows); e != nil {
+			return nil, true, e
+		}
+	case err != nil:
+		return nil, false, err
+	case target != "":
+		epic, e := store.ReadKey(store.Epic)
+		if e != nil {
+			return nil, false, e
+		}
+		if _, enrolled := epic.Metadata[kernel.KeyRun]; !enrolled {
+			return nil, false, nil
+		}
+		rows = []kernel.Record{*epic}
+	default:
+		rows, err = store.All()
+		if err != nil {
+			return nil, false, err
+		}
 	}
 	var states []kernel.State
 	for _, r := range rows {
-		if r.Type != "epic" || (spec == "" && r.Status == "closed") {
+		if r.Type != "epic" {
 			continue
 		}
-		id, err := phase.ResolveSpec(phase.EpicInfo{ID: r.ID, Title: r.Title, Metadata: r.Metadata})
-		if err != nil || (spec != "" && id != spec && !strings.HasPrefix(id, spec+"-")) {
+		if discovery {
+			if _, enrolled := r.Metadata[kernel.KeyRun]; !enrolled || r.Status == "closed" {
+				continue
+			}
+		}
+		id, e := phase.ResolveSpec(phase.EpicInfo{ID: r.ID, Title: r.Title, Metadata: r.Metadata})
+		if e != nil {
+			if discovery || target != "" {
+				return nil, discovery, e
+			}
 			continue
 		}
-		dir, err := workspace.SpecDir(root, id)
-		if err != nil {
-			return nil, err
+		if spec != "" && id != spec {
+			continue
+		}
+		if discovery {
+			store = kernel.NewStore(root, r.ID, nil)
+			store.Remember(r)
+		}
+		dir, e := workspace.SpecDir(root, id)
+		if e != nil {
+			return nil, discovery, e
 		}
 		store.Epic = r.ID
-		s, err := kernel.ReadState(store, id, dir)
-		if err != nil {
-			if spec != "" {
-				return nil, err
-			}
-			fmt.Fprintf(os.Stderr, "warning: cannot read spec %s: %s\n", idrender.Spec(id), termsafe.Escape(err.Error()))
-			continue
+		state, e := kernel.ReadState(store, id, dir)
+		if e != nil {
+			return nil, discovery, e
 		}
-		if s.Enrolled {
-			states = append(states, s)
+		if state.Enrolled {
+			states = append(states, state)
 		}
 	}
-	return states, nil
+	return states, discovery, nil
 }
 
 func runKernelNext(cmd *cobra.Command, root, spec, name string, pick int, signals []string, flagGiven bool, evidence string) (bool, error) {
@@ -255,24 +284,4 @@ func liveLeaseRefusal(s kernel.State, step string) error {
 	key := r.Key()
 	return termsafe.NewFailure("step has a live lease: "+key,
 		"mindspec lease --release <token> "+key+", then run this mindspec next command again; without the token, run mindspec lease --take "+key+" --reason <text> first and release with the token it prints")
-}
-
-// kernelProbeSpecs keeps legacy discovery available without an unscoped store list.
-func kernelProbeSpecs(root string) ([]string, error) {
-	out, err := exec.Command("git", "-C", root, "for-each-ref", "--format=%(refname:strip=3)", "refs/heads/spec/").Output()
-	if err != nil {
-		return nil, err
-	}
-	ids := strings.Fields(string(out))
-	entries, err := os.ReadDir(workspace.SpecsDir(root))
-	if err != nil && !os.IsNotExist(err) {
-		return nil, err
-	}
-	for _, entry := range entries {
-		if entry.IsDir() && idvalidate.SpecID(entry.Name()) == nil {
-			ids = append(ids, entry.Name())
-		}
-	}
-	slices.Sort(ids)
-	return slices.Compact(ids), nil
 }

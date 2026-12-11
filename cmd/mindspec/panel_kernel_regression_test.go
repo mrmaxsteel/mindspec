@@ -198,7 +198,8 @@ func TestS134PanelCreate_PreKernelRealResolver(t *testing.T) {
 
 func TestS134PanelCreate_RealResolverAmbiguous(t *testing.T) {
 	f, _, _ := kernelPanelFixture(t)
-	epic := f.Fake.Records[f.Epic]
+	other := kerneltest.Enrolled(t, kerneltest.WithFake(true), kerneltest.WithSpec("003-other"))
+	epic := other.Fake.Records[other.Epic]
 	epic.ID = "other-epic"
 	epic.Metadata = map[string]any{"spec_id": "003-other", kernel.KeyRun: kernel.DefaultPolicy}
 	f.Fake.Records[epic.ID] = epic

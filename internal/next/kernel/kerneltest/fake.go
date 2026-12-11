@@ -90,6 +90,12 @@ func (f *FakeBD) Run(args ...string) ([]byte, error) {
 					continue recordsLoop
 				}
 			}
+			if typ := value("--type"); typ != "" && r.Type != typ {
+				continue
+			}
+			if status := value("--status"); status != "" && !slices.Contains(strings.Split(status, ","), r.Status) {
+				continue
+			}
 			if p := value("--parent"); p != "" && r.Parent != p {
 				continue
 			}

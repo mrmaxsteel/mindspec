@@ -60,6 +60,7 @@ func ResolveScope(store *Store, cwd, spec, target string) (string, error) {
 				return "", termsafe.NewWrappedFailure(err, "cannot read target "+termsafe.Escape(id), "rerun with --spec <id> and an existing target")
 			}
 			if r.Type == "epic" {
+				store.Epic = r.ID
 				slug, err := phase.ResolveSpec(phase.EpicInfo{ID: r.ID, Title: r.Title, Metadata: r.Metadata})
 				if err != nil {
 					return "", err
@@ -67,7 +68,7 @@ func ResolveScope(store *Store, cwd, spec, target string) (string, error) {
 				if selected != "" && selected != slug {
 					return "", termsafe.NewFailure("step belongs to another spec", "rerun with --spec "+slug)
 				}
-				selected, store.Epic = slug, r.ID
+				selected = slug
 				break
 			}
 			id = recordParent(*r)

@@ -1,6 +1,7 @@
 package main
 
 import (
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -96,67 +97,18 @@ func readPanelKernelState(root, spec string) (*kernel.State, error) {
 		}
 		return nil, nil
 	}
-	store := kernel.NewStore(root, "", nil)
-	cwd, err := os.Getwd()
+	states, unselected, err := probeKernelStates(root, spec, "")
 	if err != nil {
-		return nil, err
-	}
-	spec, err = kernel.ResolveScope(store, cwd, spec, "")
-	if err != nil && spec == "" && strings.Contains(err.Error(), "select a spec outside a spec worktree") {
-		if panelHasEnrollment(root, "") {
+		var failure *termsafe.Failure
+		if errors.As(err, &failure) {
 			return nil, err
 		}
-		ids, listErr := kernelProbeSpecs(root)
-		if listErr != nil {
-			return nil, listErr
-		}
-		for _, id := range ids {
-			state, readErr := readPanelKernelState(root, id)
-			if readErr != nil {
-				return nil, readErr
-			}
-			if state == nil || state.Records[state.Epic].Status == "closed" {
-				continue
-			}
-			return nil, err
-		}
-		return nil, nil
-	}
-	if err != nil {
-		return nil, err
-	}
-	rows, err := store.All()
-	if err != nil {
 		return nil, panelStoreFailure(err)
 	}
-	var states []kernel.State
-	for _, r := range rows {
-		if r.Type != "epic" {
-			continue
-		}
-		id, e := phase.ResolveSpec(phase.EpicInfo{ID: r.ID, Title: r.Title, Metadata: r.Metadata})
-		if e != nil {
-			continue
-		}
-		if spec != "" && id != spec && !strings.HasPrefix(id, spec+"-") {
-			continue
-		}
-		if spec == "" && r.Status == "closed" {
-			continue
-		}
-		dir, e := workspace.SpecDir(root, id)
-		if e != nil {
-			return nil, e
-		}
-		store.Epic = r.ID
-		s, e := kernel.ReadState(store, id, dir)
-		if e != nil {
-			return nil, panelVerbFailure(e)
-		}
-		if s.Enrolled {
-			states = append(states, s)
-		}
+	if unselected && len(states) > 0 {
+		return nil, termsafe.NewFailure("select a spec outside a spec worktree", "rerun with --spec <id>")
 	}
+
 	if len(states) == 0 {
 		return nil, nil
 	}
