@@ -254,9 +254,7 @@ func renderPaths(b *strings.Builder, title string, paths []string) {
 	if len(paths) == 0 {
 		b.WriteString("None.\n")
 	}
-	for _, path := range paths {
-		fmt.Fprintf(b, "- Path: %s\n", termsafe.Escape(path))
-	}
+	renderBriefPathLines(b, paths, "- Path: ")
 }
 func renderBriefContext(b *strings.Builder, s State, item string) error {
 	fmt.Fprintf(b, "Spec: %s\nPlan: %s\n", termsafe.Escape(filepath.Join(s.SpecDir, "spec.md")), termsafe.Escape(filepath.Join(s.SpecDir, "plan.md")))
@@ -356,6 +354,21 @@ func briefBase(s State, item, subject string) (string, error) {
 }
 
 const inlineDiffLimit = 256 * 1024
+const briefPathListLimit = 8 * 1024
+
+// renderBriefPathLines bounds the rendered text, including escape expansion.
+func renderBriefPathLines(b *strings.Builder, paths []string, prefix string) {
+	used := 0
+	for i, path := range paths {
+		line := prefix + termsafe.Escape(path) + "\n"
+		if used+len(line) > briefPathListLimit {
+			fmt.Fprintf(b, "%d paths omitted.\n", len(paths)-i)
+			return
+		}
+		b.WriteString(line)
+		used += len(line)
+	}
+}
 
 func briefDefaultRef(root string) string {
 	if ref, err := actorGit(root, "symbolic-ref", "--quiet", "refs/remotes/origin/HEAD"); err == nil && strings.HasPrefix(ref, "refs/remotes/origin/") {
@@ -382,21 +395,32 @@ func renderBriefDiff(b *strings.Builder, s State, old, newest string, paths []st
 	if err != nil {
 		return err
 	}
-	if len(data) > inlineDiffLimit {
+	escaped := termsafe.Escape(string(data))
+	if len(escaped) > inlineDiffLimit {
 		b.WriteString("Diff exceeds the inline limit. Changed paths with added and deleted line counts:\n")
 		stats, err := actorGitBytes(s.Root, append([]string{"diff", "--no-ext-diff", "--no-textconv", "--no-renames", "--numstat", span, "--"}, paths...)...)
 		if err != nil {
 			return err
 		}
-		renderBriefFence(b, "Line counts", string(stats))
+		b.WriteString("Line counts:\n")
+		renderBriefPathLines(b, strings.Split(strings.TrimSuffix(string(stats), "\n"), "\n"), "")
+		fmt.Fprintf(b, "List all changed paths with:\ngit diff --name-only %s --\n", briefQuote(span))
 		fmt.Fprintf(b, "Read the diff with:\ngit diff %s --", briefQuote(span))
+		var quoted strings.Builder
 		for _, path := range paths {
-			fmt.Fprintf(b, " %s", briefQuote(path))
+			value := " " + briefQuote(path)
+			if quoted.Len()+len(value) > briefPathListLimit {
+				// With no path arguments, git shows the full diff.
+				quoted.Reset()
+				break
+			}
+			quoted.WriteString(value)
 		}
+		b.WriteString(quoted.String())
 		b.WriteString("\n")
 		return nil
 	}
-	fmt.Fprintf(b, "Diff text: %s\n", termsafe.Escape(string(data)))
+	fmt.Fprintf(b, "Diff text: %s\n", escaped)
 	return nil
 }
 

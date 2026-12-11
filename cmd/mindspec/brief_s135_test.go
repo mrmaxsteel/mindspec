@@ -122,12 +122,34 @@ func TestS135PanelCreateNonKernel(t *testing.T) {
 	})
 }
 func TestS135RepairRequirementsDigest(t *testing.T) {
+	s135RepairRequirementsDigest(t, false)
+}
+
+func TestS135RepairRequirementsAtSpecTip(t *testing.T) {
+	s135RepairRequirementsDigest(t, true)
+}
+
+func s135RepairRequirementsDigest(t *testing.T, behind bool) {
 	f := kerneltest.Enrolled(t, kerneltest.WithFake(true))
 	subjectCLIWrite(t, f.Root, ".mindspec/config.yaml", "enforcement:\n  panel_gate: false\n")
+	if behind {
+		subjectCLIWrite(t, f.Root, ".mindspec/specs/"+f.SpecID+"/spec.md", "## Requirements\nBEAD-HEAD-REQUIREMENTS\n")
+		actorCmdGit(t, f, "add", ".")
+		actorCmdGit(t, f, "-c", "user.name=Kernel Test", "-c", "user.email=kernel@example.invalid", "commit", "-qm", "bead base")
+		actorCmdGit(t, f, "branch", "bead/"+f.Items[0])
+		actorCmdGit(t, f, "switch", "-c", "spec/"+f.SpecID)
+	}
 	subjectCLIWrite(t, f.Root, ".mindspec/specs/"+f.SpecID+"/spec.md", "## Requirements\nNEW-REQUIREMENTS\n")
 	actorCmdGit(t, f, "add", ".")
 	actorCmdGit(t, f, "-c", "user.name=Kernel Test", "-c", "user.email=kernel@example.invalid", "commit", "-qm", "requirements")
-	actorCmdGit(t, f, "branch", "spec/"+f.SpecID)
+	if !behind {
+		actorCmdGit(t, f, "branch", "spec/"+f.SpecID)
+	} else {
+		actorCmdGit(t, f, "switch", "bead/"+f.Items[0])
+		if actorCmdGit(t, f, "merge-base", "HEAD", "spec/"+f.SpecID) != actorCmdGit(t, f, "rev-parse", "HEAD") || actorCmdGit(t, f, "rev-parse", "HEAD") == actorCmdGit(t, f, "rev-parse", "spec/"+f.SpecID) {
+			t.Fatal("bead HEAD must be behind the spec branch")
+		}
+	}
 	design := contextpack.RequirementsDesign(f.SpecDir, "OLD-REQUIREMENTS") + "\n\n## ADR Decisions\nKeep these citations."
 	for id, r := range f.Fake.Records {
 		r.Labels = []string{"mindspec", "spec:" + f.SpecID}
@@ -165,6 +187,15 @@ func TestS135RepairRequirementsDigest(t *testing.T) {
 	f.Must(err)
 	if !strings.Contains(body, "NEW-REQUIREMENTS") || !strings.Contains(body, "Keep these citations.") {
 		t.Fatal(body)
+	}
+	if behind {
+		gate := f.Items[0] + ".review"
+		f.Must(f.Store.WriteMetadata(gate, kernel.Metadata(kernel.KeyRound, kernel.GateRound{Round: 1, Paths: []string{"feature.txt"}})))
+		brief, err := kernel.ReviewSlotBody(f.State(), gate)
+		f.Must(err)
+		if !strings.Contains(brief, "NEW-REQUIREMENTS") || strings.Contains(brief, "BEAD-HEAD-REQUIREMENTS") {
+			t.Fatal("repaired brief did not read the spec tip")
+		}
 	}
 	if f.Fake.Records[closed.ID].Design != design || f.Fake.Records[foreign.ID].Design != design {
 		t.Fatal("closed or foreign design changed")

@@ -11,6 +11,7 @@ import (
 	"github.com/mrmaxsteel/mindspec/internal/contextpack"
 	"github.com/mrmaxsteel/mindspec/internal/next/kernel"
 	"github.com/mrmaxsteel/mindspec/internal/next/kernel/kerneltest"
+	"github.com/mrmaxsteel/mindspec/internal/termsafe"
 	"github.com/mrmaxsteel/mindspec/internal/tokenize"
 )
 
@@ -215,5 +216,68 @@ func TestS135RequirementsDigest(t *testing.T) {
 	// Check the marker is structured and bounded, without inlined requirements.
 	if len(design) > 2048 || !json.Valid([]byte(strings.TrimPrefix(strings.Split(design, "\n")[2], "Requirements reference: "))) {
 		t.Fatal(design)
+	}
+}
+
+func s135CheckCappedBriefs(t *testing.T, f *kerneltest.Fixture, base, subject string) {
+	t.Helper()
+	for name, render := range map[string]func() (string, error){
+		"Brief":          func() (string, error) { return kernel.Brief(f.State(), f.Epic+".final.r1.lens") },
+		"ReviewSlotBody": func() (string, error) { return kernel.ReviewSlotBody(f.State(), f.Epic+".final") },
+	} {
+		t.Run(name, func(t *testing.T) {
+			body, err := render()
+			f.Must(err)
+			t.Logf("brief bytes=%d", len(body))
+			if len(body) >= 300*1024 || strings.Contains(body, "Diff text:") || !strings.Contains(body, "Diff exceeds the inline limit.") {
+				t.Fatalf("diff cap failed: brief bytes=%d, inline=%v", len(body), strings.Contains(body, "Diff text:"))
+			}
+			command := "git diff --name-only '" + base + ".." + subject + "' --"
+			if !strings.Contains(body, command) {
+				t.Fatalf("missing full path command %q", command)
+			}
+		})
+	}
+}
+
+func TestS135FinalBriefCapEscaped(t *testing.T) {
+	f, base, subject := s135Final(t, 0, strings.Repeat("\t\"\\", 80000)+"\n")
+	raw, err := f.Command("git", "diff", "--no-ext-diff", "--no-textconv", "--no-renames", base+".."+subject, "--", "feature.txt")
+	f.Must(err)
+	if len(raw) >= 256*1024 || len(termsafe.Escape(string(raw))) <= 256*1024 {
+		t.Fatalf("fixture does not cross the escaped cap: raw=%d", len(raw))
+	}
+	s135CheckCappedBriefs(t, f, base, subject)
+}
+
+func TestS135FinalBriefCapPaths(t *testing.T) {
+	f, base, _ := s135Final(t, 0, "feature\n")
+	for i := 0; i < 1500; i++ {
+		name := fmt.Sprintf("%04d-%s.txt", i, strings.Repeat("p", 210))
+		s135Write(t, filepath.Join(f.Root, name), "line\n")
+	}
+	subject := s135Commit(t, f)
+	gate := f.Epic + ".final"
+	f.Must(f.Store.WriteMetadata(gate, kernel.Metadata(kernel.KeyRound, kernel.GateRound{Round: 1, Subject: subject})))
+	f.Must(f.Store.WriteMetadata(gate+".r1.lens", kernel.Metadata(kernel.KeySubject, kernel.Subject{Commit: subject})))
+	stats := s135Git(t, f, "diff", "--numstat", base+".."+subject)
+	if len(stats) <= 300*1024 {
+		t.Fatalf("fixture path list is too small: %d", len(stats))
+	}
+	s135CheckCappedBriefs(t, f, base, subject)
+	body, err := kernel.ReviewSlotBody(f.State(), gate)
+	f.Must(err)
+	lines := strings.Split(stats, "\n")
+	shown := 0
+	for _, line := range lines {
+		if strings.Contains(body, termsafe.Escape(line)+"\n") {
+			shown++
+		}
+	}
+	if shown == 0 || shown == len(lines) || !strings.Contains(body, fmt.Sprintf("%d paths omitted.", len(lines)-shown)) {
+		t.Fatalf("wrong omitted count: total=%d shown=%d", len(lines), shown)
+	}
+	if !strings.Contains(body, "Read the diff with:\ngit diff '"+base+".."+subject+"' --\n") {
+		t.Fatal("missing bounded full diff command")
 	}
 }
