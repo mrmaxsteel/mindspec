@@ -603,7 +603,7 @@ func TestGateTime_AuditedDeferralAlternateCoverage(t *testing.T) {
 }
 
 func TestGateTime_AuditedDeferralFindingIdentity(t *testing.T) {
-	for _, change := range []string{"unchanged", "reordered", "raw path changed", "legacy slot"} {
+	for _, change := range []string{"unchanged", "reordered", "raw path changed", "finding text changed", "legacy slot"} {
 		t.Run(change, func(t *testing.T) {
 			saveAndRestore(t)
 			stubPhaseEpic(t, "130-core3", "epic-130-core3")
@@ -646,6 +646,8 @@ func TestGateTime_AuditedDeferralFindingIdentity(t *testing.T) {
 				v.ConcreteChangesRequired[0], v.ConcreteChangesRequired[1] = v.ConcreteChangesRequired[1], v.ConcreteChangesRequired[0]
 			case "raw path changed", "legacy slot":
 				v.ConcreteChangesRequired[0] = "test finding /tmp/y"
+			case "finding text changed":
+				v.ConcreteChangesRequired[0] = "changed finding /tmp/x"
 			}
 			core3JSON(t, reg.Dir, "R1-round-1.json", v)
 			f, err := panel.SlotFinding(v)
@@ -679,7 +681,8 @@ func TestGateTime_AuditedDeferralFindingIdentity(t *testing.T) {
 			setDeferredIssue(t, fake, "closed")
 			core3JSON(t, reg.Dir, "R1-round-1.json", panel.FindingVerdict{Verdict: "APPROVE"})
 			err = CheckAuditedPanelDeferrals(reg, audit)
-			if change == "unchanged" || change == "legacy slot" {
+			// Path tokens do not change the redacted finding identity.
+			if change == "unchanged" || change == "raw path changed" || change == "legacy slot" {
 				if err != nil {
 					t.Fatalf("matching alternative must cover original items: %v", err)
 				}
