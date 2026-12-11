@@ -8,6 +8,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/mrmaxsteel/mindspec/internal/testroot"
 	"github.com/mrmaxsteel/mindspec/internal/workspace/containment"
 )
 
@@ -385,10 +386,7 @@ func TestContainmentCheckAtUse(t *testing.T) {
 // scan reads real, current source rather than a hardcoded absolute path.
 func findRepoRootForTest(t *testing.T) string {
 	t.Helper()
-	_, thisFile, _, ok := runtime.Caller(0)
-	if !ok {
-		t.Fatal("runtime.Caller: could not resolve this test file's path")
-	}
+	thisFile := filepath.Join(testroot.Dir(t), "containment_checkatuse_test.go")
 	// thisFile = <repoRoot>/internal/executor/containment_checkatuse_test.go
 	return filepath.Join(filepath.Dir(thisFile), "..", "..")
 }

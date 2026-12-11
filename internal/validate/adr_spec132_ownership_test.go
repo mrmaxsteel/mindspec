@@ -3,9 +3,10 @@ package validate
 import (
 	"os"
 	"path/filepath"
-	"runtime"
 	"strings"
 	"testing"
+
+	"github.com/mrmaxsteel/mindspec/internal/testroot"
 )
 
 // ownershipAmendmentGaps checks the governing text, not test names.
@@ -52,10 +53,7 @@ func ownershipAmendmentGaps(adr, spec, plan string) []string {
 }
 
 func TestDocs_Spec132Amendments_Ownership(t *testing.T) {
-	_, file, _, ok := runtime.Caller(0)
-	if !ok {
-		t.Fatal("source directory unavailable")
-	}
+	file := filepath.Join(testroot.Dir(t), "adr_spec132_ownership_test.go")
 	root := filepath.Clean(filepath.Join(filepath.Dir(file), "../.."))
 	read := func(path string) string {
 		t.Helper()
