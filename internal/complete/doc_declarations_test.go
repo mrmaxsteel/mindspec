@@ -12,7 +12,6 @@ import (
 	"path/filepath"
 	"reflect"
 	"regexp"
-	"runtime"
 	"strconv"
 	"strings"
 	"testing"
@@ -21,6 +20,7 @@ import (
 	"github.com/mrmaxsteel/mindspec/internal/guard"
 	"github.com/mrmaxsteel/mindspec/internal/lifecycle"
 	"github.com/mrmaxsteel/mindspec/internal/next"
+	"github.com/mrmaxsteel/mindspec/internal/testroot"
 	"github.com/mrmaxsteel/mindspec/internal/validate"
 )
 
@@ -300,10 +300,7 @@ func TestS133DocOwner_ProductSurface(t *testing.T) {
 	if !forbidden.MatchString("see ADR-0031") {
 		t.Fatal("citation detector did not fire")
 	}
-	_, file, _, ok := runtime.Caller(0)
-	if !ok {
-		t.Fatal("missing source location")
-	}
+	file := filepath.Join(testroot.Dir(t), "doc_declarations_test.go")
 	root := filepath.Clean(filepath.Join(filepath.Dir(file), "../.."))
 	for _, name := range []string{"internal/complete/doc_declarations.go", "internal/approve/doc_declarations.go", "internal/validate/doc_declarations.go", "cmd/mindspec/complete.go"} {
 		tree, err := parser.ParseFile(token.NewFileSet(), filepath.Join(root, name), nil, 0)

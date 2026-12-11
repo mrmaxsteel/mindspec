@@ -6,9 +6,10 @@ import (
 	"go/token"
 	"os"
 	"path/filepath"
-	"runtime"
 	"strings"
 	"testing"
+
+	"github.com/mrmaxsteel/mindspec/internal/testroot"
 )
 
 func remoteProbeViolations(file *ast.File) []string {
@@ -64,10 +65,7 @@ func TestExecutor_HasRemoteOnlyInSpecBranchBase(t *testing.T) {
 	if bad := remoteProbeViolations(f); len(bad) != 2 {
 		t.Fatalf("positive control missed violations: %v", bad)
 	}
-	_, here, _, ok := runtime.Caller(0)
-	if !ok {
-		t.Fatal("cannot locate source")
-	}
+	here := filepath.Join(testroot.Dir(t), "hasremote_callsite_test.go")
 	entries, err := os.ReadDir(filepath.Dir(here))
 	if err != nil {
 		t.Fatal(err)
