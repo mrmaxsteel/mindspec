@@ -55,7 +55,7 @@ work_chunks:
       - cmd/mindspec/repair_requirements.go
       - cmd/mindspec/kernel_e2e_test.go
   - id: 4
-    depends_on: []
+    depends_on: [1]
     key_file_paths:
       - internal/workspace/workspace.go
       - internal/config/config.go
@@ -170,13 +170,13 @@ Each touchpoint ADR stays sound. No ADR is superseded.
 
 ## Decomposition
 
-Nine beads. Ten requirements cross four domains, and each bead owns one package cluster, so five beads start at
+Nine beads. Ten requirements cross four domains, and each bead owns one package cluster, so four beads start at
 once.
 
 | Wave | Beads | Edges |
 |------|-------|-------|
-| 1 | 1, 2, 3, 4, 5 | None. Beads 2 and 3 build against the store contract below, not against Bead 1's code. |
-| 2 | 7 | 7 -> 1 (keyed lease and submit reads, the kernel `Submit` lock scope, the `Brief` mark), 2 (payload normalisation for the identical-retry rule, the `panel.Submit` validation order), 5 (token primitive and tool server). |
+| 1 | 1, 2, 3, 5 | None. Beads 2 and 3 build against the store contract below, not against Bead 1's code. |
+| 2 | 4, 7 | 4 -> 1 (the pre-lock path of `tryKernelPanelCreate` and the ignore-result argument of `cleanupPriorRound` and `cleanupPanelCheckouts`). 7 -> 1 (keyed lease and submit reads, the kernel `Submit` lock scope, the `Brief` mark), 2 (payload normalisation for the identical-retry rule, the `panel.Submit` validation order), 5 (token primitive and tool server). |
 | 3 | 6, 8 | 6 -> 1 (scoped reads for the kernel-run check), 7 (submission-token submit contract). 8 -> 7 (the workflow fixture needs the `--dispatch` token). |
 | 4 | 9 | 9 -> every bead that adds a refusal in its scan set or a repair verb. 9 -> 1 also gives `repair lens` the slug-scoped State. 9 -> 2 gives it the lens record that the round record refers to. |
 
@@ -184,7 +184,7 @@ Longest chain: 1 -> 7 -> 6 -> 9 (also from 2 or 5). It has four beads because of
 close an implement step with the submission-token submit that Bead 7 builds, and both beads edit `Brief` in
 `internal/next/kernel/brief.go`, the action list in `reducer.go` and `scoped_read_test.go`.
 
-**Concurrency overlap.** The table lists every pair of beads with no path between them in the graph (19 pairs) and
+**Concurrency overlap.** The table lists every pair of beads with no path between them in the graph (18 pairs) and
 the code files that both beads edit. It is the implementer's map. It is not a proof: it comes from the files each
 bead names, and it can miss a reader of data that a bead removes. These rules apply to the pairs in it:
 Bead 7 owns all changes to the `panel.Submit` body after Bead 2, the `submit` hygiene refusals and the lens-brief
@@ -207,7 +207,6 @@ roster block and the refusals as units and does not edit their lines; Bead 5 own
 | 2, 3 | `cmd/mindspec/panel_kernel.go` | `tryKernelPanelCreate` roster Focus loop (reads the lens record) / `tryKernelPanelCreate` kernel-gate `spec.md` and AC refusals: separate hunks of one function |
 | 4, 5 | `internal/config/config.go` | worktree config selection and its diff warning, outside `loadUncached` / the load-warning channel, filled in `validatePanelConfig` (`runners.go`) |
 | 1, 2 | `cmd/mindspec/panel_kernel.go` | `panelKernelStateFn`; `tryKernelPanelCreate` lock wrapper and body order / `tryKernelPanelCreate` roster Focus loop lines. Bead 2 normalises a kernel slot verdict in the body of `slotRecord` (`slot_record.go`). Kernel `Submit` hashes what `slotRecord` returns (`submit.go`: `RecordSHA256: recordDigest([]byte(record))`), so Bead 2 does not edit kernel `Submit`, which Bead 1 restructures. |
-| 1, 4 | `cmd/mindspec/panel_kernel.go`, `cmd/mindspec/panel_checkout.go` | the pre-lock ignore check in `tryKernelPanelCreate` and the ignore-result argument of `cleanupPriorRound` and `cleanupPanelCheckouts` (Bead 1 owns where it runs: before the lock) / the isolation-root create and the ignore check on that path (Bead 4 owns the body) |
 | 1, 5; 2, 4; 2, 5; 3, 4; 3, 5; 3, 8; 4, 6; 4, 8; 4, 9; 6, 8; 8, 9 | None | Bead 5 calls `panel.Submit` with its signature unchanged. Bead 6 calls the ownership resolver that Bead 4 changes. |
 
 Three controls catch an overlap that the table misses. (a) A text conflict stops `complete` with a merge conflict.
@@ -552,9 +551,12 @@ Scope: R8, R9, R10.2, R10.10. Shipped-text rule applies to warnings and recovery
    (`internal/workspace`, `internal/config/config.go`). Print one warning naming both files when they differ. Emit it
    where the worktree file is selected, not in `loadUncached` and not through the load-warning channel of Bead 5.
 2. `panel checkout` and `panel create` create the isolation root in the main checkout when it is missing, then run
-   the ignore check. `panel checkout` does this in `checkoutIsolation`. `panel create` does this on the pre-lock path
-   of Bead 1 step 5, before it calls `cleanupPriorRound`, and passes the result to it. Do not put the create or the
-   check inside `cleanupPriorRound`. The not-ignored recovery line names the ignore file and the exact entry, not `mindspec init`.
+   the ignore check. `panel checkout` does this in `checkoutIsolation`. In `tryKernelPanelCreate`, put the create
+   on Bead 1's pre-lock path, before Bead 1's `CheckSlotIgnore` call. Use that call and its result argument to
+   `cleanupPriorRound`. Do not add a second `CheckSlotIgnore` call. Do not change the signature of `cleanupPriorRound`
+   or `cleanupPanelCheckouts`. Do not put the create inside the lock or inside `cleanupPriorRound`.
+   `TestS135IsolationRootCreate` has a `panel create` row on a kernel gate that runs the `panel create` command, so
+   `tryKernelPanelCreate` runs, with no isolation root. The not-ignored recovery line names the ignore file and the exact entry, not `mindspec init`.
 3. `panel checkout --prune` removes checkouts only. Keep every `verdict.json` and ledger file.
 4. `validate plan` and `plan approve` map each `key_file_paths` entry to its owning domain with the resolver that
    `complete` uses. Put the check in `validate.ValidatePlan`, which `plan approve` calls. A domain missing from `## Impacted Domains` is an error naming the path and the domain, with a
@@ -576,7 +578,7 @@ Scope: R8, R9, R10.2, R10.10. Shipped-text rule applies to warnings and recovery
 - [ ] With an older spec worktree active, `spec create` prints no redirect to it.
 
 **Depends on**
-None
+Bead 1
 
 ## Bead 5: Tool server and codex process launch
 
