@@ -405,3 +405,36 @@ func TestS135ToolServerFinalRefusesSecond(t *testing.T) {
 		})
 	}
 }
+
+func TestS135ToolServerEndBeforeSubmitLock(t *testing.T) {
+	target, token, data, backend := toolFixture(t)
+	old := submitLockHeldHook
+	t.Cleanup(func() { submitLockHeldHook = old })
+	submitLockHeldHook = func() {
+		end := submitLaunch(1, 1, "no_result")
+		raw, err := json.Marshal(end)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := appendRecordsLocked(target.Dir, raw); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := backend.SubmitSlot(target, token, data); err == nil {
+		t.Error("submission accepted after the attempt ended")
+	}
+	latest, err := LatestSubmissions(target.Dir, 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if latest[target.Slot].Seq != 0 {
+		t.Error("result stored after the attempt ended")
+	}
+	events, err := SlotAttempts(target.Dir, 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := events[target.Slot]; len(got) != 2 || got[1].Status != "no_result" {
+		t.Errorf("attempt must have one end: %+v", got)
+	}
+}

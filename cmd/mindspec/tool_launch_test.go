@@ -210,7 +210,7 @@ func TestS135NoToolAttach(t *testing.T) {
 	if _, err := config.Load(f.root); err != nil {
 		t.Fatal(err)
 	}
-	if strings.Count(warnings.String(), "warning:") != 1 || !strings.Contains(warnings.String(), "a") {
+	if warnings.String() != "warning: runner \"a\": process runner has no tool_attach\n" {
 		t.Fatal("missing runner warning")
 	}
 	_, err := f.run(t, false)
@@ -288,5 +288,90 @@ func testLaunchUnusableFinal(t *testing.T, status, verdict string) {
 		if sub.Seq == 0 || sub.Status != status || sub.Verdict != verdict {
 			t.Fatalf("payload was not stored: %+v", sub)
 		}
+	}
+}
+
+func TestS135LaunchExistingEnd(t *testing.T) {
+	f := newLaunchFixture(t)
+	old := panelLaunchProcessFn
+	t.Cleanup(func() { panelLaunchProcessFn = old })
+	panelLaunchProcessFn = func(in panellaunch.Request) error {
+		if err := in.Register(func() (int, error) { return os.Getpid(), nil }); err != nil {
+			return err
+		}
+		end := f.events(t)[0].LaunchRecord
+		end.Status = "launch_failed"
+		paneltest.Seed(t, f.dir, end)
+		return nil
+	}
+	_, err := f.run(t, false)
+	if err == nil || !strings.Contains(err.Error(), "already ended with launch_failed") {
+		t.Errorf("conflicting end needs a clear error: %v", err)
+	}
+	if events := f.events(t); len(events) != 2 || events[1].Status != "launch_failed" {
+		t.Errorf("launcher wrote a second end: %+v", events)
+	}
+}
+
+func TestS135LaunchOrphanExistingEnd(t *testing.T) {
+	for _, status := range []string{"launch_failed", "no_result"} {
+		t.Run(status, func(t *testing.T) {
+			f := newLaunchFixture(t)
+			oldRun, oldStop := panelLaunchProcessFn, panelLaunchStopOrphan
+			t.Cleanup(func() { panelLaunchProcessFn, panelLaunchStopOrphan = oldRun, oldStop })
+			panelLaunchProcessFn = func(in panellaunch.Request) error {
+				if err := in.Register(func() (int, error) { return os.Getpid(), nil }); err != nil {
+					return err
+				}
+				return os.ErrClosed
+			}
+			if _, err := f.run(t, false); err == nil {
+				t.Fatal("orphan setup did not interrupt launch")
+			}
+			panelLaunchStopOrphan = func(dir string, _ int) error {
+				end, err := attemptOutcome(dir, f.events(t)[0].LaunchRecord, status)
+				if err != nil {
+					return err
+				}
+				paneltest.Seed(t, f.dir, end)
+				return nil
+			}
+			err := checkProcessOrphans(f.root, panel.Registration{Dir: f.dir, Panel: f.p}, f.layout(t))
+			if status == "launch_failed" && err != nil {
+				t.Errorf("same end refused: %v", err)
+			}
+			if status != "launch_failed" && (err == nil || !strings.Contains(err.Error(), "already ended with no_result")) {
+				t.Errorf("conflicting end needs a clear error: %v", err)
+			}
+			if events := f.events(t); len(events) != 2 || events[1].Status != status {
+				t.Errorf("orphan check wrote a second end: %+v", events)
+			}
+		})
+	}
+}
+
+func TestS135LaunchOrphanDraft(t *testing.T) {
+	f := newLaunchFixture(t)
+	f.v.Status = "draft"
+	f.runner(t, "", 0)
+	old := panelLaunchProcessFn
+	t.Cleanup(func() { panelLaunchProcessFn = old })
+	panelLaunchProcessFn = func(in panellaunch.Request) error {
+		if err := panellaunch.Run(in); err != nil {
+			return err
+		}
+		return os.ErrClosed
+	}
+	if _, err := f.run(t, false); err == nil {
+		t.Fatal("orphan setup did not interrupt launch")
+	}
+	if err := checkProcessOrphans(f.root, panel.Registration{Dir: f.dir, Panel: f.p}, f.layout(t)); err != nil {
+		t.Fatal(err)
+	}
+	if events := f.events(t); len(events) != 2 || events[1].Status != "launch_failed" {
+		t.Fatalf("draft orphan ended as submitted: %+v", events)
+	}
+	if sub := f.latest(t); sub.Seq == 0 || sub.Status != "draft" {
+		t.Fatalf("draft missing: %+v", sub)
 	}
 }

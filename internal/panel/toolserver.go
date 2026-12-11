@@ -41,41 +41,44 @@ type ToolBackend interface {
 type SlotToolBackend struct{ Resolve SubmitResolver }
 
 func (b SlotToolBackend) SubmitSlot(t ToolTarget, token string, payload json.RawMessage) (any, error) {
-	refuse := func(message string) (any, error) {
-		return nil, termsafe.NewFailure(message, "start a new slot attempt with mindspec panel launch or panel checkout --dispatch")
+	refuse := func(message string) error {
+		return termsafe.NewFailure(message, "start a new slot attempt with mindspec panel launch or panel checkout --dispatch")
 	}
 	if t.Kind != "slot" || t.Attempt <= 0 || !layoutComponent(t.Slot) {
-		return refuse("invalid submission target")
+		return nil, refuse("invalid submission target")
 	}
 	reg := load(t.Dir)
 	if reg.Err != nil {
 		return nil, reg.Err
 	}
 	if reg.Panel.Abandoned || reg.Panel.Round != t.Round || filepath.Base(t.Dir) != t.Panel || (t.Spec != "" && reg.Panel.Spec != t.Spec) {
-		return refuse("submission target is no longer current")
-	}
-	events, err := SlotAttempts(t.Dir, t.Round)
-	if err != nil {
-		return nil, err
+		return nil, refuse("submission target is no longer current")
 	}
 	var start LaunchRecord
-	ended := false
-	for _, event := range events[t.Slot] {
-		if event.Status == "started" || event.Status == "dispatched" {
-			if event.Attempt >= start.Attempt {
-				start, ended = event.LaunchRecord, false
-			}
-		} else if event.Attempt == start.Attempt {
-			ended = true
+	checkOpen := func() error {
+		events, err := SlotAttempts(t.Dir, t.Round)
+		if err != nil {
+			return err
 		}
-	}
-	if start.Attempt != t.Attempt || ended || !TokenMatches(token, start.TokenSHA256) {
-		return refuse("submission token is invalid or the attempt has ended")
+		ended := false
+		for _, event := range events[t.Slot] {
+			if event.Status == "started" || event.Status == "dispatched" {
+				if event.Attempt >= start.Attempt {
+					start = event.LaunchRecord
+				}
+			} else if event.Attempt == t.Attempt {
+				ended = true
+			}
+		}
+		if start.Attempt != t.Attempt || ended || !TokenMatches(token, start.TokenSHA256) {
+			return refuse("submission token is invalid or the attempt has ended")
+		}
+		return nil
 	}
 	if payloadContainsToken(payload, token) {
-		return refuse("payload must not contain the submission credential")
+		return nil, refuse("payload must not contain the submission credential")
 	}
-	selected, err := Submit(SubmitTarget{Dir: t.Dir, Spec: t.Spec, Panel: t.Panel, Slot: t.Slot, Round: t.Round, Via: "launch", Attempt: t.Attempt}, payload, b.Resolve)
+	selected, err := Submit(SubmitTarget{Dir: t.Dir, Spec: t.Spec, Panel: t.Panel, Slot: t.Slot, Round: t.Round, Via: "launch", Attempt: t.Attempt, Check: checkOpen}, payload, b.Resolve)
 	if err != nil || !selected.UsableFinal() {
 		return selected, err
 	}
@@ -86,7 +89,7 @@ func (b SlotToolBackend) SubmitSlot(t ToolTarget, token string, payload json.Raw
 	if err != nil {
 		return selected, err
 	}
-	return selected, AppendRecords(t.Dir, raw)
+	return selected, AppendRecordsWithCheck(t.Dir, checkOpen, raw)
 }
 
 func payloadContainsToken(payload []byte, token string) bool {

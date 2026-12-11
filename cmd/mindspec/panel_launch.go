@@ -25,6 +25,7 @@ var panelLaunchCmd = &cobra.Command{
 
 var panelLaunchSupported = panellaunch.Supported
 var panelLaunchProcessFn = panellaunch.Run
+var panelLaunchStopOrphan = panellaunch.StopOrphan
 var panelLaunchAcquireSlotLock = panel.AcquireSlotLock
 
 func launchTarget(cmd *cobra.Command, args []string) (string, panel.Registration, panel.SlotLayout, error) {
@@ -111,12 +112,53 @@ func launchResolution(root string, reg panel.Registration, slotID string, replac
 	return cfg, resolved, runner, nil
 }
 
-func appendLaunchRecord(dir string, record interface{}) error {
+func appendLaunchRecord(dir string, record panel.SubstitutionRecord) error {
 	raw, err := json.Marshal(record)
 	if err != nil {
 		return err
 	}
 	return panel.AppendRecords(dir, raw)
+}
+
+// appendLaunchOutcome selects the result and checks the end under one panel lock.
+func appendLaunchOutcome(dir string, out *panel.LaunchRecord) error {
+	alreadyEnded := errors.New("attempt already ended")
+	records := [][]byte{nil}
+	err := panel.AppendRecordsWithCheck(dir, func() error {
+		latest, err := panel.LatestSubmissions(dir, out.Round)
+		if err != nil {
+			return err
+		}
+		events, err := panel.SlotAttempts(dir, out.Round)
+		if err != nil {
+			return err
+		}
+		selected := latest[out.Slot]
+		storedEnd := false
+		for _, event := range events[out.Slot] {
+			if event.Attempt == out.Attempt && event.Status == "submitted" && event.Seq == selected.Seq {
+				storedEnd = true
+			}
+		}
+		if selected.Seq > 0 && selected.UsableFinal() && (selected.Attempt == out.Attempt || storedEnd) {
+			out.Status, out.Seq = "submitted", selected.Seq
+		}
+		for _, event := range events[out.Slot] {
+			if event.Attempt != out.Attempt || event.Status == "started" || event.Status == "dispatched" {
+				continue
+			}
+			if event.Status == out.Status && event.Seq == out.Seq {
+				return alreadyEnded
+			}
+			return fmt.Errorf("attempt %d already ended with %s; cannot end with %s", out.Attempt, event.Status, out.Status)
+		}
+		records[0], err = json.Marshal(out)
+		return err
+	}, records...)
+	if errors.Is(err, alreadyEnded) {
+		return nil
+	}
+	return err
 }
 
 func attemptOutcome(dir string, start panel.LaunchRecord, status string) (panel.LaunchRecord, error) {
@@ -193,19 +235,12 @@ func checkProcessOrphans(root string, reg panel.Registration, layout panel.SlotL
 				return checkoutFailure(err.Error(), "inspect the attempt directory and its live supervisor")
 			}
 		}
-		if err := panellaunch.StopOrphan(dir, pgid); err != nil {
+		if err := panelLaunchStopOrphan(dir, pgid); err != nil {
 			return err
 		}
 		if registered {
 			out, _ := attemptOutcome(dir, start, "launch_failed")
-			latest, err := panel.LatestSubmissions(reg.Dir, round)
-			if err != nil {
-				return err
-			}
-			if selected := latest[start.Slot]; selected.Seq > 0 && selected.UsableFinal() && selected.Attempt == k {
-				out.Status, out.Seq = "submitted", selected.Seq
-			}
-			if err := appendLaunchRecord(reg.Dir, out); err != nil {
+			if err := appendLaunchOutcome(reg.Dir, &out); err != nil {
 				return err
 			}
 		}
@@ -331,7 +366,7 @@ func runPanelLaunch(cmd *cobra.Command, args []string) (runErr error) {
 				if latest.Panel.Round != reg.Panel.Round {
 					return checkoutFailure("panel round changed", "repeat panel launch")
 				}
-				if _, _, _, err := launchResolution(root, latest, args[1], true, false); err != nil {
+				if _, _, _, err := launchResolution(root, latest, args[1], replace, true); err != nil {
 					return err
 				}
 				pid, err := spawn()
@@ -347,36 +382,13 @@ func runPanelLaunch(cmd *cobra.Command, args []string) (runErr error) {
 			return err
 		}
 		out, outputErr := attemptOutcome(dir, start, "no_result")
-		latest, err := panel.LatestSubmissions(reg.Dir, reg.Panel.Round)
-		if err != nil {
+		if exit, err := panellaunch.ReadExit(dir); err == nil && exit.Code != 0 && panellaunch.Quota(dir, runner.QuotaSignals) {
+			out.Status = "quota_wall"
+		}
+		if err := appendLaunchOutcome(reg.Dir, &out); err != nil {
 			return err
 		}
-		selected := latest[args[1]]
-		status := "no_result"
-		attempts, err := panel.SlotAttempts(reg.Dir, reg.Panel.Round)
-		if err != nil {
-			return err
-		}
-		storedEnd := false
-		for _, event := range attempts[args[1]] {
-			if event.Attempt == in.Attempt && event.Status == "submitted" && event.Seq == selected.Seq {
-				storedEnd = true
-			}
-		}
-		if selected.Seq > 0 && selected.UsableFinal() && (selected.Attempt == in.Attempt || storedEnd) {
-			status = "submitted"
-		} else if exit, err := panellaunch.ReadExit(dir); err == nil && exit.Code != 0 && panellaunch.Quota(dir, runner.QuotaSignals) {
-			status = "quota_wall"
-		}
-		out.Status = status
-		if status == "submitted" {
-			out.Seq = selected.Seq
-		}
-		if !storedEnd {
-			if err := appendLaunchRecord(reg.Dir, out); err != nil {
-				return err
-			}
-		}
+		status := out.Status
 		if outputErr != nil {
 			return outputErr
 		}

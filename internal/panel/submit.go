@@ -26,6 +26,7 @@ type SubmitTarget struct {
 	Attempt     int
 	Reason      string
 	AfterAppend func() error // crash-injection seam, after append and before rename
+	Check       func() error // runs under the panel lock; must not acquire it again
 }
 type SubmitResolution struct {
 	Family       string
@@ -93,6 +94,11 @@ func Submit(target SubmitTarget, data []byte, resolve SubmitResolver) (Submissio
 		lines, err := ReadLedger(target.Dir)
 		if err != nil {
 			return err
+		}
+		if target.Check != nil {
+			if err := target.Check(); err != nil {
+				return err
+			}
 		}
 		var round RoundRecord
 		for _, line := range lines {

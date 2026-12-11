@@ -113,23 +113,25 @@ Process runners need a Unix host. Use harness slots on Windows.
 ```yaml
 panel:
   runners:
-    - family: local-review
+    - family: codex
       kind: process
-      argv: [review-cli, "{prompt_file}"]
-      prompt: file
-      output: stdout
+      argv: [codex, exec, --model, "{model}", "{prompt}"]
+      prompt: arg
+      tool_attach: codex
       quota_signals: ["quota limit reached"]
       on_quota: harness
+    - family: harness
+      kind: harness
   reviewers:
     - {family: harness, count: 2}
-    - {family: local-review, count: 2}
+    - {family: codex, count: 2}
 ```
 
-Replace `review-cli` with your local tool. Match its output to `panel prompt`.
+Process reviewers submit through the attached tool. Use a harness runner for other tools.
 `on_quota` selects the substitute family when stderr matches a configured quota signal.
 The slot keeps its id. Verify reports the effective runner and a pending harness handoff.
 The adapter dispatches a harness substitute through `panel checkout --slot <slot> --dispatch` and `panel prompt`.
-Reviewers use `panel submit` or their configured process output channel.
+Harness reviewers use `panel submit --token -`. Process reviewers use the attached submit tool.
 `panel.substitution` and `claude_sub_on_quota` are retired; use `on_quota` on a runner.
 Machine-local runner and model settings belong in `.mindspec/config.local.yaml`.
 
