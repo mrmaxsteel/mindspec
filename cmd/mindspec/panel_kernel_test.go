@@ -37,6 +37,7 @@ func kernelPanelFixtureIDs(t *testing.T, native bool) (*kerneltest.Fixture, stri
 	rebindWrite(t, f.Root, ".gitignore", ".mindspec/phase.lock\n")
 	rebindWrite(t, f.Root, ".mindspec/config.yaml", "panel:\n  reviewers:\n    - family: harness\n      model: test-model\n      lens: test-lens\n      count: 2\n")
 	rebindWrite(t, f.Root, "proof.txt", "proof")
+	rebindWrite(t, f.Root, ".mindspec/specs/"+f.SpecID+"/spec.md", "# Spec\n\n## Acceptance Criteria\n\n- [ ] The planned work passes verification.\n")
 	actorCmdGit(t, f, "add", ".")
 	actorCmdGit(t, f, "-c", "user.name=Kernel Test", "-c", "user.email=kernel@example.invalid", "commit", "-qm", "fixture")
 	head := actorCmdGit(t, f, "rev-parse", "HEAD")

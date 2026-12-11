@@ -1259,9 +1259,7 @@ func extractPlanVersion(content string) string {
 func buildDesignField(specDir, requirements string, adrCitationIDs []string) string {
 	var parts []string
 
-	if requirements != "" {
-		parts = append(parts, "## Requirements\n\n"+requirements)
-	}
+	parts = append(parts, contextpack.RequirementsDesign(specDir, requirements))
 
 	if len(adrCitationIDs) > 0 {
 		// specDir is e.g. .mindspec/docs/specs/074-slug; root is 3 levels up

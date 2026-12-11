@@ -1,0 +1,219 @@
+package kernel_test
+
+import (
+	"encoding/json"
+	"fmt"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/mrmaxsteel/mindspec/internal/contextpack"
+	"github.com/mrmaxsteel/mindspec/internal/next/kernel"
+	"github.com/mrmaxsteel/mindspec/internal/next/kernel/kerneltest"
+	"github.com/mrmaxsteel/mindspec/internal/tokenize"
+)
+
+func s135Chdir(t *testing.T, dir string) {
+	t.Helper()
+	old, err := os.Getwd()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chdir(dir); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if err := os.Chdir(old); err != nil {
+			t.Error(err)
+		}
+	})
+}
+
+func s135Git(t *testing.T, f *kerneltest.Fixture, args ...string) string {
+	t.Helper()
+	out, err := f.Command("git", args...)
+	if err != nil {
+		t.Fatalf("git %v: %v %s", args, err, out)
+	}
+	return strings.TrimSpace(string(out))
+}
+func s135Write(t *testing.T, path, value string) {
+	t.Helper()
+	if err := os.MkdirAll(filepath.Dir(path), 0755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, []byte(value), 0600); err != nil {
+		t.Fatal(err)
+	}
+}
+func s135Commit(t *testing.T, f *kerneltest.Fixture) string {
+	t.Helper()
+	s135Git(t, f, "add", ".")
+	s135Git(t, f, "-c", "user.name=Kernel Test", "-c", "user.email=kernel@example.invalid", "commit", "-qm", "fixture")
+	return s135Git(t, f, "rev-parse", "HEAD")
+}
+func s135Final(t *testing.T, stale int, content string) (*kerneltest.Fixture, string, string) {
+	t.Helper()
+	t.Setenv("GIT_CONFIG_GLOBAL", "/dev/null")
+	t.Setenv("GIT_CONFIG_SYSTEM", "/dev/null")
+	f := kerneltest.Enrolled(t, kerneltest.WithFake(true))
+	for id, r := range f.Fake.Records {
+		r.Labels = []string{"mindspec", "spec:" + f.SpecID}
+		f.Fake.Records[id] = r
+	}
+	s135Write(t, filepath.Join(f.Root, ".mindspec", "config.yaml"), "enforcement:\n  panel_gate: false\n")
+	s135Write(t, filepath.Join(f.SpecDir, "spec.md"), "# Spec\n\n## Requirements\nSPEC-TEXT-SENTINEL\n\n## Acceptance Criteria\n- [ ] Works.\n")
+	s135Commit(t, f)
+	s135Git(t, f, "branch", "-M", "main")
+	// The remote base has real changes absent from the local main branch.
+	parent := s135Git(t, f, "rev-parse", "HEAD")
+	tree := s135Git(t, f, "rev-parse", "HEAD^{tree}")
+	for i := 0; i < stale; i++ {
+		parent = s135Git(t, f, "-c", "user.name=Kernel Test", "-c", "user.email=kernel@example.invalid", "commit-tree", tree, "-p", parent, "-m", fmt.Sprintf("upstream %d", i))
+	}
+	// Include an upstream-only file, so a stale-main diff is detectably wrong.
+	s135Git(t, f, "switch", "-c", "upstream", parent)
+	s135Write(t, filepath.Join(f.Root, "upstream.txt"), "upstream-only-sentinel\n")
+	base := s135Commit(t, f)
+	s135Git(t, f, "update-ref", "refs/remotes/origin/main", base)
+	s135Git(t, f, "symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/main")
+	s135Git(t, f, "switch", "-c", "spec/"+f.SpecID, base)
+	s135Write(t, filepath.Join(f.Root, "feature.txt"), content)
+	subject := s135Commit(t, f)
+	f.Must(f.Store.WriteMetadata(f.Epic, map[string]any{"mindspec_fork_sha": base}))
+	gate := f.Epic + ".final"
+	f.Must(f.Store.WriteMetadata(gate, kernel.Metadata(kernel.KeyRound, kernel.GateRound{Round: 1, Subject: subject, SlotCount: 3})))
+	lens := gate + ".r1.lens"
+	f.Create(lens, gate)
+	f.Must(f.Store.WriteMetadata(lens, kernel.Metadata(kernel.KeySubject, kernel.Subject{Commit: subject})))
+	return f, base, subject
+}
+func TestS135FinalBriefBase(t *testing.T) {
+	f, base, subject := s135Final(t, 99, "only-spec-change\n")
+	if got := s135Git(t, f, "rev-list", "--count", "main..origin/main"); got != "100" {
+		t.Fatal(got)
+	}
+	body, err := kernel.Brief(f.State(), f.Epic+".final.r1.lens")
+	f.Must(err)
+	if !strings.Contains(body, "Base: "+base) || !strings.Contains(body, "+only-spec-change") || strings.Contains(body, "upstream.txt") {
+		t.Fatalf("wrong base/diff: %s", body)
+	}
+	if strings.Contains(body, "fallback") {
+		t.Fatal("recorded base used fallback")
+	}
+	remoteNew := s135Git(t, f, "-c", "user.name=Kernel Test", "-c", "user.email=kernel@example.invalid", "commit-tree", subject+"^{tree}", "-p", subject, "-m", "advance remote")
+	s135Git(t, f, "update-ref", "refs/remotes/origin/main", remoteNew)
+	after, err := kernel.ReviewSlotBody(f.State(), f.Epic+".final")
+	f.Must(err)
+	if !strings.Contains(after, "Base: "+base) || !strings.Contains(after, "+only-spec-change") {
+		t.Fatal(after)
+	}
+}
+func TestS135FinalBriefFallback(t *testing.T) {
+	f, base, _ := s135Final(t, 0, "feature\n")
+	r := f.Fake.Records[f.Epic]
+	delete(r.Metadata, "mindspec_fork_sha")
+	f.Fake.Records[r.ID] = r
+	s135Git(t, f, "update-ref", "refs/remotes/origin/develop", base)
+	s135Git(t, f, "symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/develop")
+	body, err := kernel.Brief(f.State(), f.Epic+".final.r1.lens")
+	f.Must(err)
+	if !strings.Contains(body, "Base: "+base) || !strings.Contains(body, "Base fallback: merge-base origin/develop") || strings.Contains(body, "upstream.txt") {
+		t.Fatal(body)
+	}
+}
+func TestS135FinalBriefNoRef(t *testing.T) {
+	f, _, _ := s135Final(t, 0, "feature\n")
+	r := f.Fake.Records[f.Epic]
+	delete(r.Metadata, "mindspec_fork_sha")
+	f.Fake.Records[r.ID] = r
+	s135Git(t, f, "update-ref", "-d", "refs/remotes/origin/main")
+	_, err := kernel.Brief(f.State(), f.Epic+".final.r1.lens")
+	if err == nil || !strings.Contains(err.Error(), "origin/main") {
+		t.Fatalf("missing ref accepted: %v", err)
+	}
+}
+func TestS135FinalBriefCap(t *testing.T) {
+	f, base, subject := s135Final(t, 0, strings.Repeat("LARGE-DIFF-SENTINEL\n", 16000))
+	for _, render := range []func() (string, error){func() (string, error) { return kernel.Brief(f.State(), f.Epic+".final.r1.lens") }, func() (string, error) { return kernel.ReviewSlotBody(f.State(), f.Epic+".final") }} {
+		body, err := render()
+		f.Must(err)
+		if len(body) >= 300*1024 || strings.Contains(body, "LARGE-DIFF-SENTINEL") || !strings.Contains(body, "16000\\t0\\tfeature.txt") || !strings.Contains(body, "git diff '"+base+".."+subject+"' -- 'feature.txt'") {
+			t.Fatalf("uncapped brief (%d): %.1800s", len(body), body)
+		}
+	}
+}
+func TestS135FinalBriefNoInline(t *testing.T) {
+	f, _, _ := s135Final(t, 0, "feature\n")
+	for _, id := range f.Items {
+		r := f.Fake.Records[id]
+		r.Description = "DESCRIPTION-SENTINEL"
+		f.Fake.Records[id] = r
+	}
+	body, err := kernel.ReviewSlotBody(f.State(), f.Epic+".final")
+	f.Must(err)
+	if strings.Contains(body, "DESCRIPTION-SENTINEL") || strings.Contains(body, "SPEC-TEXT-SENTINEL") {
+		t.Fatal(body)
+	}
+	for i, id := range f.Items {
+		if !strings.Contains(body, "Work item: "+id) || !strings.Contains(body, fmt.Sprintf("plan.md#bead-%d-item-%d", i+1, i+1)) {
+			t.Fatal(body)
+		}
+	}
+}
+func TestS135DescriptionFence(t *testing.T) {
+	f, _, _ := s135Final(t, 0, "feature\n")
+	id := f.Items[0]
+	r := f.Fake.Records[id]
+	r.Description = "first line\nsecond line\x1b\n```\nlast line"
+	f.Fake.Records[id] = r
+	gate := id + ".review"
+	subject := s135Git(t, f, "rev-parse", "HEAD")
+	f.Must(f.Store.WriteMetadata(gate, kernel.Metadata(kernel.KeyRound, kernel.GateRound{Round: 1, Subject: subject, Paths: []string{"feature.txt"}})))
+	body, err := kernel.ReviewSlotBody(f.State(), gate)
+	f.Must(err)
+	if !strings.Contains(body, "Context:\n```` text\nfirst line\n\"second line\\x1b\"\n```\nlast line\n````\n") || strings.ContainsRune(body, '\x1b') {
+		t.Fatal(body)
+	}
+}
+func TestS135RequirementsDigest(t *testing.T) {
+	f, _, _ := s135Final(t, 0, "feature\n")
+	requirements := strings.Repeat("requirement at tip\n", 6000)
+	s135Write(t, filepath.Join(f.SpecDir, "spec.md"), "## Requirements\n\n"+requirements+"\n## Acceptance Criteria\n- Works.\n")
+	s135Commit(t, f)
+	design := contextpack.RequirementsDesign(f.SpecDir, strings.TrimSpace(requirements))
+	r := f.Fake.Records[f.Items[0]]
+	r.Design = design
+	f.Fake.Records[r.ID] = r
+	s135Chdir(t, f.Root)
+	t.Cleanup(contextpack.SetBeadShowForTest(f.Fake.Run))
+	// A dirty file must not replace the committed requirements.
+	s135Write(t, filepath.Join(f.SpecDir, "spec.md"), "## Requirements\nDIRTY-SENTINEL\n")
+	body, err := contextpack.RenderBeadContext(r.ID)
+	f.Must(err)
+	if !strings.Contains(body, strings.TrimSpace(requirements)) || strings.Contains(body, "DIRTY-SENTINEL") {
+		t.Fatal("did not render branch tip")
+	}
+	if _, err := contextpack.BuildBead(r.ID, 1000000, tokenize.Approx{}); err != nil {
+		t.Fatal(err)
+	}
+	gate := r.ID + ".review"
+	f.Must(f.Store.WriteMetadata(gate, kernel.Metadata(kernel.KeyRound, kernel.GateRound{Round: 1, Paths: []string{"feature.txt"}})))
+	body, err = kernel.ReviewSlotBody(f.State(), gate)
+	f.Must(err)
+	if !strings.Contains(body, "requirement at tip") {
+		t.Fatal("gate omitted requirements")
+	}
+	s135Commit(t, f)
+	for _, render := range []func() error{func() error { _, err := contextpack.RenderBeadContext(r.ID); return err }, func() error { _, err := contextpack.BuildBead(r.ID, 1000000, tokenize.Approx{}); return err }, func() error { _, err := kernel.ReviewSlotBody(f.State(), gate); return err }} {
+		err := render()
+		if err == nil || !strings.Contains(err.Error(), "recovery: mindspec repair requirements-digest "+f.SpecID) {
+			t.Fatalf("changed requirements accepted: %v", err)
+		}
+	}
+	// Check the marker is structured and bounded, without inlined requirements.
+	if len(design) > 2048 || !json.Valid([]byte(strings.TrimPrefix(strings.Split(design, "\n")[2], "Requirements reference: "))) {
+		t.Fatal(design)
+	}
+}

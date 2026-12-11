@@ -1,11 +1,13 @@
 package kernel
 
 import (
+	"encoding/hex"
 	"fmt"
-	"os"
 	"path/filepath"
 	"strings"
+	"unicode"
 
+	"github.com/mrmaxsteel/mindspec/internal/contextpack"
 	"github.com/mrmaxsteel/mindspec/internal/idvalidate/idrender"
 	"github.com/mrmaxsteel/mindspec/internal/rules"
 	"github.com/mrmaxsteel/mindspec/internal/termsafe"
@@ -180,6 +182,15 @@ func ReviewSlotBody(s State, gate string) (body string, err error) {
 		return "", err
 	}
 	renderPaths(&b, "Files in Scope", paths)
+	if t.Kind == "final-gate" {
+		base, err := briefBase(s, "", round.Subject)
+		if err != nil {
+			return "", err
+		}
+		if err := renderBriefDiff(&b, s, base, round.Subject, paths); err != nil {
+			return "", err
+		}
+	}
 	if round.Round > 1 && round.Prior != nil {
 		paths, err := subjectPaths(s, gate, round.Prior.Subject, round.Subject)
 		if err != nil {
@@ -251,19 +262,49 @@ func renderBriefContext(b *strings.Builder, s State, item string) error {
 	fmt.Fprintf(b, "Spec: %s\nPlan: %s\n", termsafe.Escape(filepath.Join(s.SpecDir, "spec.md")), termsafe.Escape(filepath.Join(s.SpecDir, "plan.md")))
 	items := []string{item}
 	if item == "" {
-		data, err := os.ReadFile(filepath.Join(s.SpecDir, "spec.md"))
-		if err != nil {
-			return err
-		}
-		fmt.Fprintf(b, "Spec summary: %s\n", termsafe.Escape(string(data)))
 		items = s.Items
+		if _, recorded := s.Records[s.Epic].Metadata["mindspec_fork_sha"]; !recorded {
+			fmt.Fprintf(b, "Base fallback: merge-base %s and the reviewed subject.\n", termsafe.Escape(briefDefaultRef(s.Root)))
+		}
 	}
-	for _, id := range items {
+	for i, id := range items {
 		r, ok := s.Records[id]
 		if !ok {
 			return fmt.Errorf("work-item context is absent")
 		}
-		fmt.Fprintf(b, "Work item: %s\nTitle: %s\nContext: %s\n", termsafe.Escape(id), termsafe.Escape(r.Title), termsafe.Escape(r.Description))
+		fmt.Fprintf(b, "Work item: %s\nTitle: %s\n", termsafe.Escape(id), termsafe.Escape(r.Title))
+		if item == "" {
+			heading := r.Title
+			for strings.HasPrefix(heading, "[") {
+				_, rest, found := strings.Cut(heading, "] ")
+				if !found {
+					break
+				}
+				heading = rest
+			}
+			anchor := strings.Map(func(r rune) rune {
+				if r == ' ' {
+					return '-'
+				}
+				if unicode.IsLetter(r) || unicode.IsDigit(r) || r == '-' || r == '_' {
+					return unicode.ToLower(r)
+				}
+				return -1
+			}, heading)
+			if anchor == "" {
+				anchor = fmt.Sprintf("bead-%d", i+1)
+			}
+			fmt.Fprintf(b, "Plan section: %s#%s\n", termsafe.Escape(filepath.Join(s.SpecDir, "plan.md")), termsafe.Escape(anchor))
+		} else {
+			renderBriefFence(b, "Context", r.Description)
+			design, err := contextpack.ResolveRequirements(s.Root, s.SpecID, r.Design)
+			if err != nil {
+				return err
+			}
+			if design != "" {
+				renderBriefFence(b, "Design", design)
+			}
+		}
 	}
 	return nil
 }
@@ -280,7 +321,23 @@ func briefScope(s State, gate string, round GateRound) ([]string, error) {
 }
 func briefBase(s State, item, subject string) (string, error) {
 	if item == "" {
-		return actorGit(s.Root, "merge-base", "main", subject)
+		if value, exists := s.Records[s.Epic].Metadata["mindspec_fork_sha"]; exists {
+			base, ok := value.(string)
+			raw, err := hex.DecodeString(base)
+			if !ok || err != nil || len(raw) != 20 {
+				return "", termsafe.NewFailure("recorded fork commit is invalid", "repair the recorded fork commit before rendering the brief")
+			}
+			if _, err := actorGit(s.Root, "rev-parse", "--verify", base+"^{commit}"); err != nil {
+				return "", err
+			}
+			return base, nil
+		}
+		ref := briefDefaultRef(s.Root)
+		base, err := actorGit(s.Root, "merge-base", ref, subject)
+		if err != nil {
+			return "", termsafe.NewFailure("cannot resolve brief base from "+ref, "fetch "+ref+" and run the brief command again")
+		}
+		return base, nil
 	}
 	for _, id := range s.Steps {
 		r := s.Records[id]
@@ -297,21 +354,68 @@ func briefBase(s State, item, subject string) (string, error) {
 	}
 	return "", fmt.Errorf("work item has no passed implementation claim base")
 }
+
+const inlineDiffLimit = 256 * 1024
+
+func briefDefaultRef(root string) string {
+	if ref, err := actorGit(root, "symbolic-ref", "--quiet", "refs/remotes/origin/HEAD"); err == nil && strings.HasPrefix(ref, "refs/remotes/origin/") {
+		return strings.TrimPrefix(ref, "refs/remotes/")
+	}
+	for _, ref := range []string{"origin/main", "origin/master"} {
+		if _, err := actorGit(root, "rev-parse", "--verify", ref); err == nil {
+			return ref
+		}
+	}
+	return "origin/main"
+}
+
 func renderBriefDiff(b *strings.Builder, s State, old, newest string, paths []string) error {
 	b.WriteString("\n## Diff\n\n")
+	fmt.Fprintf(b, "Base: %s\n", termsafe.Escape(old))
 	if len(paths) == 0 {
 		b.WriteString("None.\n")
 		return nil
 	}
-	args := []string{"diff", "--no-ext-diff", "--no-textconv", "--no-renames", old, newest, "--"}
+	span := old + ".." + newest
+	args := []string{"diff", "--no-ext-diff", "--no-textconv", "--no-renames", span, "--"}
 	data, err := actorGitBytes(s.Root, append(args, paths...)...)
 	if err != nil {
 		return err
 	}
-	// Label the escaped value so source text cannot become brief instructions.
+	if len(data) > inlineDiffLimit {
+		b.WriteString("Diff exceeds the inline limit. Changed paths with added and deleted line counts:\n")
+		stats, err := actorGitBytes(s.Root, append([]string{"diff", "--no-ext-diff", "--no-textconv", "--no-renames", "--numstat", span, "--"}, paths...)...)
+		if err != nil {
+			return err
+		}
+		renderBriefFence(b, "Line counts", string(stats))
+		fmt.Fprintf(b, "Read the diff with:\ngit diff %s --", briefQuote(span))
+		for _, path := range paths {
+			fmt.Fprintf(b, " %s", briefQuote(path))
+		}
+		b.WriteString("\n")
+		return nil
+	}
 	fmt.Fprintf(b, "Diff text: %s\n", termsafe.Escape(string(data)))
 	return nil
 }
+
+// renderBriefFence keeps newlines and escapes each line before it is fenced.
+func renderBriefFence(b *strings.Builder, label, value string) {
+	lines := strings.Split(value, "\n")
+	fence := "```"
+	for _, line := range lines {
+		for strings.Contains(line, fence) {
+			fence += "`"
+		}
+	}
+	fmt.Fprintf(b, "%s:\n%s text\n", label, fence)
+	for _, line := range lines {
+		fmt.Fprintln(b, termsafe.Escape(line))
+	}
+	fmt.Fprintln(b, fence)
+}
+
 func briefQuote(value string) string {
 	return "'" + strings.ReplaceAll(termsafe.EscapeRecovery(value), "'", "'\"'\"'") + "'"
 }
