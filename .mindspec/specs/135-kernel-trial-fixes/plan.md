@@ -40,6 +40,8 @@ work_chunks:
       - internal/next/kernel/verify.go
       - internal/next/kernel/lens.go
       - internal/next/kernel/slot_record.go
+      - internal/next/kernel/kerneltest/seed.go
+      - cmd/mindspec/panel_kernel.go
       - cmd/mindspec/panel_schema.go
   - id: 3
     depends_on: []
@@ -180,12 +182,13 @@ close an implement step with the submission-token submit that Bead 7 builds, and
 `internal/next/kernel/brief.go`, the action list in `reducer.go` and `scoped_read_test.go`.
 
 **Concurrency overlap.** The table lists every pair of beads with no path between them in the graph (19 pairs) and
-the code files that both beads edit, checked against the functions in the tree. No pair changes the same function,
-and no bead changes a test or code that a bead in the same pair adds. So no pair needs an edge. To keep this true:
+the code files that both beads edit. It is the implementer's map. It is not a proof: it comes from the files each
+bead names, and it can miss a reader of data that a bead removes. These rules apply to the pairs in it:
 Bead 7 owns all changes to the `panel.Submit` body after Bead 2, the `submit` hygiene refusals and the lens-brief
 hygiene line; Bead 3 keeps the signatures of `buildDesignField` and `resolvePanelBriefRegions`; Bead 3 adds no test
 that closes an agent step with a lease token; Bead 4 puts the plan domain check in `validate.ValidatePlan`, which
-`plan approve` calls.
+`plan approve` calls; Bead 2 owns the roster Focus loop in `tryKernelPanelCreate`, and Bead 3 edits only the
+kernel-gate refusals there; Bead 5 owns the config load-warning channel.
 
 | Pair | Code files both edit | Functions (first bead / second bead) |
 |---|---|---|
@@ -195,10 +198,16 @@ that closes an agent step with a lease token; Bead 4 puts the plan domain check 
 | 3, 7 | `internal/next/kernel/brief.go` | as above / record-submit tail, submit text and `lens` case of `Brief` |
 | 3, 7 | `cmd/mindspec/panel_prompt.go` | `resolvePanelBriefRegions` / `resolvePanelPrompt` |
 | 4, 7 | `cmd/mindspec/panel_checkout.go` | `checkoutIsolation`, `cleanupPanelCheckouts` / `dispatchSlot`, the `panelCheckoutCmd` output |
-| 1, 2; 1, 4; 1, 5; 2, 3; 2, 4; 2, 5; 3, 4; 3, 5; 3, 8; 4, 5; 4, 6; 4, 8; 4, 9; 6, 8; 8, 9 | None | Bead 5 calls `panel.Submit` with its signature unchanged. Bead 6 calls the ownership resolver that Bead 4 changes. |
+| 2, 3 | `cmd/mindspec/panel_kernel.go` | `tryKernelPanelCreate` roster Focus loop (reads the lens record) / `tryKernelPanelCreate` kernel-gate `spec.md` and AC refusals: separate hunks of one function |
+| 4, 5 | `internal/config/config.go` | worktree config selection and its diff warning, outside `loadUncached` / the load-warning channel, filled in `validatePanelConfig` (`runners.go`) |
+| 1, 2 | None | Bead 2 normalises a kernel slot verdict in the body of `slotRecord` (`slot_record.go`). Kernel `Submit` hashes what `slotRecord` returns (`submit.go`: `RecordSHA256: recordDigest([]byte(record))`), so Bead 2 does not edit kernel `Submit`, which Bead 1 restructures. |
+| 1, 4; 1, 5; 2, 4; 2, 5; 3, 4; 3, 5; 3, 8; 4, 6; 4, 8; 4, 9; 6, 8; 8, 9 | None | Bead 5 calls `panel.Submit` with its signature unchanged. Bead 6 calls the ownership resolver that Bead 4 changes. |
 
-A text conflict stops `complete` with a merge conflict. A semantic break between beads without an edge fails the
-full `go test` package list of the Validation Proofs, which runs on the spec branch before the final review.
+Three controls catch an overlap that the table misses. (a) A text conflict stops `complete` with a merge conflict.
+(b) Each bead that removes or changes stored data or a shared helper finds every production reader with
+`grep -rn` over the tree, changes each reader it breaks, lists them in its report, and keeps a test, owned by that
+bead, that holds after both beads of a pair merge, in either order. (c) The full `go test` package list of the
+Validation Proofs runs on the spec branch before the final review.
 
 **Contracts between beads.** Each contract below has one owner. A consumer bead seeds the value in its tests.
 
@@ -253,7 +262,7 @@ the record that the agent or orchestrator submits. It does not read commit conte
 | lens | No | Refused, with the field path (for example `$.roster[5].focus`). |
 | verify | No | Refused (exists today). |
 | change-judge | No | Refused. |
-| decision | No | Refused. |
+| decision | No | Refused at `$.answer.option`, before the listed-option check. |
 | round record, roster, ledger line, disposition row, coverage manifest | No | Refused (existing `HygienePredicate` sites stay). |
 
 **3. Veto identity (Bead 2, `internal/next/kernel/verify.go`).** Today the veto identity is `recordDigest` of the
@@ -341,9 +350,11 @@ before this change are never read: those items have no `spec:<slug>` label, so t
   `exec.Command("git", ...)` in `state.go`, `records.go` and `actorGitBytes` in `submit.go`); and marks at the entry
   of `kernel.Brief` and of the gate runner `runCheck` (`internal/complete/check.go`). Bead 2 adds the same hook to the
   panel disposition lock, with marks at `ParseVerdictV2`, the model check, `HygienePredicate` and `NormaliseVerdict`.
-  Beads 6 and 7 add no new event source; Bead 6 may put the gate-runner mark on its own gate runner. A lock-scope test fails when a git, brief, gate, parse, model,
-  hygiene or normalise event has the lock flag set. Only bd re-reads and bd writes may have it. Each lock-scope test
-  names the move of one call into the lock that turns it red.
+  Bead 6 adds no new event source; it may put the gate-runner mark on its own gate runner. Bead 7 adds one mark,
+  `token-check`, at the token and currency check (R7.4b) of the slot and step routes. A lock-scope test fails when a
+  git, brief, gate, parse, model, hygiene or normalise event has the lock flag set. Only bd re-reads, bd writes and
+  `token-check` may have it. Each lock-scope test also fails when a bd write, or a `token-check` event, does not have
+  the lock flag set. Each lock-scope test names the move of one call into or out of the lock that turns it red.
 - **Tool server tests** drive `mindspec tool-server` over stdio pipes with newline-delimited JSON-RPC. Process
   launch tests use a stub codex script that reads the `-c` entries and starts the server with the environment it
   was given.
@@ -403,7 +414,7 @@ Scope: R1.1-R1.6, R1.8, R2.1, R10.5, R10.6, R10.7. Shipped-text rule applies to 
 - [ ] `--spec <short id>` from the main checkout, a step key, a non-key bd id and a spec-worktree cwd each resolve the slug before the first list. Outside a spec worktree with no spec, the command refuses and names `--spec`.
 - [ ] A spec whose items lack the label exits non-zero with "no epic found" and a recovery line. A spec with a branch and no epic gets `mindspec spec approve <slug>`.
 - [ ] Each non-receipt write failed in turn, and the receipt write failed: exit non-zero, no receipt, and a rerun exits 0 with a store equal to the no-failure run.
-- [ ] During `next-action --apply` and `lease`, the phase-lock hook records no git or brief event with the lock held; it records only bd re-reads and writes. With the `state.go` `for-each-ref` read moved inside the lock, the test fails.
+- [ ] During `next-action --apply` and `lease`, the phase-lock hook records no git or brief event with the lock held; it records only bd re-reads and writes, and each bd write has the lock flag set. With the `state.go` `for-each-ref` read moved inside the lock, the test fails.
 - [ ] `spec approve` writes the fork SHA, and `plan approve` writes it when absent. With local `main` behind `origin/main`, the value equals the merge-base with `origin/main`, not with local `main`.
 - [ ] `next-action` exits 3, 4 and 5 with no `Error:` line.
 - [ ] With a fake clock, a halt longer than the TTL leaves the lease valid with the remaining TTL it had at the halt.
@@ -425,17 +436,21 @@ Scope: R1.9, R10.3, the review-slot row of Resolution 2, Resolution 3. Shipped-t
    field path. `panel schema` states the drop rule.
 2. In `panel.Submit` (signature unchanged), run `ParseVerdictV2`, the model check and `NormaliseVerdict` before the
    disposition lock is taken. Under the lock, re-read the state that the checks used, compare it, and write. Hash the normalised record,
-   so the stored record matches its receipt. Add the disposition-lock hook and its marks (Testing Strategy) and
+   so the stored record matches its receipt. On the kernel slot route, normalise in the body of `slotRecord`
+   (`internal/next/kernel/slot_record.go`); kernel `Submit` hashes what it returns. Add the disposition-lock hook and its marks (Testing Strategy) and
    `TestS135SubmitLockScope`. It goes red when the `NormaliseVerdict` call runs inside the disposition lock.
 3. Hash findings on redacted text before any cap: the per-item hash and the whole-list hash in `finding.go`, and
    the veto identity in `internal/next/kernel/verify.go` (Resolution 3).
 4. Store lens text once: the round record refers to the lens record and does not copy its list
-   (`internal/next/kernel/lens.go`).
+   (`internal/next/kernel/lens.go`). Add a kernel helper that returns the round's lenses from the lens record that
+   `round.Lens` names. Move every reader of the round's lens list to it: the roster Focus loop in
+   `tryKernelPanelCreate` (`cmd/mindspec/panel_kernel.go`) and the `kerneltest` seeder (`seed.go`). Keep the seeder
+   signatures. After this step, no production code reads `GateRound.Lenses`.
 
 **Verification**
 - [ ] `go test ./internal/panel/ -run 'TestS135(Slim|CapUTF8|RedactBeforeCap|HardBlockWhole|FindingIdentity|RedactIdempotent|ShortSHA|CommandDrop|SubmitLockScope)' -v` passes under the PASS-line rule
 - [ ] `go test ./internal/next/kernel/ -run 'TestS135(VetoIdentity|ReceiptMatchesRecord|LensStoredOnce)' -v` passes under the PASS-line rule
-- [ ] `go test ./cmd/mindspec/ -run TestS135PanelSchemaDropRule -v` passes under the PASS-line rule
+- [ ] `go test ./cmd/mindspec/ -run 'TestS135(PanelSchemaDropRule|RosterFocusFromLens)' -v` passes under the PASS-line rule
 - [ ] `go test ./internal/setup/ -run TestSurfaceRefs_NoInternalReferences -v` passes under the PASS-line rule
 
 **Acceptance Criteria**
@@ -443,8 +458,9 @@ Scope: R1.9, R10.3, the review-slot row of Resolution 2, Resolution 3. Shipped-t
 - [ ] APPROVE and VOID records with a 10 KB rationale store at most 500 bytes, marker included, as valid UTF-8, cut before a rune that crosses byte 500. A `/Users/` path at byte 490 stores `<path>`. An APPROVE with `hard_block` stores the rationale whole.
 - [ ] REQUEST_CHANGES and REJECT records store the rationale and change list whole. With `/tmp/` tokens, the veto identity and each item hash from the stored record equal those from the payload. An item with no path token keeps its current hash.
 - [ ] The hash of each stored record matches its receipt.
-- [ ] During `panel.Submit`, the disposition-lock hook records only re-reads and writes; verdict parsing, the model check, hygiene and normalising run before the lock. With `NormaliseVerdict` moved inside the lock, the test fails.
+- [ ] During `panel.Submit`, the disposition-lock hook records only re-reads and writes, and each write has the lock flag set; verdict parsing, the model check, hygiene and normalising run before the lock. With `NormaliseVerdict` moved inside the lock, the test fails.
 - [ ] A round record holds no copy of the lens list.
+- [ ] `TestS135RosterFocusFromLens`: on a kernel gate, `panel create` writes a roster in which each non-adversarial slot's Focus equals that slot's text in the lens record that the round names. The adversarial slot has no Focus.
 - [ ] A 7-digit `reviewed_sha` is stored as 40 hex; an ambiguous one is refused; a traced `command` field is dropped with a warning naming the path; `panel schema` states the rule.
 
 **Depends on**
@@ -464,8 +480,9 @@ Scope: R1.7, R2.2-R2.4, R3, R10.1. Shipped-text rule applies to briefs, refusals
 3. Render a work item's description as fenced multi-line text, with control bytes escaped (R10.1).
 4. `panel create` reads `spec.md` with `git show <reviewed sha>:<path>`, the path relative to the spec worktree root.
    Do this in the body of `resolvePanelBriefRegions` (`panel_prompt.go`), keep its signature and the `present` flag,
-   and derive the relative path from its `root` and `specDir` arguments. Put the kernel-gate refusals in
-   `tryKernelPanelCreate` (`cmd/mindspec/panel_kernel.go`). On a kernel gate, refuse when `spec.md` is absent (name path and commit) or has no
+   and derive the relative path from the tree root of `specDir` (`workspace.TreeRootForSpecDir`; `root` when that is
+   empty). The path does not depend on `root`, so `tryKernelPanelCreate` keeps passing `s.Root`. Put the kernel-gate
+   refusals in `tryKernelPanelCreate` (`cmd/mindspec/panel_kernel.go`); do not change its roster loop (Bead 2). On a kernel gate, refuse when `spec.md` is absent (name path and commit) or has no
    `## Acceptance Criteria` (name path). Other spec-scoped panels do not refuse; adhoc panels keep "none".
 5. Change the body of `buildDesignField` (`internal/approve/plan.go`; keep its signature, so the callers in
    `plan.go` and `enrol.go` do not change) to store the spec path, the section name, the sha256 of
@@ -504,7 +521,8 @@ Scope: R8, R9, R10.2, R10.10. Shipped-text rule applies to warnings and recovery
 
 **Steps**
 1. Load config from the spec worktree's `.mindspec/config.yaml` when the cwd is inside a spec worktree
-   (`internal/workspace`, `internal/config/config.go`). Print one warning naming both files when they differ.
+   (`internal/workspace`, `internal/config/config.go`). Print one warning naming both files when they differ. Emit it
+   where the worktree file is selected, not in `loadUncached` and not through the load-warning channel of Bead 5.
 2. `panel checkout` and `panel create` create the isolation root in the main checkout when it is missing, then run
    the ignore check (`checkoutIsolation`; `panel create` calls it). The not-ignored recovery line names the ignore file and the exact entry, not `mindspec init`.
 3. `panel checkout --prune` removes checkouts only. Keep every `verdict.json` and ledger file.
@@ -553,7 +571,8 @@ results, refusals, warnings and help. Runs host-side for steps 1 and 7.
    under the disposition lock. The payload's slot and round must equal the target. Step route:
    refuse and store nothing until Bead 7 wires it.
 5. Add runner key `tool_attach` (only value `codex`) to `internal/config/runners.go`. Remove the `output` check; warn
-   once when `output` is set. Warn once for a process runner without `tool_attach`; `panel launch` refuses that
+   once when `output` is set. Warn once for a process runner without `tool_attach`. Bead 5 owns the config
+   load-warning channel and fills it in `validatePanelConfig`; `panel launch` refuses that
    runner with a recovery line naming `tool_attach: codex` and `kind: harness`. For `tool_attach: codex`, add the six
    `-c` entries of R7.5, with the token only in the child environment.
 6. Remove the verdict-file hand-off: `panel launch` reads no `verdict.json` or stdout block and submits nothing. After
@@ -630,7 +649,7 @@ guides and domain docs.
 - [ ] Rendered implement, readiness and fix briefs and the `fix:` hint contain no `complete` command; the briefs name the plan's verification commands.
 - [ ] A failing check after the implement `submit <step> --token -` opens a fix step on the next `--apply`. A store failure records UNVERIFIED and the next `--apply` retries. A bead with an override stored by `bead override-adr` passes the kernel-run check.
 - [ ] A readiness run whose store call fails returns UNVERIFIED, not NOT READY.
-- [ ] The completion-check row of the scoped-read test meets the R1 read and write rules. While the check runs its gates, the phase-lock hook records no gate or git event with the lock held; it records only the re-read and the writes. With the gate run moved inside the lock, the test fails.
+- [ ] The completion-check row of the scoped-read test meets the R1 read and write rules. While the check runs its gates, the phase-lock hook records no gate or git event with the lock held; it records only the re-read and the writes, and each write has the lock flag set. With the gate run moved inside the lock, the test fails.
 - [ ] A clean `complete` makes the merge commit before the close. A conflict leaves the bead open. `--resolve-merge` completes without `--override-adr` again and without a manifest; a second run exits 0 with no change; the stored gates are not re-run; the domain and ADR checks get only the resolution commit's paths.
 - [ ] A resolution commit that adds a path in a domain missing from `## Impacted Domains` makes `--resolve-merge` exit non-zero and name the path.
 - [ ] `complete --check --override-adr x` exits 0 on a bead that needs the override and leaves store and git unchanged.
@@ -657,10 +676,12 @@ R10.4, R10.9, and the rendered-brief part of the R7 surface criterion. Shipped-t
    `--lease-file` on `submit`, `lease --renew` and `lease --release` (R10.4).
 3. Run schema, model and hygiene validation and `panel.NormaliseVerdict` before any lock. Run only the re-read, the
    token check, the currency check (R7.4b) and the writes under one lock (disposition lock for slots, phase lock for
-   steps, both in phase-then-disposition order for a kernel-gate slot). Add `TestS135TokenLockScope` with rows for
-   the kernel-gate slot submit, the tool-server step route and `submit <step> --token -`. It uses the Bead 1 and
-   Bead 2 seams. Each row goes red when `panel.NormaliseVerdict` or the `state.go` `for-each-ref` read runs inside
-   the lock. Compare a normalised payload
+   steps, both in phase-then-disposition order for a kernel-gate slot). Put the `token-check` mark (Testing Strategy)
+   at the token and currency check on the slot and step routes. Add `TestS135TokenLockScope` with rows for the
+   kernel-gate slot submit, `panel submit --token -` on a non-kernel panel, the tool-server slot route, the
+   tool-server step route and `submit <step> --token -`. It uses the Bead 1 and Bead 2 seams. Each row goes red when
+   `panel.NormaliseVerdict` or the `state.go` `for-each-ref` read runs inside the lock, and when the `token-check`
+   event does not have the lock flag set. Compare a normalised payload
    (`panel.NormaliseVerdict`, then R10.3) with the stored record: an equal record returns the first result and
    completes missing writes only (R7.4h).
 4. Kernel-gate slot (R7.4j): `lease <review-slot step>` prints no submission token. `panel launch` and `panel
@@ -701,9 +722,10 @@ R10.4, R10.9, and the rendered-brief part of the R7 surface criterion. Shipped-t
 - [ ] A harness `panel submit` and an implement `submit`, each without a token, are refused with no change. A `panel submit` with no token on a slot with no dispatched attempt is refused; the recovery line names `panel checkout --slot <slot> --dispatch` (harness) or `panel launch` (process).
 - [ ] For each agent kind, `submit` with the lease token and no submission token exits non-zero with no change, and the recovery lines are as R7.4e states (process review-slot: `mindspec panel launch <slug> <slot>`, which starts a new attempt; never `lease <step>`). `submit <implement step> --token -` with no current lease names `lease <step>`.
 - [ ] `TestS135DecisionUnchanged` rows: `submit <decision> --lease <token> --answer <option>` exits 0 and records the answer; the `submit <decision> --answer <option>` argv that `next-action` prints records the answer; neither needs a submission token. A build that refuses a decision submit that carries `--lease` fails the first row. A decision payload sent through the tool server is refused, and nothing changes.
-- [ ] For each kind (implement, fix, lens, verify, change-judge, decision), `submit` with `/tmp/` in a string leaf exits non-zero, names the field path, and closes no step.
+- [ ] For each kind (implement, fix, lens, verify, change-judge, decision), `submit` with `/tmp/` in a string leaf exits non-zero, names the field path, and closes no step. The decision row submits `--answer /tmp/x` and asserts the field path `$.answer.option`.
 - [ ] The rendered lens brief states the hygiene rule.
 - [ ] For the kernel-gate slot submit, the tool-server step route and `submit <step> --token -`, the lock-hold hooks record only bd re-reads and writes with a lock held; validation, normalising and git reads run before the lock. With `NormaliseVerdict` or the `for-each-ref` read moved inside the lock, the row fails.
+- [ ] For the kernel-gate slot submit, `panel submit --token -` on a non-kernel panel, the tool-server slot route, the tool-server step route and `submit <step> --token -`, the `token-check` event has the lock flag set: the disposition lock for a slot, the phase lock for a step. The row fails when the check runs before `withPanelDispositionLock` (slot), before the phase-lock re-read (step), or in the tool server before `panel.Submit`.
 - [ ] A kernel bead gate with one process and one harness slot: each submits by its route, each review-slot step closes with a receipt, and the round tallies.
 - [ ] Re-dispatch under the same lease: the attempt-1 token is refused on all three routes. `panel submit --lease <token>` is refused for each slot. `lease <review-slot step>` prints no submission token. Recovery lines are as R7.4j states.
 - [ ] With no current lease on a review-slot step, `panel checkout --dispatch` and `panel launch` exit non-zero, store no hash, print no token, and name `lease <step>`.
@@ -817,7 +839,7 @@ Bead 1, Bead 2, Bead 3, Bead 5, Bead 6, Bead 7
 | R1: APPROVE/VOID cap, rune cut, path at byte 490, `hard_block` whole | Bead 2 `TestS135CapUTF8`, `TestS135RedactBeforeCap`, `TestS135HardBlockWhole` |
 | R1: REQUEST_CHANGES/REJECT whole; identities equal; no-path item hash kept | Bead 2 `TestS135FindingIdentity`, `TestS135VetoIdentity` |
 | R1: stored record hash matches receipt | Bead 2 `TestS135ReceiptMatchesRecord` |
-| R1: round record holds no lens copy | Bead 2 `TestS135LensStoredOnce` |
+| R1: round record holds no lens copy | Bead 2 `TestS135LensStoredOnce`, `TestS135RosterFocusFromLens` |
 | R1: design field under 2 KB; digest refusal; `repair requirements-digest` | Bead 3 `TestS135DesignFieldDigest`, `TestS135RequirementsDigest`, `TestS135RepairRequirementsDigest` |
 | R1: phase lock not held during git or brief work; validation before the lock | Bead 1 `TestS135LockScope`; Bead 2 `TestS135SubmitLockScope`; Bead 6 `TestS135KernelCheckLockScope`; Bead 7 `TestS135TokenLockScope` |
 | R2: fork SHA written by `spec approve` and `plan approve` | Bead 1 `TestS135ForkSHA` |
