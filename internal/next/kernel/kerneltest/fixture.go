@@ -27,7 +27,11 @@ type Option func(*fixtureOptions)
 type fixtureOptions struct {
 	fake   bool
 	native bool
+	spec   string
 }
+
+// WithSpec selects the slug before the fixture creates its records.
+func WithSpec(spec string) Option { return func(o *fixtureOptions) { o.spec = spec } }
 
 func WithFake(native bool) Option {
 	return func(o *fixtureOptions) { o.fake = true; o.native = native }
@@ -41,6 +45,9 @@ func fixture(t testing.TB, enrolled bool, options ...Option) *Fixture {
 	f := &Fixture{SpecID: "001-x", t: t}
 	if !enrolled {
 		f.SpecID = "002-y"
+	}
+	if o.spec != "" {
+		f.SpecID = o.spec
 	}
 	var run kernel.Runner
 	if o.fake {
@@ -213,4 +220,22 @@ func EnrolmentPlan(specID string, n int) string {
 func (f *Fixture) RecordFile(data []byte) (string, error) {
 	name := filepath.Join(f.t.TempDir(), "record.json")
 	return name, os.WriteFile(name, data, 0600)
+}
+
+// Seed creates a labelled row, then applies the foreign or malformed fixture shape.
+// Tests use this after creation; label-writer checks use Create directly.
+func (f *Fixture) Seed(r kernel.Record) {
+	f.t.Helper()
+	key := r.ID
+	if tuple, err := kernelid.Parse(key); err != nil || tuple.Epic != f.Epic {
+		key = f.Epic + ".final.r999.lens"
+	}
+	if existing, err := f.Store.Lookup(key); err == nil && existing != nil {
+		key = f.Epic + ".final.r999.lens"
+	}
+	created := f.Create(key, f.Epic)
+	r.Labels = created.Labels
+	delete(f.Fake.Records, created.ID)
+	f.Fake.Records[r.ID] = r
+	f.Store.ResetIndex()
 }

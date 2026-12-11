@@ -72,7 +72,12 @@ func resumeSubmission(s State, options SubmitOptions) (bool, Output, error) {
 		if err != nil {
 			return true, Output{}, err
 		}
-		generation, err := submitGeneration(*r, lease, options.Lease, Receipt{}, false)
+		pendingRecord := *r
+		if pendingRecord.Status == "closed" && pendingRecord.Metadata[KeyClose] == nil {
+			// The matching continuation proves this close belongs to this submit.
+			pendingRecord.Status = "in_progress"
+		}
+		generation, err := submitGeneration(pendingRecord, lease, options.Lease, Receipt{}, false)
 		if err != nil {
 			return true, Output{}, err
 		}
@@ -93,6 +98,10 @@ func resumeSubmission(s State, options SubmitOptions) (bool, Output, error) {
 	fresh, err := ReadState(s.Store, s.SpecID, s.SpecDir)
 	if err != nil {
 		return true, Output{}, err
+	}
+	if options.Answer != "" {
+		out, err := Answer(fresh, options.Step, options.Answer)
+		return true, out, err
 	}
 	result, err := Pass(Rules(), fresh, false)
 	if err != nil {

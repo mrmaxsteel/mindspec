@@ -109,6 +109,13 @@ func (s *Store) All() ([]Record, error) {
 		return nil, fmt.Errorf("read store: %w", err)
 	}
 	s.index, s.loaded = records, true
+	if s.keyed == nil {
+		s.keyed = map[string]*Record{}
+	}
+	for _, r := range records {
+		copy := r
+		s.keyed[r.ID] = &copy
+	}
 	return s.index, nil
 }
 
@@ -162,6 +169,11 @@ func (s *Store) put(r Record) {
 			r = wire
 		}
 	}
+	if s.keyed == nil {
+		s.keyed = map[string]*Record{}
+	}
+	copy := r
+	s.keyed[r.ID] = &copy
 	for i, old := range s.index {
 		if old.ID == r.ID {
 			s.index[i] = r
@@ -346,12 +358,11 @@ func (s *Store) WriteMetadata(key string, updates map[string]any) error {
 	for k, v := range r.Metadata {
 		metadata[k] = v
 	}
+	if s.stage != nil && s.stage.identity != "" && key == s.stage.lastReceipt && updates[KeyClose] != nil {
+		updates = mergedMetadata(updates, Metadata(KeyPending, nil))
+	}
 	for k, v := range updates {
-		if k == KeyPending && v == nil {
-			delete(metadata, k)
-		} else {
-			metadata[k] = v
-		}
+		metadata[k] = v
 	}
 	if err := retainRawClaim(r, updates, metadata); err != nil {
 		return err

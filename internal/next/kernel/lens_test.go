@@ -258,10 +258,15 @@ func TestS134Lens_RepairAndRetry(t *testing.T) {
 			lease := leaseActor(t, f, id, kernel.LeaseDeps{})
 			record := lensRecordFor(t, f, gate, id, "drafted")
 			if stored {
+				before := kerneltest.Snapshot(t, f)
 				_, err := submitLens(t, f, id, lease, record, func(kernel.State, kernel.Receipt) error { return errors.New("crash before receipt") })
-				if err == nil {
-					t.Fatal("fault did not fire")
+				if err == nil || before != kerneltest.Snapshot(t, f) {
+					t.Fatal("failed validation changed the store or did not fire")
 				}
+				// A validation refusal is write-free. Seed a raw stored-record crash.
+				data, err := json.Marshal(record)
+				f.Must(err)
+				f.Must(f.Store.WriteMetadata(id, kernel.Metadata(kernel.KeyRecord, string(data))))
 				// The interrupted write is not the repair's output. Force repair to rebuild it.
 				round := tallyRound(t, f, gate)
 				round.Lenses = []kernel.SlotLens{{Slot: "R1", Lens: "stale"}}

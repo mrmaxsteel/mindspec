@@ -1265,7 +1265,7 @@ func TestS134Audit_ExactCount(t *testing.T) {
 func TestS134E2E_ProtectedSnapshotComputedRefs(t *testing.T) {
 	t.Parallel()
 	f := kerneltest.Enrolled(t, kerneltest.WithFake(kernel.NativeIDs))
-	f.Fake.Records["foreign-note"] = kernel.Record{ID: "foreign-note", Title: "foreign", Type: "task", Status: "open", Parent: f.Epic}
+	f.Seed(kernel.Record{ID: "foreign-note", Title: "foreign", Type: "task", Status: "open", Parent: f.Epic})
 	e := &kernelE2E{t: t, f: f}
 	before := e.protectedSnapshot()
 	branch, err := workspace.BeadBranch(f.Items[0])

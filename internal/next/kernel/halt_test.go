@@ -28,7 +28,7 @@ func haltFixture(t *testing.T) (*kerneltest.Fixture, string) {
 func seedHalt(t *testing.T, f *kerneltest.Fixture, d string) {
 	t.Helper()
 	answer := kernel.DecisionAnswer{Option: "halt", At: kernel.Now().UTC()}
-	f.Must(f.Store.WriteMetadata(d, map[string]any{kernel.KeyAnswer: answer, kernel.KeyClose: kernel.Receipt{Kind: "passed", Answer: &answer}}))
+	f.Must(f.Store.WriteMetadata(d, map[string]any{kernel.KeyPending: nil, kernel.KeyAnswer: answer, kernel.KeyClose: kernel.Receipt{Kind: "passed", Answer: &answer}}))
 }
 func assertHaltWrites(t *testing.T, before, after kernel.State, answerID string) {
 	t.Helper()

@@ -340,6 +340,13 @@ func Submit(state State, options SubmitOptions) (Output, error) {
 		output = OutputForPass(result, committed, true)
 		return nil
 	})
+	if err == nil {
+		fresh, e := refreshActorState(state)
+		err = e
+		if err == nil {
+			output.Revision = revision(fresh)
+		}
+	}
 	return output, pathFailure(err, "", "mindspec next-action")
 }
 

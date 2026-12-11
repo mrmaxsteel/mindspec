@@ -45,7 +45,7 @@ func ResolveScope(store *Store, cwd, spec, target string) (string, error) {
 			seen[id] = true
 			r, err := store.ReadKey(id)
 			if err != nil {
-				return "", err
+				return "", termsafe.NewWrappedFailure(err, "cannot read target "+termsafe.Escape(id), "rerun with --spec <id> and an existing target")
 			}
 			if r.Type == "epic" {
 				slug, err := phase.ResolveSpec(phase.EpicInfo{ID: r.ID, Title: r.Title, Metadata: r.Metadata})

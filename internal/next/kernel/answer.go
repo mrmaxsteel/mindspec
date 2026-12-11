@@ -13,5 +13,12 @@ func Answer(state State, decision, option string) (Output, error) {
 		output, err = answerLocked(s, decision, option)
 		return err
 	})
+	if err == nil {
+		fresh, e := refreshActorState(state)
+		err = e
+		if err == nil {
+			output.Revision = revision(fresh)
+		}
+	}
 	return output, pathFailure(err, "", "mindspec next-action")
 }

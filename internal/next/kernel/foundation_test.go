@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -226,7 +227,7 @@ func TestS134Store_CAS(t *testing.T) {
 func TestS134State_EnrolledAndForeign(t *testing.T) {
 	for _, native := range []bool{false, true} {
 		f := kerneltest.Enrolled(t, kerneltest.WithFake(native))
-		f.Fake.Records["foreign-abc"] = kernel.Record{ID: "foreign-abc", Parent: f.Epic, Type: "task", Status: "open"}
+		f.Seed(kernel.Record{ID: "foreign-abc", Parent: f.Epic, Type: "task", Status: "open"})
 		s := f.State()
 		if !s.Enrolled || s.MarkerMissing || !reflect.DeepEqual(s.Items, f.Items) || len(s.Gates) != 4 || len(s.Links) != 3 || !reflect.DeepEqual(s.Foreign, []string{"foreign-abc"}) {
 			t.Fatalf("bad state %+v", s)
@@ -349,7 +350,7 @@ var fixedTime = time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC)
 
 func TestS134State_ForeignAnswerCannotHalt(t *testing.T) {
 	f := kerneltest.Enrolled(t, kerneltest.WithFake(false))
-	f.Fake.Records["foreign-abc"] = kernel.Record{ID: "foreign-abc", Parent: f.Epic, Status: "closed", Type: "decision", Metadata: kernel.Metadata(kernel.KeyClose, kernel.Receipt{Kind: "passed", Answer: &kernel.DecisionAnswer{Option: "halt", At: fixedTime}})}
+	f.Seed(kernel.Record{ID: "foreign-abc", Parent: f.Epic, Status: "closed", Type: "decision", Metadata: kernel.Metadata(kernel.KeyClose, kernel.Receipt{Kind: "passed", Answer: &kernel.DecisionAnswer{Option: "halt", At: fixedTime}})})
 	if f.State().Halted() {
 		t.Fatal("foreign answer halted the spec")
 	}
@@ -394,8 +395,8 @@ func TestS134State_PreKernelForeignWitness(t *testing.T) {
 			if s.Enrolled {
 				t.Error("foreign kernel-shaped bead enrolled a pre-kernel spec")
 			}
-			if !reflect.DeepEqual(s.Collisions, []string{key}) {
-				t.Errorf("foreign identity not reported as a collision: %v", s.Collisions)
+			if len(s.Collisions) != 0 || slices.Contains(s.Foreign, key) {
+				t.Errorf("unlabelled identity was visible: collisions=%v foreign=%v", s.Collisions, s.Foreign)
 			}
 			if _, err := kernel.NextAction(s, false); !errors.Is(err, kernel.ErrPreKernel) {
 				t.Errorf("wrong refusal: %v", err)
@@ -433,7 +434,7 @@ func TestS134State_DuplicateKeyRecovery(t *testing.T) {
 	f := kerneltest.Enrolled(t, kerneltest.WithFake(false))
 	key := f.Items[0] + ".impl.a1"
 	f.Create(key, f.Items[0])
-	f.Fake.Records[key] = kernel.Record{ID: key, Parent: f.Items[0], Type: "bug", Status: "open"}
+	f.Seed(kernel.Record{ID: key, Parent: f.Items[0], Type: "bug", Status: "open"})
 	_, err := kernel.ReadState(f.Store, f.SpecID, f.SpecDir)
 	if err == nil || !strings.Contains(err.Error(), "id-collision: "+key) || !strings.Contains(err.Error(), "remove that bead with bd") {
 		t.Fatalf("collision recovery lacks identity or action: %v", err)
@@ -471,7 +472,7 @@ func TestS134State_WitnessNeedsSubtreeAndTuple(t *testing.T) {
 				if tc.parent {
 					parent = f.Epic
 				}
-				f.Fake.Records[id] = kernel.Record{ID: id, Parent: parent, Type: "step", Status: "open", Metadata: metadata}
+				f.Seed(kernel.Record{ID: id, Parent: parent, Type: "step", Status: "open", Metadata: metadata})
 				s := f.State()
 				want := tc.parent && tc.tuple && !tc.mismatch
 				if s.Enrolled != want {

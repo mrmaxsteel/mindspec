@@ -18,9 +18,10 @@ import (
 	"github.com/spf13/cobra"
 )
 
-func nextKernelFixture(t *testing.T) (*kerneltest.Fixture, string) {
+func nextKernelFixture(t *testing.T, options ...kerneltest.Option) (*kerneltest.Fixture, string) {
 	t.Helper()
-	f, step := actorCmdFixture(t)
+	f, step := actorCmdFixture(t, options...)
+	actorCmdGit(t, f, "symbolic-ref", "HEAD", "refs/heads/spec/"+f.SpecID)
 	withTestChdir(t, f.Root)
 	rebindWrite(t, f.Root, ".gitignore", ".mindspec/phase.lock\n")
 	rebindWrite(t, f.Root, ".beads/config.yaml", "types.custom: gate,step\n")
@@ -113,11 +114,7 @@ func TestS134Next_HaltAndActiveSelection(t *testing.T) {
 	if kerneltest.Snapshot(t, halted) != before {
 		t.Fatal("halted next wrote")
 	}
-	active, step := nextKernelFixture(t)
-	active.SpecID = "003-z"
-	record := active.Fake.Records[active.Epic]
-	record.Metadata["spec_id"] = active.SpecID
-	active.Fake.Records[active.Epic] = record
+	active, step := nextKernelFixture(t, kerneltest.WithSpec("003-z"))
 	nextKernelStatesFn = func(string, string) ([]kernel.State, error) {
 		return []kernel.State{halted.State(), active.State()}, nil
 	}

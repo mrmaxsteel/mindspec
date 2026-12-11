@@ -27,9 +27,9 @@ func actorCmdGit(t *testing.T, f *kerneltest.Fixture, args ...string) string {
 	}
 	return strings.TrimSpace(string(data))
 }
-func actorCmdFixture(t *testing.T) (*kerneltest.Fixture, string) {
+func actorCmdFixture(t *testing.T, options ...kerneltest.Option) (*kerneltest.Fixture, string) {
 	t.Helper()
-	f := kerneltest.Enrolled(t, kerneltest.WithFake(false))
+	f := kerneltest.Enrolled(t, append(options, kerneltest.WithFake(false))...)
 	actorCmdGit(t, f, "branch", "spec/"+f.SpecID)
 	actorCmdGit(t, f, "branch", "bead/"+f.Items[0])
 	id := f.Items[0] + ".impl.a1"
@@ -191,7 +191,7 @@ func TestS134SubmitCmd_ImplementAndHalt(t *testing.T) {
 				t.Fatalf("halt receipt/close missing: %+v", row)
 			}
 		}
-		out, code := actorCmdRun(t, f, bin, "panel", "create", f.Items[0])
+		out, code := actorCmdRun(t, f, bin, "panel", "create", f.Items[0], "--spec", f.SpecID)
 		panelWant := fmt.Sprintf("spec is halted by %s\nrecovery: mindspec next-action\n", d)
 		if code == 0 || !strings.Contains(out, panelWant) || strings.Count(out, "recovery:") != 1 || strings.Contains(out, `\n`) || strings.Contains(out, "correct the panel arguments") {
 			t.Fatalf("halted panel recovery: %d %s", code, out)

@@ -374,3 +374,33 @@ func TestS135DependencyShapes(t *testing.T) {
 		t.Fatalf("changed dependency accepted: %v", err)
 	}
 }
+
+func TestS135CommandIndex(t *testing.T) {
+	f := kerneltest.Enrolled(t, kerneltest.WithFake(false))
+	f.State()
+	calls := len(f.Fake.Calls)
+	_, err := f.Store.ReadKey(f.Epic)
+	f.Must(err)
+	if len(f.Fake.Calls) != calls {
+		t.Fatal("keyed lookup read outside the command index")
+	}
+	staged, err := f.Store.Stage()
+	f.Must(err)
+	f.Must(staged.WriteMetadata(f.Epic, map[string]any{"index-test": true}))
+	row, err := staged.ReadKey(f.Epic)
+	f.Must(err)
+	if row.Metadata["index-test"] != true {
+		t.Fatal("staged keyed lookup lost an own write")
+	}
+	row, err = f.Store.ReadKey(f.Epic)
+	f.Must(err)
+	if row.Metadata["index-test"] != nil {
+		t.Fatal("staging changed the source index")
+	}
+	f.Must(staged.Commit())
+	row, err = f.Store.ReadKey(f.Epic)
+	f.Must(err)
+	if row.Metadata["index-test"] != true {
+		t.Fatal("committed keyed lookup lost an own write")
+	}
+}

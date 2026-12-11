@@ -77,6 +77,7 @@ func nextActionFixture(t *testing.T) *kerneltest.Fixture {
 }
 func nextActionSave(t *testing.T, f *kerneltest.Fixture) {
 	t.Helper()
+	f.Store.ResetIndex()
 	rows, err := f.Store.All()
 	f.Must(err)
 	data, err := json.Marshal(rows)

@@ -228,7 +228,6 @@ func TestS134Judge_RePanelValidationAndScope(t *testing.T) {
 				f.Must(f.Store.WriteReceipt(gate, kernel.Receipt{Kind: "passed"}))
 			}
 			before := kerneltest.Snapshot(t, f)
-			gateBefore := actorRecord(t, f, gate)
 			_, err := kernel.Submit(f.State(), kernel.SubmitOptions{Step: id, Lease: lease.Token, Record: artifact})
 			assertSubmitRefusal(t, err, "", "mindspec next-action")
 			if err == nil || actorRecord(t, f, id).Status != "in_progress" {
@@ -240,31 +239,11 @@ func TestS134Judge_RePanelValidationAndScope(t *testing.T) {
 				}
 			}
 			after := kerneltest.Snapshot(t, f)
-			if bad == "bad-receipt" {
-				// The first pass repairs the invalid gate close even when submit refuses.
-				retry := actorRecord(t, f, gate+".a2")
-				want := gateBefore
-				want.ID, want.Status = retry.ID, "open"
-				delete(want.Metadata, kernel.KeyClose)
-				want.Metadata[kernel.KeyID] = gate + ".a2"
-				want.Metadata[kernel.KeyFrom] = gate
-				tuple, _, err := gateBefore.Tuple()
-				f.Must(err)
-				tuple.Attempt = 2
-				want.Metadata[kernel.KeyTuple] = tuple
-				wantData, err := json.Marshal(want)
-				f.Must(err)
-				retryData, err := json.Marshal(retry)
-				f.Must(err)
-				if !jsonEqual(want, retry) {
-					t.Fatalf("invalid close retry: %s, want %s", retryData, wantData)
-				}
-				after = judgeSnapshotWithoutRetry(t, after, retry.ID)
-			} else if r, _ := f.Store.Lookup(gate + ".a2"); r != nil {
-				t.Fatal("invalid judgement made successor")
+			if r, _ := f.Store.Lookup(gate + ".a2"); r != nil {
+				t.Fatal("refused judgement made a successor")
 			}
 			if before != after {
-				t.Fatal("invalid judgement changed state beyond the gate close retry")
+				t.Fatal("invalid judgement changed the store")
 			}
 			judgeCount(t, f, gate, 1)
 		})

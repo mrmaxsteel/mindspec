@@ -75,6 +75,13 @@ func NextAction(state State, apply bool) (Output, error) {
 		state.Store = staged
 		if err = run(); err == nil {
 			err = staged.Commit()
+			if err == nil {
+				fresh, e := ReadState(staged.stage.source, state.SpecID, state.SpecDir)
+				err = e
+				if err == nil {
+					out.Revision = revision(fresh)
+				}
+			}
 		}
 		return out, actionError(state, err)
 	}

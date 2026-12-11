@@ -252,7 +252,7 @@ type kernelPanelProtected struct {
 
 func kernelPanelForeign(t *testing.T, f *kerneltest.Fixture) kernelPanelProtected {
 	t.Helper()
-	f.Fake.Records["foreign-note"] = kernel.Record{ID: "foreign-note", Parent: f.Epic, Type: "task", Status: "open", Title: "note", Metadata: map[string]any{"foreign": true}}
+	f.Seed(kernel.Record{ID: "foreign-note", Parent: f.Epic, Type: "task", Status: "open", Title: "note", Metadata: map[string]any{"foreign": true}})
 	f.Fake.Records["foreign-bug"] = kernel.Record{ID: "foreign-bug", Type: "bug", Status: "open", Title: "bug", Metadata: map[string]any{"foreign": true}}
 	r := f.Fake.Records[f.Items[1]]
 	r.Dependencies = append(r.Dependencies, kernel.Dependency{ID: "foreign-bug", Type: "blocks"})
@@ -407,7 +407,7 @@ func TestS134PanelCreate_CollisionHaltAndOpenSlot(t *testing.T) {
 			switch mode {
 			case "collision":
 				id := gate + ".r1.R1"
-				f.Fake.Records[id] = kernel.Record{ID: id, Type: "bug", Status: "open", Title: "foreign"}
+				f.Seed(kernel.Record{ID: id, Type: "bug", Status: "open", Title: "foreign"})
 			case "halt":
 				d := kerneltest.OpenDecision(f, gate, "reject", 1, "fix", "halt")
 				kerneltest.Answer(f, d, "halt")
@@ -964,7 +964,7 @@ func TestS134PanelCreate_CommandResolvesEnrolledGate(t *testing.T) {
 	f, gate, head := kernelPanelFixture(t)
 	kernelPanelAuthorise(f, gate, head, 1, 2)
 	store := actorCmdStore(t, f)
-	out, code := actorCmdRun(t, f, bin, "panel", "create", "1")
+	out, code := actorCmdRun(t, f, bin, "panel", "create", "1", "--spec", f.SpecID)
 	if code != 0 {
 		t.Fatalf("create command: %d %s", code, out)
 	}
@@ -976,7 +976,7 @@ func TestS134PanelCreate_CommandResolvesEnrolledGate(t *testing.T) {
 	}
 	before, e := os.ReadFile(store)
 	f.Must(e)
-	out, code = actorCmdRun(t, f, bin, "panel", "create", "1")
+	out, code = actorCmdRun(t, f, bin, "panel", "create", "1", "--spec", f.SpecID)
 	after, e := os.ReadFile(store)
 	f.Must(e)
 	if code == 0 || !strings.Contains(out, "not authorized") || !bytes.Equal(before, after) {

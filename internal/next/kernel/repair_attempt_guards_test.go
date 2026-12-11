@@ -2,6 +2,7 @@ package kernel_test
 
 import (
 	"crypto/sha256"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
@@ -48,6 +49,7 @@ func TestS134Submit_RepairEventAfterChecks(t *testing.T) {
 			changeActorMetadata(t, f, id, "closed")
 			o.Step, o.Repair, o.Reason = id, true, "recover"
 			before := actorRecord(t, f, id)
+			snapshot := kerneltest.Snapshot(t, f)
 			restore := func() {}
 			if kind != "slot" {
 				restore = kernel.ReplaceCloseWriteHookForTest(kind, func(kernel.State, kernel.Record, kernel.Receipt) ([]kernel.Write, error) {
@@ -59,7 +61,7 @@ func TestS134Submit_RepairEventAfterChecks(t *testing.T) {
 			if err == nil {
 				t.Fatal("failed check accepted")
 			}
-			if !reflect.DeepEqual(before, actorRecord(t, f, id)) {
+			if !reflect.DeepEqual(before, actorRecord(t, f, id)) || snapshot != kerneltest.Snapshot(t, f) {
 				t.Fatal("failed repair changed the step or takes history")
 			}
 			o.BeforeClose = nil
@@ -90,7 +92,7 @@ func TestS134Submit_RepairEventCASRetry(t *testing.T) {
 	_, err := kernel.Submit(f.State(), kernel.SubmitOptions{Step: id, Repair: true, Reason: "recover", BeforeClose: func(s kernel.State, _ kernel.Receipt) error {
 		calls++
 		if calls == 1 {
-			return s.Store.SetStatusIf(id, "open", "closed")
+			return kernel.ErrCASMismatch
 		}
 		return nil
 	}})
@@ -257,8 +259,32 @@ func TestS134Submit_LateLeaseAndReceiptTogether(t *testing.T) {
 		t.Fatal("failed receipt left a receipt")
 	}
 	delete(after.Metadata, kernel.KeyRecord)
+	pending, ok := after.Metadata[kernel.KeyPending].(map[string]any)
+	if !ok || pending["primary"] != id || pending["identity"] == "" || len(pending["writes"].([]any)) == 0 {
+		t.Fatal("failed receipt lost its bound continuation")
+	}
+	if after.Status != "closed" {
+		t.Fatal("receipt failure did not leave a resumable close")
+	}
+	before.Status = "closed"
+	before.Metadata[kernel.KeyPending] = after.Metadata[kernel.KeyPending]
 	if !reflect.DeepEqual(before, after) {
 		t.Fatal("failed receipt left a superseded lease")
+	}
+	opts := kernel.SubmitOptions{Step: id, Lease: first.Token, Artifact: "verdict.json"}
+	_, err = kernel.Submit(f.State(), opts)
+	f.Must(err)
+	receipt := actorReceipt(t, f, id)
+	ended, _, err := kernel.Decode[kernel.LeaseRecord](actorRecord(t, f, id).Metadata, kernel.KeyLease)
+	f.Must(err)
+	if receipt.Generation != first.Lease.Generation || receipt.SupersededGeneration != ended.Generation || ended.Ended != "superseded" {
+		t.Fatal("retry lost the late lease or receipt")
+	}
+	snapshot := kerneltest.Snapshot(t, f)
+	_, err = kernel.Submit(f.State(), opts)
+	f.Must(err)
+	if snapshot != kerneltest.Snapshot(t, f) {
+		t.Fatal("receipt retry changed the store")
 	}
 }
 
@@ -268,5 +294,9 @@ func hasReceiptMetadata(t *testing.T, arg string) bool {
 	if err != nil {
 		t.Fatal(err)
 	}
-	return strings.Contains(string(data), `"mindspec_close"`)
+	var metadata map[string]any
+	if err := json.Unmarshal(data, &metadata); err != nil {
+		t.Fatal(err)
+	}
+	return metadata[kernel.KeyClose] != nil
 }

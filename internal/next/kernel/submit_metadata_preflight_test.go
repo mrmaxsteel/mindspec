@@ -3,6 +3,7 @@ package kernel_test
 import (
 	"encoding/json"
 	"errors"
+	"maps"
 	"reflect"
 	"strings"
 	"testing"
@@ -84,7 +85,7 @@ func TestS134Submit_LateLeaseFinalMetadataBound(t *testing.T) {
 	first := leaseActor(t, f, id, kernel.LeaseDeps{})
 	second, err := kernel.Lease(f.State(), kernel.LeaseOptions{Step: id, Take: true, Reason: "replace"}, kernel.LeaseDeps{})
 	f.Must(err)
-	projected := actorRecord(t, f, id).Metadata
+	projected := maps.Clone(actorRecord(t, f, id).Metadata)
 	at := f.State().At.UTC()
 	projected[kernel.KeyClose] = kernel.Receipt{Kind: "passed", RecordSHA256: digest(data), Generation: 1, SupersededGeneration: 2, At: at.Format("2006-01-02T15:04:05.999999999Z07:00")}
 	projected[kernel.KeyClosing] = kernel.Closing{Generation: 1, RecordSHA256: digest(data), At: at}
@@ -160,7 +161,7 @@ func TestS134Submit_HaltFinalMetadataBound(t *testing.T) {
 	f, _, _ := actorFixture(t)
 	id := kerneltest.OpenDecision(f, f.Items[0]+".review", "reject", 1, "halt")
 	answer := kernel.DecisionAnswer{Option: "halt", At: f.State().At}
-	projected := actorRecord(t, f, id).Metadata
+	projected := maps.Clone(actorRecord(t, f, id).Metadata)
 	projected[kernel.KeyAnswer] = answer
 	projected[kernel.KeyClose] = kernel.Receipt{Kind: "passed", Answer: &answer}
 	projected["pad"] = ""
@@ -175,9 +176,10 @@ func TestS134Submit_HaltFinalMetadataBound(t *testing.T) {
 	assertMetadataSizeRefusal(t, err)
 	f.Must(f.Store.WriteMetadata(id, map[string]any{"pad": pad}))
 	before := actorRecord(t, f, id)
+	snapshot := kerneltest.Snapshot(t, f)
 	_, err = kernel.Submit(f.State(), kernel.SubmitOptions{Step: id, Answer: "halt"})
 	assertMetadataSizeRefusal(t, err)
-	if !reflect.DeepEqual(before, actorRecord(t, f, id)) {
+	if !reflect.DeepEqual(before, actorRecord(t, f, id)) || snapshot != kerneltest.Snapshot(t, f) {
 		t.Fatal("oversized halt receipt stored an answer or changed the step")
 	}
 }

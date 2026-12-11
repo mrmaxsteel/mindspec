@@ -13,6 +13,9 @@ import (
 
 func TestS134VerbStub_PreKernelNoWrites(t *testing.T) {
 	f := kerneltest.PreKernelSpec(t)
+	if out, err := f.Command("git", "branch", "spec/"+f.SpecID); err != nil {
+		t.Fatalf("spec branch: %v %s", err, out)
+	}
 	bin := buildMindspecBinary(t)
 	for _, args := range [][]string{{"next-action", "y"}, {"lease", f.Items[0]}, {"submit", f.Items[0], "--lease", "token", "--commit", "HEAD"}, {"lease", f.Items[0] + ".impl.a1"}, {"submit", f.Items[0] + ".impl.a1", "--lease", "token", "--commit", "HEAD"}} {
 		before := kerneltest.Snapshot(t, f)

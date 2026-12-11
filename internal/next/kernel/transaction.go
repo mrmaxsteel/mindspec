@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"sort"
 
 	"github.com/mrmaxsteel/mindspec/internal/phase"
@@ -110,6 +111,7 @@ func (s *Store) Stage() (*Store, error) {
 		return nil, err
 	}
 	copy := *s
+	copy.keyed = maps.Clone(s.keyed)
 	copy.index = nil
 	if err := json.Unmarshal(data, &copy.index); err != nil {
 		return nil, err
@@ -254,6 +256,13 @@ func (s *Store) Commit() error {
 	p := s.stage
 	if p.prepareErr != nil {
 		return p.prepareErr
+	}
+	hasPrimaryReceipt := false
+	for _, w := range p.writes {
+		hasPrimaryReceipt = hasPrimaryReceipt || (w.Key == p.lastReceipt && w.Receipt)
+	}
+	if !hasPrimaryReceipt {
+		p.identity = ""
 	}
 	plan := pendingSubmission{Identity: p.identity, Primary: p.lastReceipt}
 	initial := map[string]any{}

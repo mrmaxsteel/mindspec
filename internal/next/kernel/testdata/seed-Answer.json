@@ -5,9 +5,11 @@
   "issue_type": "decision",
   "status": "closed",
   "labels": [
-    "mindspec"
+    "mindspec",
+    "spec:001-x"
   ],
   "metadata": {
+    "mindspec_pending_submit": null,
     "mindspec_key": "test-1.1.review.decide.reject.r1",
     "mindspec_tuple": {
       "epic": "test-1",

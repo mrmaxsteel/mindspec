@@ -894,12 +894,12 @@ func TestS134Submit_HaltRetryFinishesPass(t *testing.T) {
 		return kernel.Changes{Writes: []kernel.Write{{Kind: "close", ID: id, Receipt: &kernel.Receipt{Kind: "halted", HaltAnswer: d}}}}, nil
 	}))
 	kerneltest.WithRules(t, reg)
+	before := kerneltest.Snapshot(t, f)
 	_, err := kernel.Answer(f.State(), d, "halt")
-	if err == nil || actorRecord(t, f, d).Status != "closed" || actorRecord(t, f, id).Status == "closed" {
-		t.Fatal("did not leave interrupted halt")
+	if err == nil || actorRecord(t, f, d).Status == "closed" || actorRecord(t, f, id).Status == "closed" || before != kerneltest.Snapshot(t, f) {
+		t.Fatal("failed halt validation changed the store")
 	}
 	fail = false
-	retry = true
 	out, err := kernel.Answer(f.State(), d, "halt")
 	f.Must(err)
 	if count != 2 || out.Status != "halted" || actorRecord(t, f, id).Status != "closed" || actorReceipt(t, f, id).Kind != "halted" {

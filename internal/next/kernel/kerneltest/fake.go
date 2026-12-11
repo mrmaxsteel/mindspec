@@ -152,6 +152,13 @@ func (f *FakeBD) Run(args ...string) ([]byte, error) {
 		if labels := value("--labels"); labels != "" {
 			r.Labels = strings.Split(labels, ",")
 		}
+		if !slices.Contains(args, "--no-inherit-labels") {
+			for _, label := range f.Records[r.Parent].Labels {
+				if !slices.Contains(r.Labels, label) {
+					r.Labels = append(r.Labels, label)
+				}
+			}
+		}
 		f.Records[id] = r
 		return json.Marshal(r)
 	case "update":
@@ -191,7 +198,7 @@ func (f *FakeBD) Run(args ...string) ([]byte, error) {
 			if err != nil {
 				return nil, err
 			}
-			r.Metadata = map[string]any{}
+			r.Metadata = maps.Clone(r.Metadata)
 			if err := json.Unmarshal(data, &r.Metadata); err != nil {
 				return nil, err
 			}

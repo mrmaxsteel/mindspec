@@ -372,7 +372,11 @@ func TestS134Submit_ClosingPin(t *testing.T) {
 				opts.Record = recordFile(t, body)
 			}
 			if strings.HasPrefix(mode, "bad-") || strings.HasPrefix(mode, "oversized-") {
+				before := kerneltest.Snapshot(t, f)
 				_, err := kernel.Submit(f.State(), opts)
+				if before != kerneltest.Snapshot(t, f) {
+					t.Fatal("bad submission changed the store")
+				}
 				if err == nil {
 					t.Fatal("bad submit accepted")
 				}
@@ -385,25 +389,36 @@ func TestS134Submit_ClosingPin(t *testing.T) {
 				return
 			}
 			crash := errors.New("killed after close hook")
-			opts.BeforeClose = func(kernel.State, kernel.Receipt) error { return crash }
+			var pin kernel.Closing
+			opts.BeforeClose = func(s kernel.State, _ kernel.Receipt) error {
+				row, err := s.Store.Lookup(id)
+				f.Must(err)
+				pin, _, err = kernel.Decode[kernel.Closing](row.Metadata, kernel.KeyClosing)
+				f.Must(err)
+				return crash
+			}
+			beforeRefusal := kerneltest.Snapshot(t, f)
 			_, err := kernel.Submit(f.State(), opts)
 			if !errors.Is(err, crash) {
 				t.Fatalf("crash fixture: %v", err)
 			}
-			pin, has, err := kernel.Decode[kernel.Closing](actorRecord(t, f, id).Metadata, kernel.KeyClosing)
-			f.Must(err)
-			if !has || pin.At != fixedTime || pin.RecordSHA256 != digest(data) || hookWrites != 1 {
+			if beforeRefusal != kerneltest.Snapshot(t, f) {
+				t.Fatal("failed validation changed the store")
+			}
+			if pin.At != fixedTime || pin.RecordSHA256 != digest(data) || hookWrites != 0 {
 				t.Fatalf("pin=%+v hook writes=%d", pin, hookWrites)
 			}
 			if _, has, _ := kernel.Decode[kernel.Receipt](actorRecord(t, f, id).Metadata, kernel.KeyClose); has {
 				t.Fatal("kill wrote receipt")
 			}
+			// Model a crash after the pin and record writes, after validation passed.
+			f.Must(f.Store.WriteMetadata(id, map[string]any{kernel.KeyClosing: pin, kernel.KeyRecord: data}))
 			opts.BeforeClose = nil
 			kerneltest.SetClock(t, fixedTime.Add(time.Minute))
 			if strings.HasPrefix(mode, "receipted-") || mode == "matching-rerun" {
 				_, err = kernel.Submit(f.State(), opts)
 				f.Must(err)
-				if hookWrites != 2 {
+				if hookWrites != 1 {
 					t.Fatalf("matching rerun did not rerun hook: %d", hookWrites)
 				}
 				receipt := actorReceipt(t, f, id)
@@ -446,7 +461,7 @@ func TestS134Submit_ClosingPin(t *testing.T) {
 				if !jsonEqual(before.Metadata[kernel.KeyClose], after.Metadata[kernel.KeyClose]) {
 					t.Fatal("receipt changed")
 				}
-				if hookWrites != 2 || submitSnapshot != kerneltest.Snapshot(t, f) {
+				if hookWrites != 1 || submitSnapshot != kerneltest.Snapshot(t, f) {
 					t.Fatal("receipted refusal made a close write")
 				}
 				_, err = kernel.Pass(kernel.DefaultRegistry, f.State(), true)
@@ -456,17 +471,14 @@ func TestS134Submit_ClosingPin(t *testing.T) {
 				}
 				return
 			}
-			if !strings.Contains(err.Error(), "mindspec_closing") || current.Conflict == nil || !current.At.Equal(pin.At) {
-				t.Fatalf("missing immutable conflict: %+v %v", current, err)
-			}
-			delete(before.Metadata, kernel.KeyClosing)
-			delete(after.Metadata, kernel.KeyClosing)
-			if !jsonEqual(before, after) {
-				t.Fatal("conflict wrote outside mindspec_closing")
+			if !strings.Contains(err.Error(), "mindspec_closing") || !jsonEqual(current, pin) || submitSnapshot != kerneltest.Snapshot(t, f) || !jsonEqual(before, after) {
+				t.Fatalf("closing refusal changed the pin or store: %+v %v", current, err)
 			}
 			if _, ok := after.Metadata[kernel.KeyClose]; ok {
 				t.Fatal("conflict wrote a receipt")
 			}
+			pin.Conflict = &kernel.ClosingIdentity{Generation: pin.Generation + 1, RecordSHA256: "different"}
+			f.Must(f.Store.WriteMetadata(id, kernel.Metadata(kernel.KeyClosing, pin)))
 			snapshot := kerneltest.Snapshot(t, f)
 			opts.Record = path
 			_, err = kernel.Submit(f.State(), opts)
@@ -511,17 +523,23 @@ func TestS134Submit_RoundSubjectAfterCommit(t *testing.T) {
 
 func TestS134Submit_ClosingConflictBeforeReceipt(t *testing.T) {
 	f, id, lease, data := recordFixture(t, "verify")
-	_, err := kernel.Submit(f.State(), kernel.SubmitOptions{Step: id, Lease: lease.Token, Record: recordFile(t, data), BeforeClose: func(_ kernel.State, _ kernel.Receipt) error {
-		pin, has, err := kernel.Decode[kernel.Closing](actorRecord(t, f, id).Metadata, kernel.KeyClosing)
+	before := kerneltest.Snapshot(t, f)
+	_, err := kernel.Submit(f.State(), kernel.SubmitOptions{Step: id, Lease: lease.Token, Record: recordFile(t, data), BeforeClose: func(s kernel.State, _ kernel.Receipt) error {
+		row, err := s.Store.Lookup(id)
+		f.Must(err)
+		pin, has, err := kernel.Decode[kernel.Closing](row.Metadata, kernel.KeyClosing)
 		f.Must(err)
 		if !has {
 			t.Fatal("missing closing pin before receipt")
 		}
 		pin.Conflict = &kernel.ClosingIdentity{Generation: 2, RecordSHA256: "different"}
-		return f.Store.WriteMetadata(id, kernel.Metadata(kernel.KeyClosing, pin))
+		return s.Store.WriteMetadata(id, kernel.Metadata(kernel.KeyClosing, pin))
 	}})
 	if err == nil || !strings.Contains(err.Error(), "mindspec_closing") {
 		t.Fatalf("closing conflict was not reread: %v", err)
+	}
+	if before != kerneltest.Snapshot(t, f) {
+		t.Fatal("closing conflict changed the store")
 	}
 	if _, has := actorRecord(t, f, id).Metadata[kernel.KeyClose]; has {
 		t.Fatal("conflict gained a receipt")

@@ -123,8 +123,10 @@ func enrolFixture(t *testing.T) *kerneltest.Fixture {
 }
 func enrolApprove(f *kerneltest.Fixture) (*PlanResult, error) {
 	result, err := ApprovePlan(f.Root, f.SpecID, "operator", &executor.MockExecutor{})
-	f.Store.Spec = f.SpecID
-	f.Store.ResetIndex()
+	if f.Store != nil {
+		f.Store.Spec = f.SpecID
+		f.Store.ResetIndex()
+	}
 	return result, err
 }
 func enrolIDs(t *testing.T, f *kerneltest.Fixture) []string {
@@ -645,6 +647,10 @@ func TestS134Enrol_PanelWitnessBeforeRunRefusesCycle(t *testing.T) {
 
 func TestS134Enrol_RawFinalCollisionBeforeWrite(t *testing.T) {
 	f := enrolFixture(t)
+	f.Epic = s135ApproveSpec(t, f, &executor.MockExecutor{})
+	enrolWrite(t, filepath.Join(f.SpecDir, "spec.md"), "---\nstatus: Approved\n---\n# Example\n")
+	f.Store = kernel.NewStore(f.Root, f.Epic, f.Fake.Run)
+	f.Store.Spec = f.SpecID
 	_, err := f.Fake.Run("create", "--title", "foreign", "--type", "task", "--parent", f.Epic, "--id", f.Epic+".final", "--json")
 	f.Must(err)
 	for range 2 {
@@ -734,6 +740,10 @@ func TestS134Enrol_PanelWitnessChainCycleNoLinkWrite(t *testing.T) {
 
 func TestS134Enrol_RawReviewCollisionBeforeWrite(t *testing.T) {
 	f := enrolFixture(t)
+	f.Epic = s135ApproveSpec(t, f, &executor.MockExecutor{})
+	enrolWrite(t, filepath.Join(f.SpecDir, "spec.md"), "---\nstatus: Approved\n---\n# Example\n")
+	f.Store = kernel.NewStore(f.Root, f.Epic, f.Fake.Run)
+	f.Store.Spec = f.SpecID
 	enrolKill(t, f, "creates")
 	ids := enrolIDs(t, f)
 	_, err := f.Fake.Run("create", "--title", "foreign", "--type", "task", "--parent", ids[0], "--id", ids[0]+".review", "--json")

@@ -207,7 +207,7 @@ func TestS134JudgeCmd_RepanelCreateSlots(t *testing.T) {
 			var authorized kernel.Output
 			f.Must(json.Unmarshal([]byte(raw), &authorized))
 			judgeCmdDraftLens(t, f, bin, store, authorized)
-			raw, code = actorCmdRun(t, f, bin, "panel", "create", target)
+			raw, code = actorCmdRun(t, f, bin, "panel", "create", target, "--spec", f.SpecID)
 			if code != 0 {
 				t.Fatalf("create re-panel: %d %s", code, raw)
 			}

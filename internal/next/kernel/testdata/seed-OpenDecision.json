@@ -5,7 +5,8 @@
   "issue_type": "decision",
   "status": "open",
   "labels": [
-    "mindspec"
+    "mindspec",
+    "spec:001-x"
   ],
   "metadata": {
     "mindspec_key": "test-1.1.review.decide.reject.r1",
