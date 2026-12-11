@@ -121,7 +121,11 @@ func Submit(state State, options SubmitOptions) (Output, error) {
 			slot := tuple.Kind == "review-slot"
 			stored := recordKind(tuple.Kind) || slot
 			if slot && options.Artifact != "" {
-				if record, err = slotRecord(s, tuple, options.Artifact); err != nil {
+				read := slotRecord
+				if options.Repair {
+					read = slotRepairRecord
+				}
+				if record, err = read(s, tuple, options.Artifact); err != nil {
 					return err
 				}
 			}
@@ -141,7 +145,7 @@ func Submit(state State, options SubmitOptions) (Output, error) {
 						if err != nil {
 							return err
 						}
-						if record, err = slotRecord(s, tuple, path); err != nil {
+						if record, err = slotRepairRecord(s, tuple, path); err != nil {
 							return err
 						}
 					}

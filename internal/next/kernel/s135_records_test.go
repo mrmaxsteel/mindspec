@@ -205,3 +205,56 @@ func TestS135NormaliseGrowth(t *testing.T) {
 	_, err = kernel.Submit(f.State(), kernel.SubmitOptions{Step: id, Lease: lease.Token, Artifact: file})
 	f.Must(err)
 }
+
+func TestS135RepairStoredGrowth(t *testing.T) {
+	for _, artifact := range []string{"implicit", "explicit", "attempt-alias"} {
+		t.Run(artifact, func(t *testing.T) {
+			f, id, _, subject := slotRecordFixture(t)
+			v := paneltest.Verdict("REQUEST_CHANGES")
+			v.Model, v.ReviewedSHA = "test-model", subject
+			v.Rationale = strings.Repeat("/tmp/ ", 70000)
+			raw := paneltest.Bytes(t, v)
+			stored, _, err := panel.NormaliseVerdict(raw, nil)
+			f.Must(err)
+			if len(raw) >= panel.MaxVerdictBytes || len(stored) <= panel.MaxVerdictBytes {
+				t.Fatal("fixture does not cross the incoming limit")
+			}
+			path, err := kernel.SlotVerdictPath(f.State(), id)
+			f.Must(err)
+			file := filepath.Join(f.Root, path)
+			f.Must(os.MkdirAll(filepath.Dir(file), 0755))
+			f.Must(os.WriteFile(file, stored, 0600))
+			f.Must(f.Store.SetStatusIf(id, "in_progress", "closed"))
+			if artifact == "attempt-alias" {
+				incoming := attemptVerdict(t, f, "R1", string(stored))
+				f.Must(os.Rename(incoming, incoming+".incoming"))
+				f.Must(os.Symlink(file, incoming))
+				_, err = kernel.Submit(f.State(), kernel.SubmitOptions{Step: id, Repair: true, Reason: "recover raw close", Artifact: incoming})
+				if err == nil || !strings.Contains(err.Error(), "verdict file is larger than") {
+					t.Fatalf("attempt file bypassed incoming limit: %v", err)
+				}
+				if _, has := actorRecord(t, f, id).Metadata[kernel.KeyRecord]; has {
+					t.Fatal("oversize attempt wrote a record")
+				}
+				return
+			}
+			useDefaultRules(t)
+			out := reduce(t, f, false)
+			if !hasRepairRun(out, id) {
+				t.Fatal("stored panel verdict did not offer repair")
+			}
+			o := kernel.SubmitOptions{Step: id, Repair: true, Reason: "recover raw close"}
+			if artifact == "explicit" {
+				o.Artifact = file
+			}
+			_, err = kernel.Submit(f.State(), o)
+			f.Must(err)
+			row, receipt := actorRecord(t, f, id), actorReceipt(t, f, id)
+			got, err := kernel.ReceiptBytes(row, receipt)
+			f.Must(err)
+			if !bytes.Equal(got, stored) || !receipt.Repaired || row.Status != "closed" {
+				t.Fatal("repair changed or did not receipt the stored verdict")
+			}
+		})
+	}
+}

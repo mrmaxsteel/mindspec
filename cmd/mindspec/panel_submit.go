@@ -219,8 +219,9 @@ func runPanelSubmit(cmd *cobra.Command, args []string) error {
 	}
 	target := panel.SubmitTarget{Dir: reg.Dir, Spec: spec, Panel: slug, Slot: slot, Round: round, File: file, SlotDir: layout.Dir}
 	target.Warn = func(warning string) { fmt.Fprintln(cmd.ErrOrStderr(), "warning: "+warning) }
+	submitVerdict := panel.Submit
 	submit := func() error {
-		_, err := panel.Submit(target, data, func(p panel.Panel, roster panel.RosterSlot) (panel.SubmitResolution, error) {
+		_, err := submitVerdict(target, data, func(p panel.Panel, roster panel.RosterSlot) (panel.SubmitResolution, error) {
 			cfg, err := config.Load(root)
 			if err != nil {
 				return panel.SubmitResolution{}, err
@@ -275,6 +276,7 @@ func runPanelSubmit(cmd *cobra.Command, args []string) error {
 				return e
 			}
 			data = stored
+			submitVerdict = panel.SubmitStored
 			return submit()
 		}})
 	} else {

@@ -24,7 +24,7 @@ func capVerdictText(text string, limit int) string {
 }
 
 // NormaliseVerdict returns the stored verdict and warnings. It validates the
-// payload, redacts each string before any cap, and resolves short commit ids.
+// payload, redacts prose before any cap, and resolves short commit ids.
 // resolveSHA must return a unique full commit id. It is called only for short ids.
 func NormaliseVerdict(data []byte, resolveSHA func(string) (string, error)) ([]byte, []string, error) {
 	MarkDispositionEvent("normalise")
@@ -32,30 +32,44 @@ func NormaliseVerdict(data []byte, resolveSHA func(string) (string, error)) ([]b
 	if err != nil {
 		return nil, nil, err
 	}
+	return normaliseVerdict(data, v, resolveSHA)
+}
+
+func normaliseVerdict(data []byte, v VerdictV2, resolveSHA func(string) (string, error)) ([]byte, []string, error) {
 	raw, err := decodeVerdictObject(data)
 	if err != nil {
 		return nil, nil, err
 	}
 	changed := false
-	var redact func(any) any
-	redact = func(value any) any {
-		switch x := value.(type) {
-		case string:
-			safe := RedactFindingPaths(x)
-			changed = changed || safe != x
-			return safe
-		case map[string]any:
-			for k, child := range x {
-				x[k] = redact(child)
-			}
-		case []any:
-			for i, child := range x {
-				x[i] = redact(child)
-			}
+	m := raw.(map[string]any)
+	redact := func(object map[string]any, key string) {
+		if text, ok := object[key].(string); ok {
+			safe := RedactFindingPaths(text)
+			changed = changed || safe != text
+			object[key] = safe
 		}
-		return value
 	}
-	m := redact(raw).(map[string]any)
+	// Identifiers keep their schema-checked values, including artifact paths.
+	for _, key := range []string{"rationale", "void_reason"} {
+		redact(m, key)
+	}
+	if findings, ok := m["findings"].([]any); ok {
+		for i, entry := range findings {
+			text := entry.(string)
+			safe := RedactFindingPaths(text)
+			changed = changed || safe != text
+			findings[i] = safe
+		}
+	}
+	for _, entry := range m["concrete_changes_required"].([]any) {
+		redact(entry.(map[string]any), "text")
+	}
+	for _, entry := range m["commands_run"].([]any) {
+		command := entry.(map[string]any)
+		redact(command, "cmd")
+		redact(command, "tail")
+	}
+
 	if len(v.ReviewedSHA) < 40 {
 		if resolveSHA == nil {
 			return nil, nil, verdictError("/reviewed_sha", "a short commit id needs a repository resolver")

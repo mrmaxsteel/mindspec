@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"encoding/json"
 	"os"
 	"path/filepath"
@@ -11,6 +12,7 @@ import (
 	"github.com/mrmaxsteel/mindspec/internal/next/kernel"
 	"github.com/mrmaxsteel/mindspec/internal/next/kernel/kerneltest"
 	"github.com/mrmaxsteel/mindspec/internal/panel"
+	"github.com/mrmaxsteel/mindspec/internal/panel/paneltest"
 )
 
 func TestS135PanelSchemaDropRule(t *testing.T) {
@@ -80,7 +82,7 @@ func TestS135RosterFocusFromLens(t *testing.T) {
 	kernelPanelAuthorise(f, gate, head, 1, 3)
 	round, _, err := kernel.Decode[kernel.GateRound](f.State().Records[gate].Metadata, kernel.KeyRound)
 	f.Must(err)
-	lens := kernel.LensRecord{Step: round.Lens, Lenses: []kernel.SlotLens{{Slot: "R1", Lens: "check the first branch"}, {Slot: "R2", Lens: "check the second branch"}}}
+	lens := kernel.LensRecord{Step: round.Lens, Lenses: []kernel.SlotLens{{Slot: "R1", Lens: "check the first branch"}, {Slot: "R2", Lens: "check the second branch"}, {Slot: "R3", Lens: "must not become adversarial focus"}}}
 	kerneltest.Lens(f, gate, lens)
 	// The newest attempt is not the attempt this round names.
 	other := lens
@@ -111,5 +113,61 @@ func TestS135RosterFocusFromLens(t *testing.T) {
 		if slot.Focus == "" || slot.Focus != want[slot.Slot] {
 			t.Fatalf("%s focus %q does not match the named lens record", slot.Slot, slot.Focus)
 		}
+	}
+}
+
+func TestS135SubmitStoredGrowth(t *testing.T) {
+	for _, route := range []string{"submit", "panel-submit"} {
+		t.Run(route, func(t *testing.T) {
+			f, gate, head := kernelPanelFixture(t)
+			kernelPanelAuthorise(f, gate, head, 1, 2)
+			out, err := kernelPanelCreate(t, f, "1")
+			kernelPanelRequire(t, out, err)
+			id := gate + ".r1.R1"
+			lease, err := kernel.Lease(f.State(), kernel.LeaseOptions{Step: id}, kernel.LeaseDeps{})
+			f.Must(err)
+			v := paneltest.Verdict("REQUEST_CHANGES")
+			v.Slot, v.Round, v.ReviewedSHA, v.Model = "R1", 1, head, "test-model"
+			v.ConcreteChangesRequired = []panel.ChangeRequired{{Text: "fix the failure", Basis: "traced"}}
+			v.Rationale = strings.Repeat("/tmp/ ", 70000)
+			raw := paneltest.Bytes(t, v)
+			_, err = panel.ParseVerdictV2(raw)
+			f.Must(err)
+			want, _, err := panel.NormaliseVerdict(raw, nil)
+			f.Must(err)
+			if len(raw) >= panel.MaxVerdictBytes || len(want) <= panel.MaxVerdictBytes {
+				t.Fatal("fixture does not cross the incoming limit")
+			}
+			dir := filepath.Join(f.SpecDir, "reviews", "1")
+			file := filepath.Join(dir, "incoming.json")
+			f.Must(os.WriteFile(file, raw, 0600))
+			if route == "submit" {
+				old := submitCommandStateFn
+				submitCommandStateFn = func(_, _ string) (kernel.State, error) { return f.State(), nil }
+				t.Cleanup(func() { submitCommandStateFn = old })
+				out, err = kernelPanelRun(t, submitCmd, id, "--artifact", file, "--lease", lease.Token)
+			} else {
+				out, err = kernelPanelRun(t, panelSubmitCmd, "1", "--spec", f.SpecID, "--slot", "R1", "--round", "1", "--file", file, "--lease", lease.Token)
+			}
+			kernelPanelRequire(t, out, err)
+			row := f.State().Records[id]
+			receipt, has, err := kernel.Decode[kernel.Receipt](row.Metadata, kernel.KeyClose)
+			f.Must(err)
+			if row.Status != "closed" || !has {
+				t.Fatal("submit did not close and receipt the slot")
+			}
+			stored, err := kernel.ReceiptBytes(row, receipt)
+			f.Must(err)
+			published, err := os.ReadFile(filepath.Join(dir, "R1-round-1.json"))
+			f.Must(err)
+			if !bytes.Equal(stored, want) || !bytes.Equal(published, stored) {
+				t.Fatal("publish changed the normalised receipt bytes")
+			}
+			got, err := panel.ParseStoredVerdictV2(stored)
+			f.Must(err)
+			if got.Rationale != panel.RedactFindingPaths(v.Rationale) {
+				t.Fatal("submit shortened blocking text")
+			}
+		})
 	}
 }

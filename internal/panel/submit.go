@@ -66,6 +66,16 @@ func checkSubmitModel(model, expected string) error {
 // Submit validates before the disposition lock. Under the lock it compares
 // the exact source bytes, then writes the prepared records and verdict.
 func Submit(target SubmitTarget, data []byte, resolve SubmitResolver) (SubmissionRecord, error) {
+	return submit(target, data, resolve, false)
+}
+
+// SubmitStored publishes a validated kernel record. It checks the stored schema
+// and limit, preserves the bytes, and runs the same target and model checks.
+func SubmitStored(target SubmitTarget, data []byte, resolve SubmitResolver) (SubmissionRecord, error) {
+	return submit(target, data, resolve, true)
+}
+
+func submit(target SubmitTarget, data []byte, resolve SubmitResolver, isStored bool) (SubmissionRecord, error) {
 	var selected SubmissionRecord
 	hookCalled := false
 	for retry := 0; retry < 16; retry++ {
@@ -138,7 +148,11 @@ func Submit(target SubmitTarget, data []byte, resolve SubmitResolver) (Submissio
 			if round.Round != target.Round || round.VerdictSchema != 2 {
 				return submitRefusal("round does not accept submissions", newRound)
 			}
-			v, err := ParseVerdictV2(data)
+			parse := ParseVerdictV2
+			if isStored {
+				parse = ParseStoredVerdictV2
+			}
+			v, err := parse(data)
 			if err != nil {
 				return err
 			}
@@ -162,9 +176,13 @@ func Submit(target SubmitTarget, data []byte, resolve SubmitResolver) (Submissio
 			if err := checkSubmitModel(v.Model, effective.Model); err != nil {
 				return err
 			}
-			data, warnings, err := NormaliseVerdict(data, effective.ResolveSHA)
-			if err != nil {
-				return err
+			prepared := data
+			var warnings []string
+			if !isStored {
+				prepared, warnings, err = NormaliseVerdict(data, effective.ResolveSHA)
+				if err != nil {
+					return err
+				}
 			}
 			for _, warning := range warnings {
 				if target.Warn != nil {
@@ -173,6 +191,7 @@ func Submit(target SubmitTarget, data []byte, resolve SubmitResolver) (Submissio
 					fmt.Fprintln(os.Stderr, "warning: "+warning)
 				}
 			}
+			data := prepared
 			v, err = ParseStoredVerdictV2(data)
 			if err != nil {
 				return err

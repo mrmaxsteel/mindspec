@@ -432,6 +432,14 @@ func TestS135NormaliseGrowth(t *testing.T) {
 			if err != nil {
 				t.Fatalf("stored verdict does not parse: %v", err)
 			}
+			again, _, err := normaliseVerdict(stored, got, nil)
+			if err != nil || !bytes.Equal(again, stored) {
+				t.Fatalf("stored normalisation changed bytes: %v", err)
+			}
+			published, err := SubmitStored(target, stored, resolve)
+			if err != nil || published.FileSHA256 != receipt.FileSHA256 {
+				t.Fatalf("stored retry changed the receipt: %v", err)
+			}
 			if got.Rationale != RedactFindingPaths(v.Rationale) || len(got.ConcreteChangesRequired) != len(v.ConcreteChangesRequired) {
 				t.Fatal("blocking text was shortened")
 			}
@@ -448,5 +456,38 @@ func TestS135NormaliseGrowth(t *testing.T) {
 				t.Fatal("oversize incoming payload was accepted")
 			}
 		})
+	}
+}
+
+func TestS135ArtifactPathUnchanged(t *testing.T) {
+	target, data, resolve := submitFixture(t)
+	v, err := ParseVerdictV2(data)
+	if err != nil {
+		t.Fatal(err)
+	}
+	v.Verdict = "REQUEST_CHANGES"
+	v.Rationale = "inspect /tmp/source"
+	v.ConcreteChangesRequired = []ChangeRequired{{Text: "fix /tmp/evidence", Basis: "traced", ArtifactPath: "internal/tmp/x.go"}}
+	raw := mustMarshal(t, v)
+	stored, _, err := NormaliseVerdict(raw, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := ParseStoredVerdictV2(stored)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.ConcreteChangesRequired[0].ArtifactPath != v.ConcreteChangesRequired[0].ArtifactPath {
+		t.Fatal("normalise changed the artifact path")
+	}
+	if got.Rationale != "inspect <path>" || got.ConcreteChangesRequired[0].Text != "fix <path>" {
+		t.Fatal("prose was not redacted")
+	}
+	again, _, err := NormaliseVerdict(stored, nil)
+	if err != nil || !bytes.Equal(again, stored) {
+		t.Fatalf("normalisation is not idempotent: %v", err)
+	}
+	if _, err := Submit(target, raw, resolve); err != nil {
+		t.Fatal(err)
 	}
 }

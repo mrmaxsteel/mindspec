@@ -21,6 +21,27 @@ import (
 // registered panel directory. When the gate has no registered panel, a file
 // in a worktree of this repository is accepted. The read writes nothing.
 func slotRecord(s State, t Tuple, name string) (string, error) {
+	return readSlotRecord(s, t, name, false)
+}
+
+// slotRepairRecord reads a registered record as stored bytes. An attempt file
+// remains incoming evidence and keeps the incoming parser and limit.
+func slotRepairRecord(s State, t Tuple, name string) (string, error) {
+	path, err := slotVerdictPath(s, t)
+	if err == nil {
+		supplied, e1 := checkSuppliedPath(s.Root, name, slotRecovery(s, t))
+		registered, e2 := checkSuppliedPath(s.Root, path, slotRecovery(s, t))
+		if e1 == nil && e2 == nil {
+			parent, err := filepath.EvalSymlinks(filepath.Dir(supplied.clean))
+			if err == nil && filepath.Join(parent, filepath.Base(supplied.clean)) == registered.resolved {
+				return readSlotRecord(s, t, name, true)
+			}
+		}
+	}
+	return slotRecord(s, t, name)
+}
+
+func readSlotRecord(s State, t Tuple, name string, storedRecord bool) (string, error) {
 	checked, err := checkSuppliedPath(s.Root, name, slotRecovery(s, t))
 	if err != nil {
 		return "", pathFailure(err, "verdict file is not readable: ", slotRecovery(s, t))
@@ -38,9 +59,19 @@ func slotRecord(s State, t Tuple, name string) (string, error) {
 		return "", pathFailure(err, "verdict file is not readable: ", slotRecovery(s, t))
 	}
 	defer f.Close()
-	data, err := io.ReadAll(io.LimitReader(f, panel.MaxVerdictBytes+1))
+	limit := panel.MaxVerdictBytes
+	if storedRecord {
+		limit = panel.MaxStoredVerdictBytes
+	}
+	data, err := io.ReadAll(io.LimitReader(f, int64(limit)+1))
 	if err != nil {
 		return "", pathFailure(err, "verdict file is not readable: ", slotRecovery(s, t))
+	}
+	if storedRecord {
+		if _, err := panel.ParseStoredVerdictV2(data); err != nil {
+			return "", err
+		}
+		return string(data), nil
 	}
 	if len(data) > panel.MaxVerdictBytes {
 		return "", termsafe.NewFailure(fmt.Sprintf("verdict file is larger than %d bytes", panel.MaxVerdictBytes), "make the verdict shorter than "+strconv.Itoa(panel.MaxVerdictBytes)+" bytes (put long evidence in a file and name its path), then run the same submit command again")

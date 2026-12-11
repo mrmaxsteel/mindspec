@@ -1276,7 +1276,11 @@ exit `+fmt.Sprint(exit))
 						if exit != 0 {
 							via = "recover"
 						}
-						if subs["R1"].Seq != 1 || subs["R1"].Via != via || subs["R1"].FileSHA256 != panellaunch.Hash(raw) {
+						stored, _, err := panel.NormaliseVerdict(raw, nil)
+						if err != nil {
+							t.Fatal(err)
+						}
+						if subs["R1"].Seq != 1 || subs["R1"].Via != via || subs["R1"].FileSHA256 != panellaunch.Hash(stored) {
 							t.Fatalf("wrong boundary submission: %+v", subs["R1"])
 						}
 					}
