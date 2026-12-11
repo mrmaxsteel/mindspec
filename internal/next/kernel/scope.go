@@ -110,3 +110,93 @@ func NoEpicFailure(store *Store) error {
 	}
 	return termsafe.NewFailure(fmt.Sprintf("no epic found for spec %s", store.Spec), recovery)
 }
+
+// EnrolmentWitness applies the kernel rule without requiring a spec label.
+func EnrolmentWitness(epic Record, rows []Record, dir string) (bool, error) {
+	w := kernelid.Witnesses{Epic: epic.ID}
+	_, w.RunPresent = epic.Metadata[KeyRun]
+	subtree := Subtree(rows, epic.ID)
+	for _, r := range rows {
+		key := r.Key()
+		tuple, parseErr := kernelid.Parse(key)
+		have, ok, tupleErr := r.Tuple()
+		if subtree[r.ID] && parseErr == nil && tuple.Epic == epic.ID && tupleErr == nil && ok && have == tuple {
+			w.Keys = append(w.Keys, key)
+		}
+	}
+	var err error
+	if dir != "" {
+		w.Orchestrated, err = kernelid.PanelOrchestrated(dir)
+	}
+	enrolled, _ := kernelid.Enrolled(w)
+	return enrolled, err
+}
+
+// checkScopeEnrollment checks witnesses outside a label-scoped legacy read.
+func (store *Store) checkScopeEnrollment() error {
+	probe := NewStore(store.Root, store.Epic, store.Run)
+	rows, err := probe.Discover()
+	if err != nil {
+		return err
+	}
+	if store.Epic != "" {
+		epic, err := store.ReadKey(store.Epic)
+		if err != nil {
+			return err
+		}
+		rows = append(rows, *epic)
+	}
+	for _, r := range rows {
+		if r.Type != "epic" {
+			continue
+		}
+		id, err := phase.ResolveSpec(phase.EpicInfo{ID: r.ID, Title: r.Title, Metadata: r.Metadata})
+		if err != nil || id != store.Spec {
+			continue
+		}
+		dir, err := workspace.SpecDir(store.Root, id)
+		if err != nil {
+			return err
+		}
+		enrolled, err := EnrolmentWitness(r, rows, dir)
+		if err != nil {
+			return err
+		}
+		if enrolled {
+			for _, prior := range store.index {
+				if prior.ID == r.ID {
+					if scoped, err := EnrolmentWitness(prior, store.index, dir); err != nil || scoped {
+						return err
+					}
+				}
+			}
+			if store.keyed == nil {
+				store.keyed = map[string]*Record{}
+			}
+			store.keyed[r.ID] = &r
+			return NoEpicFailure(store)
+		}
+	}
+	return nil
+}
+
+// needsClosedWitnesses checks whether an epic can still have closed witnesses.
+func (store *Store) needsClosedWitnesses(rows []Record) (bool, error) {
+	for _, r := range rows {
+		if r.Type != "epic" || r.Status == "closed" {
+			continue
+		}
+		dir := ""
+		if id, err := phase.ResolveSpec(phase.EpicInfo{ID: r.ID, Title: r.Title, Metadata: r.Metadata}); err == nil {
+			var err error
+			dir, err = workspace.SpecDir(store.Root, id)
+			if err != nil {
+				return false, err
+			}
+		}
+		if enrolled, err := EnrolmentWitness(r, rows, dir); err != nil || !enrolled {
+			return !enrolled, err
+		}
+	}
+	return false, nil
+}

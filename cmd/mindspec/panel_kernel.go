@@ -97,16 +97,13 @@ func readPanelKernelState(root, spec string) (*kernel.State, error) {
 		}
 		return nil, nil
 	}
-	states, unselected, err := probeKernelStates(root, spec, "")
+	states, _, err := probeKernelStates(root, spec, "")
 	if err != nil {
 		var failure *termsafe.Failure
 		if errors.As(err, &failure) {
 			return nil, err
 		}
 		return nil, panelStoreFailure(err)
-	}
-	if unselected && len(states) > 0 {
-		return nil, termsafe.NewFailure("select a spec outside a spec worktree", "rerun with --spec <id>")
 	}
 
 	if len(states) == 0 {
@@ -220,7 +217,7 @@ func panelCreateKernelGate(root, slug, spec, target, item string) string {
 	for _, dir := range dirs {
 		if slug == filepath.Base(dir) {
 			s, err := panelKernelStateFn(root, slug)
-			if err == nil && s != nil && s.Enrolled && s.SpecID == slug {
+			if err != nil || s != nil && s.Enrolled && s.SpecID == slug {
 				return "final_review"
 			}
 		}
@@ -253,6 +250,9 @@ func tryKernelPanelCreate(cmd *cobra.Command, slug, spec, kind string) (bool, er
 		target, _ := cmd.Flags().GetString("target")
 		item, _ := cmd.Flags().GetString("bead")
 		kind = panelCreateKernelGate(root, slug, spec, target, item)
+		if kind == "final_review" && spec == "" {
+			spec = slug
+		}
 		if kind == "" {
 			return false, nil
 		}

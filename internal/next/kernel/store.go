@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"reflect"
+	"slices"
 	"strings"
 
 	"github.com/mrmaxsteel/mindspec/internal/bead"
@@ -131,13 +132,66 @@ func (s *Store) All() ([]Record, error) {
 	if err = json.Unmarshal(out, &records); err != nil {
 		return nil, fmt.Errorf("read store: %w", err)
 	}
-	s.index, s.loaded = records, true
+	s.index = records
 	if s.keyed == nil {
 		s.keyed = map[string]*Record{}
 	}
+	found, witnessed := false, false
 	for _, r := range records {
 		copy := r
 		s.keyed[r.ID] = &copy
+		if r.Type == "epic" {
+			id, err := phase.ResolveSpec(phase.EpicInfo{ID: r.ID, Title: r.Title, Metadata: r.Metadata})
+			if err != nil {
+				return nil, err
+			}
+			if id == s.Spec && (s.Epic == "" || r.ID == s.Epic) {
+				found = true
+				witnessed, _ = EnrolmentWitness(r, records, "")
+			}
+		}
+	}
+	if !found || !witnessed {
+		if err := s.checkScopeEnrollment(); err != nil {
+			return nil, err
+		}
+	}
+	s.loaded = true
+	return s.index, nil
+}
+
+// Discover reads closed records only when non-closed witnesses cannot decide enrolment.
+func (s *Store) Discover() ([]Record, error) {
+	statuses := []string{}
+	for _, status := range append(bead.AllStatuses(s.Root), "deferred") {
+		if status != "closed" && !slices.Contains(statuses, status) {
+			statuses = append(statuses, status)
+		}
+	}
+	out, err := s.Run("list", "--status", strings.Join(statuses, ","), "--json", "-n", "0")
+	if err != nil {
+		return nil, err
+	}
+	var rows []Record
+	if err = json.Unmarshal(out, &rows); err != nil {
+		return nil, err
+	}
+	if needed, err := s.needsClosedWitnesses(rows); err != nil {
+		return nil, err
+	} else if needed {
+		out, err := s.Run("list", "--status", "closed", "--json", "-n", "0")
+		if err != nil {
+			return nil, err
+		}
+		var closed []Record
+		if err := json.Unmarshal(out, &closed); err != nil {
+			return nil, err
+		}
+		rows = append(rows, closed...)
+	}
+	s.index, s.loaded = nil, true
+	for _, r := range rows {
+		s.Remember(r)
 	}
 	return s.index, nil
 }

@@ -1,7 +1,6 @@
 package main
 
 import (
-	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
@@ -37,7 +36,7 @@ func targetArgument(targets []string) string {
 	return ""
 }
 
-// probeKernelStates reads open epics once when no spec or target is selected.
+// probeKernelStates uses one discovery snapshot for all non-closed epics.
 func probeKernelStates(root, spec, target string) ([]kernel.State, bool, error) {
 	store := kernel.NewStore(root, "", nil)
 	cwd, err := os.Getwd()
@@ -48,79 +47,68 @@ func probeKernelStates(root, spec, target string) ([]kernel.State, bool, error) 
 	if err != nil && strings.HasPrefix(err.Error(), "target has no spec epic\n") {
 		return nil, false, nil
 	}
-	if target != "" && errors.Is(err, phase.ErrNoSpecID) && store.Epic != "" {
-		epic, readErr := store.ReadKey(store.Epic)
-		if readErr != nil {
-			return nil, false, readErr
-		}
-		if _, enrolled := epic.Metadata[kernel.KeyRun]; !enrolled {
-			return nil, false, nil
-		}
-	}
 	discovery := err != nil && target == "" && strings.Contains(err.Error(), "select a spec outside a spec worktree")
-	var rows []kernel.Record
-	switch {
-	case discovery:
-		out, e := store.Run("list", "--type", "epic", "--status", "open,in_progress", "--json", "-n", "0")
-		if e != nil {
-			return nil, true, e
-		}
-		if e = json.Unmarshal(out, &rows); e != nil {
-			return nil, true, e
-		}
-	case err != nil:
+	if err != nil && !discovery && !errors.Is(err, phase.ErrNoSpecID) {
 		return nil, false, err
-	case target != "":
+	}
+	var rows []kernel.Record
+	if discovery || err != nil {
+		rows, err = store.Discover()
+	} else {
+		rows, err = store.All()
+	}
+	if err != nil {
+		return nil, discovery, err
+	}
+	if store.Spec == "" && store.Epic != "" {
 		epic, e := store.ReadKey(store.Epic)
 		if e != nil {
 			return nil, false, e
 		}
-		if _, enrolled := epic.Metadata[kernel.KeyRun]; !enrolled {
-			return nil, false, nil
-		}
-		rows = []kernel.Record{*epic}
-	default:
-		rows, err = store.All()
-		if err != nil {
-			return nil, false, err
-		}
+		rows = append(rows, *epic)
 	}
 	var states []kernel.State
 	for _, r := range rows {
-		if r.Type != "epic" {
+		if r.Type != "epic" || discovery && r.Status == "closed" || store.Epic != "" && r.ID != store.Epic {
 			continue
-		}
-		if discovery {
-			if _, enrolled := r.Metadata[kernel.KeyRun]; !enrolled || r.Status == "closed" {
-				continue
-			}
 		}
 		id, e := phase.ResolveSpec(phase.EpicInfo{ID: r.ID, Title: r.Title, Metadata: r.Metadata})
 		if e != nil {
-			if discovery || target != "" {
-				return nil, discovery, e
+			enrolled, _ := kernel.EnrolmentWitness(r, rows, "")
+			if !enrolled {
+				continue
 			}
-			continue
+			return nil, discovery, e
 		}
 		if spec != "" && id != spec {
 			continue
-		}
-		if discovery {
-			store = kernel.NewStore(root, r.ID, nil)
-			store.Remember(r)
 		}
 		dir, e := workspace.SpecDir(root, id)
 		if e != nil {
 			return nil, discovery, e
 		}
-		store.Epic = r.ID
-		state, e := kernel.ReadState(store, id, dir)
+		if discovery {
+			enrolled, e := kernel.EnrolmentWitness(r, rows, dir)
+			if e != nil {
+				return nil, true, e
+			}
+			if enrolled {
+				states = append(states, kernel.State{Enrolled: true})
+			}
+			continue
+		}
+		candidate := *store
+		candidate.Epic = r.ID
+		state, e := kernel.ReadState(&candidate, id, dir)
 		if e != nil {
 			return nil, discovery, e
 		}
 		if state.Enrolled {
 			states = append(states, state)
 		}
+	}
+	if discovery && len(states) > 0 {
+		return nil, true, termsafe.NewFailure("select a spec outside a spec worktree", "rerun with --spec <id>")
 	}
 	return states, discovery, nil
 }
