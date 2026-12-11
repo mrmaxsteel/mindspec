@@ -26,6 +26,7 @@ type SubmitTarget struct {
 	Attempt     int
 	Reason      string
 	AfterAppend func() error // crash-injection seam, after append and before rename
+	Check       func() error // runs under the panel lock; must not acquire it again
 }
 type SubmitResolution struct {
 	Family       string
@@ -94,6 +95,11 @@ func Submit(target SubmitTarget, data []byte, resolve SubmitResolver) (Submissio
 		if err != nil {
 			return err
 		}
+		if target.Check != nil {
+			if err := target.Check(); err != nil {
+				return err
+			}
+		}
 		var round RoundRecord
 		for _, line := range lines {
 			var r RoundRecord
@@ -138,7 +144,7 @@ func Submit(target SubmitTarget, data []byte, resolve SubmitResolver) (Submissio
 			return submitRefusal("invalid submission source", "select direct, launch or recover as the submission source")
 		}
 		if via == "direct" && effective.RunnerKind == "process" {
-			return submitRefusal("process slot requires mindspec panel launch or mindspec panel recover", "mindspec panel launch or mindspec panel recover")
+			return submitRefusal("process slot requires mindspec panel launch", "mindspec panel launch")
 		}
 		latest, err := LatestSubmissions(target.Dir, target.Round)
 		if err != nil {

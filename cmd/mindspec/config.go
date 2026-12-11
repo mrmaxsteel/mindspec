@@ -225,6 +225,9 @@ func renderConfig(cfg *config.Config) (string, error) {
 		if r.Output != "" {
 			fmt.Fprintf(&b, "      output: %s\n", escapeConfigValue(r.Output))
 		}
+		if r.ToolAttach != "" {
+			fmt.Fprintf(&b, "      tool_attach: %s\n", escapeConfigValue(r.ToolAttach))
+		}
 		if r.TimeoutMinutes != nil {
 			fmt.Fprintf(&b, "      timeout_minutes: %d\n", *r.TimeoutMinutes)
 		}

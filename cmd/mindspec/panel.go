@@ -36,6 +36,13 @@ import (
 var panelCmd = &cobra.Command{
 	Use:   "panel",
 	Short: "Manage review panels (create, verify, tally, refute, defer, rebind, abandon)",
+	Args:  cobra.ArbitraryArgs,
+	RunE: func(cmd *cobra.Command, args []string) error {
+		if len(args) == 0 {
+			return cmd.Help()
+		}
+		return termsafe.NewFailure(fmt.Sprintf("unknown command %q for panel", args[0]), "run mindspec panel --help")
+	},
 }
 
 // revParseForPanelFn resolves ref's commit SHA in root — the seam `panel

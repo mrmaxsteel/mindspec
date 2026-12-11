@@ -135,7 +135,8 @@ var nonMutatingAllowlist = map[string]string{
 	"mindspec setup":       "adds required project configuration; no lifecycle-phase state",
 
 	"mindspec panel launch":   "runs a reviewer and records its verdict; no lifecycle-phase state",
-	"mindspec panel recover":  "records a verdict from saved reviewer output; no lifecycle-phase state",
+	"mindspec tool-server":    "records tool submissions; no lifecycle-phase state",
+	"mindspec panel":          "prints panel help or an unknown-command error; never mutates",
 	"mindspec config resolve": "read-only: previews resolved panel slots and their config sources",
 	"mindspec panel rebind":   "panel bookkeeping: refreshes the reviewed SHA and digest with an audit entry; no lifecycle phase mutation",
 	"mindspec panel defer":    "records a panel deferral and disposition; no lifecycle phase mutation",

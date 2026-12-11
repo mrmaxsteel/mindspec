@@ -48,12 +48,7 @@ func unavailablePriorItems(reason string) PriorItemsResult {
 
 // RenderProcessOutput is shared by the read-only prompt and the launcher.
 func RenderProcessOutput(output, nonce, verdictPath string) string {
-	if output == "file" {
-		return "Write the verdict JSON to " + termsafe.Escape(verdictPath) + ".\n"
-	}
-	return "Print exactly one verdict JSON object on stdout between these marker lines:\n" +
-		"MINDSPEC-VERDICT-BEGIN " + termsafe.Escape(nonce) + "\n" +
-		"MINDSPEC-VERDICT-END " + termsafe.Escape(nonce) + "\n"
+	return "Call the " + SubmitTool + " tool with the verdict JSON in payload. Fix validation errors and retry in this session.\n"
 }
 
 func promptShellQuote(s string) string { return "'" + strings.ReplaceAll(s, "'", "'\"'\"'") + "'" }

@@ -203,7 +203,7 @@ func readSlotStatuses(res *Result, runtime map[string]SlotRuntime, now time.Time
 						if rt.TimeoutMinutes != nil && now.Sub(when) > time.Duration(*rt.TimeoutMinutes)*time.Minute {
 							s.Status = "launch_failed"
 						}
-					case "quota_wall", "launch_failed", "malformed":
+					case "quota_wall", "launch_failed", "malformed", "no_result":
 						s.Status = e.Status
 					}
 				}

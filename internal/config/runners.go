@@ -18,6 +18,7 @@ type Runner struct {
 	Argv           []string `yaml:"argv,omitempty" json:"argv,omitempty"`
 	Prompt         string   `yaml:"prompt,omitempty" json:"prompt,omitempty"`
 	Output         string   `yaml:"output,omitempty" json:"output,omitempty"`
+	ToolAttach     string   `yaml:"tool_attach,omitempty" json:"tool_attach,omitempty"`
 	QuotaSignals   []string `yaml:"quota_signals,omitempty" json:"quota_signals,omitempty"`
 	OnQuota        string   `yaml:"on_quota,omitempty" json:"on_quota,omitempty"`
 	Probe          []string `yaml:"probe,omitempty" json:"probe,omitempty"`
@@ -28,11 +29,21 @@ type Runner struct {
 func (r *Runner) UnmarshalYAML(n *yaml.Node) error {
 	type plain Runner
 	var value plain
-	if err := n.Decode(&value); err != nil {
+	// Output is retired. Accept its YAML value without imposing a type.
+	copy := *n
+	copy.Content = nil
+	for i := 0; i+1 < len(n.Content); i += 2 {
+		if n.Content[i].Value == "output" {
+			value.Output = n.Content[i+1].Value
+			continue
+		}
+		copy.Content = append(copy.Content, n.Content[i], n.Content[i+1])
+	}
+	if err := copy.Decode(&value); err != nil {
 		return err
 	}
 	value.present = map[string]bool{}
-	allowed := map[string]bool{"family": true, "kind": true, "argv": true, "prompt": true, "output": true, "quota_signals": true, "on_quota": true, "probe": true, "timeout_minutes": true}
+	allowed := map[string]bool{"family": true, "kind": true, "argv": true, "prompt": true, "output": true, "tool_attach": true, "quota_signals": true, "on_quota": true, "probe": true, "timeout_minutes": true}
 	if n.Kind != yaml.MappingNode {
 		return termsafe.NewFailure("runner must be a mapping", "set family and kind on each panel.runners entry")
 	}
@@ -125,14 +136,20 @@ func validatePanelConfig(c *Config) error {
 		fail := func(msg string) error {
 			return termsafe.NewFailure(fmt.Sprintf("runner %q: %s", r.Family, msg), "fix the entry in panel.runners")
 		}
+		if r.present["output"] || r.Output != "" {
+			c.Warnings = append(c.Warnings, fmt.Sprintf("runner %q: output is ignored", r.Family))
+		}
+		if r.ToolAttach != "" && r.ToolAttach != ProcessToolAttach() {
+			return fail("tool_attach must be " + ProcessToolAttach())
+		}
 		switch r.Kind {
 		case "harness":
-			for _, key := range []string{"argv", "prompt", "output", "quota_signals", "on_quota", "probe"} {
+			for _, key := range []string{"argv", "prompt", "tool_attach", "quota_signals", "on_quota", "probe"} {
 				if r.present[key] {
 					return fail("a harness runner cannot set " + key)
 				}
 			}
-			if len(r.Argv) > 0 || r.Prompt != "" || r.Output != "" || len(r.QuotaSignals) > 0 || r.OnQuota != "" || len(r.Probe) > 0 {
+			if len(r.Argv) > 0 || r.Prompt != "" || r.ToolAttach != "" || len(r.QuotaSignals) > 0 || r.OnQuota != "" || len(r.Probe) > 0 {
 				return fail("a harness runner can set only timeout_minutes")
 			}
 		case "process":
@@ -142,8 +159,8 @@ func validatePanelConfig(c *Config) error {
 			if r.Prompt != "stdin" && r.Prompt != "file" && r.Prompt != "arg" {
 				return fail("prompt must be stdin, file or arg")
 			}
-			if r.Output != "stdout" && r.Output != "file" {
-				return fail("output must be stdout or file")
+			if r.ToolAttach == "" {
+				c.Warnings = append(c.Warnings, fmt.Sprintf("runner %q: process runner has no tool_attach", r.Family))
 			}
 			needed := ""
 			if r.Prompt == "file" {

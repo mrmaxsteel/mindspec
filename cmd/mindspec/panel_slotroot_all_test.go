@@ -25,7 +25,7 @@ func TestSlotRoot_EveryPanelVerb(t *testing.T) {
 	drivers := map[string][]string{
 		"panel create": {"p", "--gate", "adhoc", "--target", "main"},
 		"panel verify": {"p"}, "panel tally": {"p"}, "panel checkout": {"p", "--slot", "R1"},
-		"panel prompt": {"p", "--slot", "R1"}, "panel launch": {"p", "R1"}, "panel recover": {"p", "R1", "--reason", "fixture"},
+		"panel prompt": {"p", "--slot", "R1"}, "panel launch": {"p", "R1"},
 		"panel submit":  {"p", "--slot", "R1", "--round", "1", "--file", "-"},
 		"panel abandon": {"p", "--reason", "fixture", "--by", "operator"}, "panel defer": {"p"}, "panel refute": {"p"}, "panel rebind": {"p", "--reason", "fixture"},
 		"panel disposition append": {"--spec", "900-test", "--panel", "p", "--data", "{}"},

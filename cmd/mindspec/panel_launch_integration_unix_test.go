@@ -182,7 +182,7 @@ func TestPanelCheckout_PruneTerminalSafePgid(t *testing.T) {
 
 func (f launchFixture) configure(t *testing.T, output, quota, to string) {
 	t.Helper()
-	r := config.Runner{Family: "a", Kind: "process", Argv: []string{f.script}, Prompt: "stdin", Output: output, OnQuota: to}
+	r := config.Runner{Family: "a", Kind: "process", ToolAttach: "codex", Argv: []string{f.script}, Prompt: "stdin", Output: output, OnQuota: to}
 	if output == "file" {
 		r.Prompt = "file"
 		r.Argv = append(r.Argv, "{prompt_file}")
@@ -210,21 +210,17 @@ func (f launchFixture) scriptBody(t *testing.T, body string) {
 }
 func (f launchFixture) runner(t *testing.T, prefix string, exit int) {
 	t.Helper()
-	raw := string(paneltest.Bytes(t, f.v))
-	f.scriptBody(t, `if [ "$#" -gt 0 ]; then prompt=$(cat "$1"); else prompt=$(cat); fi
+	payload := filepath.Join(f.root, "tool-payload.json")
+	slotWrite(t, payload, string(paneltest.Bytes(t, f.v)))
+	call := ""
+	if exit == 0 {
+		call = testToolActorCommand(t, payload)
+	}
+	f.scriptBody(t, `prompt_file=""
+for arg in "$@"; do case "$arg" in */prompt.md) prompt_file="$arg";; esac; done
+if [ -n "$prompt_file" ]; then prompt=$(cat "$prompt_file"); else prompt=$(cat); fi
 nonce=$(printf '%s\n' "$prompt" | sed -n 's/^MINDSPEC-VERDICT-BEGIN //p')
-`+prefix+"\n"+`if [ "$#" -gt 0 ]; then
-cat > "$(dirname "$1")/verdict.json" <<'VERDICT'
-`+raw+`
-VERDICT
-else
-printf 'MINDSPEC-VERDICT-BEGIN %s\n' "$nonce"
-cat <<'VERDICT'
-`+raw+`
-VERDICT
-printf 'MINDSPEC-VERDICT-END %s\n' "$nonce"
-fi
-exit `+fmt.Sprint(exit))
+`+prefix+"\n"+call+"\nexit "+fmt.Sprint(exit))
 }
 func launchRun(t *testing.T, command *cobra.Command, args ...string) (string, error) {
 	t.Helper()
@@ -237,9 +233,6 @@ func launchRun(t *testing.T, command *cobra.Command, args ...string) (string, er
 	if command == panelLaunchCmd && len(args) > 0 && args[len(args)-1] == "--replace" {
 		_ = command.Flags().Set("replace", "true")
 		args = args[:len(args)-1]
-	}
-	if command == panelRecoverCmd {
-		_ = command.Flags().Set("reason", "test recovery")
 	}
 	var out bytes.Buffer
 	command.SetOut(&out)
@@ -302,7 +295,7 @@ func TestPanelLaunch_Outcomes(t *testing.T) {
 		if _, err := f.run(t, false); err == nil {
 			t.Fatal("timed out reviewer succeeded")
 		}
-		f.status(t, "launch_failed")
+		f.status(t, "no_result")
 	})
 	for _, output := range []string{"stdout", "file"} {
 		t.Run(output, func(t *testing.T) {
@@ -327,7 +320,7 @@ func TestPanelLaunch_Outcomes(t *testing.T) {
 		name, prefix string
 		exit         int
 		want         string
-	}{{"exit1", "", 1, "launch_failed"}, {"quota", "printf 'LIMIT' >&2", 2, "quota_wall"}, {"stdout_quota", "printf 'LIMIT'", 2, "launch_failed"}} {
+	}{{"exit1", "", 1, "no_result"}, {"quota", "printf 'LIMIT' >&2", 2, "quota_wall"}, {"stdout_quota", "printf 'LIMIT'", 2, "no_result"}} {
 		t.Run(c.name, func(t *testing.T) {
 			f := newLaunchFixture(t)
 			f.configure(t, "stdout", "LIMIT", "")
@@ -340,70 +333,6 @@ func TestPanelLaunch_Outcomes(t *testing.T) {
 				t.Fatal("unexpected retry")
 			}
 		})
-	}
-}
-func TestPanelLaunch_Channels(t *testing.T) {
-	for _, mode := range []string{"stderr", "nonce", "end_nonce", "double", "overflow"} {
-		t.Run(mode, func(t *testing.T) {
-			f := newLaunchFixture(t)
-			body := ""
-			switch mode {
-			case "stderr":
-				body = "exec 1>&2"
-			case "nonce":
-				body = "nonce=wrong"
-			case "double", "overflow":
-				body = "printf 'MINDSPEC-VERDICT-BEGIN %s\\n' \"$nonce\"\ncat <<'FIRST'\n" + string(paneltest.Bytes(t, f.v)) + "\nFIRST\nprintf 'MINDSPEC-VERDICT-END %s\\n' \"$nonce\"\n"
-				if mode == "overflow" {
-					body += "dd if=/dev/zero bs=1048576 count=16 2>/dev/null | tr '\\000' 'x'\nprintf '\\n'\n"
-				}
-			}
-			f.runner(t, body, 0)
-			if mode == "end_nonce" {
-				script := string(slotRead(t, f.script))
-				script = strings.ReplaceAll(script, `printf 'MINDSPEC-VERDICT-END %s\n' "$nonce"`, `printf 'MINDSPEC-VERDICT-END %s\n' wrong`)
-				slotWrite(t, f.script, script)
-			}
-			if _, e := f.run(t, false); e == nil {
-				t.Fatal("invalid channel accepted")
-			}
-			f.status(t, "malformed")
-			if f.latest(t).Seq != 0 {
-				t.Fatal("malformed channel counted a verdict")
-			}
-			if len(f.events(t)) != 4 {
-				t.Fatal("must retry once")
-			}
-		})
-	}
-}
-func TestPanelLaunch_Retry(t *testing.T) {
-	f := newLaunchFixture(t)
-	bad := strings.TrimSuffix(string(paneltest.Bytes(t, f.v)), "}") + `,"bad\u001b":1}`
-	f.runner(t, `if [ ! -e retry-marker ]; then
-: > retry-marker
-printf 'MINDSPEC-VERDICT-BEGIN %s\n' "$nonce"
-cat <<'BAD'
-`+bad+`
-BAD
-printf 'MINDSPEC-VERDICT-END %s\n' "$nonce"
-exit 0
-fi
-printf '%s' "$prompt" > retry-prompt`, 0)
-	out, e := f.run(t, false)
-	if e != nil {
-		t.Fatalf("%v %s", e, out)
-	}
-	if strings.ContainsRune(out, '\x1b') || (!strings.Contains(out, `/bad`) || !strings.Contains(out, `\x1b`)) {
-		t.Fatalf("unsafe output: %q", out)
-	}
-	f.status(t, "final")
-	prompt := string(slotRead(t, filepath.Join(f.layout(t).Dir, "retry-prompt")))
-	if !strings.Contains(prompt, "Previous output refused:") || (!strings.Contains(prompt, `/bad`) || !strings.Contains(prompt, `\x1b`)) || strings.ContainsRune(prompt, '\x1b') {
-		t.Fatalf("retry prompt=%q", prompt)
-	}
-	if len(f.events(t)) != 4 {
-		t.Fatal("not exactly one retry")
 	}
 }
 func TestPanelLaunch_Substitution(t *testing.T) {
@@ -439,8 +368,8 @@ func TestPanelLaunch_Substitution(t *testing.T) {
 		second := filepath.Join(f.root, "second.sh")
 		slotWrite(t, second, "#!/bin/sh\nprintf LIMIT >&2\nexit 2\n")
 		_ = os.Chmod(second, 0o700)
-		a := config.Runner{Family: "a", Kind: "process", Argv: []string{f.script, "{prompt_file}"}, Prompt: "file", Output: "file", QuotaSignals: []string{"LIMIT"}, OnQuota: "b"}
-		b := config.Runner{Family: "b", Kind: "process", Argv: []string{second}, Prompt: "stdin", Output: "file", QuotaSignals: []string{"LIMIT"}, OnQuota: "a"}
+		a := config.Runner{Family: "a", Kind: "process", ToolAttach: "codex", Argv: []string{f.script, "{prompt_file}"}, Prompt: "file", Output: "file", QuotaSignals: []string{"LIMIT"}, OnQuota: "b"}
+		b := config.Runner{Family: "b", Kind: "process", ToolAttach: "codex", Argv: []string{second}, Prompt: "stdin", Output: "file", QuotaSignals: []string{"LIMIT"}, OnQuota: "a"}
 		raw, _ := json.Marshal(map[string]interface{}{"panel": map[string]interface{}{"runners": []config.Runner{a, b}}})
 		slotWrite(t, filepath.Join(f.root, ".mindspec/config.local.yaml"), string(raw))
 		config.ResetCache()
@@ -466,10 +395,10 @@ func TestPanelLaunch_DraftAndVoid(t *testing.T) {
 				f.v.VoidReason = &reason
 			}
 			f.runner(t, "", 0)
-			if _, e := f.run(t, false); e == nil {
-				t.Fatal("nonfinal succeeded")
+			if _, e := f.run(t, false); e == nil || !strings.Contains(e.Error(), "no result") {
+				t.Fatalf("unusable result accepted: %v", e)
 			}
-			f.status(t, kind)
+			f.status(t, "no_result")
 		})
 	}
 }
@@ -501,18 +430,18 @@ func TestPanelLaunch_IdenticalResubmit(t *testing.T) {
 				f.v.Status = "draft"
 			} else {
 				f.v.Verdict = "VOID"
-				r := "blocked"
-				f.v.VoidReason = &r
+				reason := "blocked"
+				f.v.VoidReason = &reason
 			}
 			f.runner(t, "", 0)
 			for i := 0; i < 2; i++ {
-				if _, e := f.run(t, false); e == nil {
-					t.Fatal("nonfinal succeeded")
+				if _, err := f.run(t, false); err == nil || !strings.Contains(err.Error(), "no result") {
+					t.Fatalf("unusable result accepted: %v", err)
 				}
-				f.status(t, kind)
+				f.status(t, "no_result")
 			}
-			if f.latest(t).Seq != 1 || f.events(t)[3].Seq != 1 {
-				t.Fatal("same bytes did not close attempt")
+			if f.latest(t).Seq != 1 || f.events(t)[3].Seq != 0 || f.events(t)[3].Attempt != 2 || f.events(t)[3].Status != "no_result" {
+				t.Fatal("identical unusable result did not end the new attempt with no result")
 			}
 		})
 	}
@@ -523,8 +452,10 @@ func TestPanelLaunch_VoidRetry(t *testing.T) {
 	r := "blocked"
 	f.v.VoidReason = &r
 	f.runner(t, "", 0)
-	_, _ = f.run(t, false)
-	f.status(t, "void")
+	if _, err := f.run(t, false); err == nil {
+		t.Fatal("VOID result accepted as final")
+	}
+	f.status(t, "no_result")
 	f.v.Verdict = "APPROVE"
 	f.v.VoidReason = nil
 	f.runner(t, "", 0)
@@ -543,7 +474,7 @@ func TestPanelLaunch_Env(t *testing.T) {
 	f := newLaunchFixture(t)
 	t.Setenv("MINDSPEC_FAKE_SECRET", "hidden")
 	t.Setenv("GIT_INDEX_FILE", "wrong")
-	f.runner(t, `if env | sed -n '/^MINDSPEC_/p;/^GIT_INDEX_FILE=/p' | read line; then exit 7; fi`, 0)
+	f.runner(t, `if env | sed -n '/^MINDSPEC_FAKE_SECRET=/p;/^GIT_INDEX_FILE=/p' | read line; then exit 7; fi`, 0)
 	if out, e := f.run(t, false); e != nil {
 		t.Fatalf("%v %s", e, out)
 	}
@@ -573,78 +504,22 @@ func TestPanelLaunch_Refusals(t *testing.T) {
 		t.Fatal("concurrent launch accepted")
 	}
 }
-func recoverCase(t *testing.T, output string) {
-	f := newLaunchFixture(t)
-	f.configure(t, output, "", "")
-	f.runner(t, "", 1)
-	if _, e := f.run(t, false); e == nil {
-		t.Fatal("failed exit accepted")
-	}
-	f.status(t, "launch_failed")
-	out, e := launchRun(t, panelRecoverCmd, "run", "R1")
-	if e != nil || !strings.Contains(out, "exit 1 seq 1") {
-		t.Fatalf("recover %v %s", e, out)
-	}
-	f.status(t, "final")
-	if s := f.latest(t); s.Via != "recover" || s.Reason != "test recovery" {
-		t.Fatal(s)
-	}
-	events := f.events(t)
-	recovered, previous := events[len(events)-1], events[len(events)-2]
-	if recovered.CreatedAt == previous.CreatedAt || recovered.CreatedAt <= previous.CreatedAt || recovered.PGID != 0 {
-		t.Fatalf("recovery outcome inherited creation time or pgid: previous=%+v recovered=%+v", previous, recovered)
-	}
-	name := "stdout.log"
-	if output == "file" {
-		name = "verdict.json"
-	}
-	path := filepath.Join(f.layout(t).AttemptDir(1), name)
-	slotWrite(t, path, string(slotRead(t, path))+" ")
-	if _, e := launchRun(t, panelRecoverCmd, "run", "R1"); e == nil || !strings.Contains(e.Error(), "digest") {
-		t.Fatalf("changed output accepted: %v", e)
-	}
-}
-func TestPanelRecover_Stdout(t *testing.T) { recoverCase(t, "stdout") }
-func TestPanelRecover_File(t *testing.T)   { recoverCase(t, "file") }
-func TestPanelLaunch_IdenticalFinalReplacement(t *testing.T) {
+func TestPanelLaunch_FinalReplacement(t *testing.T) {
 	f := newLaunchFixture(t)
 	for i := 0; i < 2; i++ {
+		f.v.Rationale = fmt.Sprintf("review attempt %d", i+1)
+		f.runner(t, "", 0)
 		if out, e := f.run(t, i > 0); e != nil {
 			t.Fatalf("%v %s", e, out)
 		}
 		f.status(t, "final")
 	}
-	if f.latest(t).Seq != 1 || f.events(t)[3].Seq != 1 {
-		t.Fatal("identical replacement did not close")
+	if f.latest(t).Seq != 2 || f.events(t)[3].Seq != 2 {
+		t.Fatal("replacement did not close")
 	}
 	f.runner(t, "", 1)
 	_, _ = f.run(t, true)
-	f.status(t, "launch_failed")
-}
-func TestPanelLaunch_RecoverAfterFailedReplacement(t *testing.T) {
-	for _, mode := range []string{"failed", "malformed"} {
-		t.Run(mode, func(t *testing.T) {
-			f := newLaunchFixture(t)
-			if _, e := f.run(t, false); e != nil {
-				t.Fatal(e)
-			}
-			if mode == "failed" {
-				f.runner(t, "", 1)
-				_, _ = f.run(t, true)
-				f.status(t, "launch_failed")
-				f.runner(t, "", 0)
-			} else {
-				f.runner(t, `if [ ! -e malformed-once ]; then : > malformed-once; exit 0; fi`, 0)
-			}
-			if out, e := f.run(t, true); e != nil {
-				t.Fatalf("%v %s", e, out)
-			}
-			f.status(t, "final")
-			if f.latest(t).Seq != 1 {
-				t.Fatal("same final appended new verdict")
-			}
-		})
-	}
+	f.status(t, "no_result")
 }
 func TestPanelDispatch_IdenticalFinalReplacement(t *testing.T) {
 	f := newLaunchFixture(t)
@@ -816,8 +691,8 @@ func TestPanelLaunch_MissingExitQuota(t *testing.T) {
 	if _, err := f.run(t, false); err == nil {
 		t.Fatal("absent exit accepted")
 	}
-	f.status(t, "launch_failed")
-	if len(f.events(t)) != 2 || f.events(t)[1].Status != "launch_failed" {
+	f.status(t, "no_result")
+	if len(f.events(t)) != 2 || f.events(t)[1].Status != "no_result" {
 		t.Fatal(f.events(t))
 	}
 }
@@ -866,66 +741,6 @@ func TestPanelLaunch_MissingBriefRecovery(t *testing.T) {
 	assertCheckoutRecovery(t, err.Error(), "run panel create to render the brief")
 }
 
-func TestPanelLaunch_RetryPointerArgRunner(t *testing.T) {
-	f := newLaunchFixture(t)
-	var object map[string]any
-	if err := json.Unmarshal(paneltest.Bytes(t, f.v), &object); err != nil {
-		t.Fatal(err)
-	}
-	object[strings.Repeat("\u202e", 300000)] = 1
-	bad, err := json.Marshal(object)
-	if err != nil {
-		t.Fatal(err)
-	}
-	badPath, goodPath := filepath.Join(f.root, "bad.json"), filepath.Join(f.root, "good.json")
-	slotWrite(t, badPath, string(bad))
-	slotWrite(t, goodPath, string(paneltest.Bytes(t, f.v)))
-	runner := config.Runner{Family: "a", Kind: "process", Argv: []string{f.script, "{prompt}"}, Prompt: "arg", Output: "stdout"}
-	cfg, err := json.Marshal(map[string]any{"panel": map[string]any{"runners": []config.Runner{runner}}})
-	if err != nil {
-		t.Fatal(err)
-	}
-	slotWrite(t, filepath.Join(f.root, ".mindspec", "config.local.yaml"), string(cfg))
-	config.ResetCache()
-	f.scriptBody(t, `nonce=$(printf '%s\n' "$1" | sed -n 's/^MINDSPEC-VERDICT-BEGIN //p')
-if [ ! -e retry-marker ]; then
- : > retry-marker
- file=`+shellQuoteTarget(badPath)+`
-else
- file=`+shellQuoteTarget(goodPath)+`
-fi
-printf 'MINDSPEC-VERDICT-BEGIN %s\n' "$nonce"
-cat "$file"
-printf '\nMINDSPEC-VERDICT-END %s\n' "$nonce"`)
-	out, err := f.run(t, false)
-	if err != nil {
-		t.Fatalf("valid second response was not submitted: %v; output bytes: %d", err, len(out))
-	}
-	f.status(t, "final")
-	events := f.events(t)
-	if len(events) != 4 || events[1].Status != "malformed" || events[3].Status != "submitted" {
-		t.Fatalf("expected one retry and a submission: %+v", events)
-	}
-	prompt := string(slotRead(t, filepath.Join(f.layout(t).AttemptDir(2), "prompt.md")))
-	if !strings.Contains(prompt, "unknown field") || strings.Contains(prompt, "\x1b") {
-		t.Fatalf("retry prompt lost safe refusal: %q", prompt)
-	}
-}
-
-func TestPanelRecover_EmptyReason(t *testing.T) {
-	f := newLaunchFixture(t)
-	before := slotRead(t, filepath.Join(f.dir, "dispositions.jsonl"))
-	old := panelRecoverCmd.Flags().Lookup("reason").Value.String()
-	defer panelRecoverCmd.Flags().Set("reason", old)
-	_ = panelRecoverCmd.Flags().Set("reason", "")
-	err := runPanelRecover(panelRecoverCmd, []string{"run", "R1"})
-	if err == nil || !strings.Contains(err.Error(), "a recovery reason is required") {
-		t.Fatalf("empty reason: %v", err)
-	}
-	if !bytes.Equal(before, slotRead(t, filepath.Join(f.dir, "dispositions.jsonl"))) {
-		t.Fatal("empty reason appended")
-	}
-}
 func TestPanelLaunch_RoundSchemaGuard(t *testing.T) {
 	f := newLaunchFixture(t)
 	// Seed a genuine historical round without a verdict_schema.
@@ -987,151 +802,6 @@ func TestPanelLaunch_PostLockBinding(t *testing.T) {
 	}
 }
 
-func TestPanelRecover_RecoveryCommand(t *testing.T) {
-	for _, started := range []bool{false, true} {
-		t.Run(fmt.Sprint(started), func(t *testing.T) {
-			f := newLaunchFixture(t)
-			slug := "panel's review"
-			f.dir = filepath.Join(f.root, "review", slug)
-			if err := panel.Create(f.dir, panel.CreateInput{Spec: "131-test", Gate: "final_review", Target: "spec/131-test", Round: 1, ReviewedHeadSHA: f.p.ReviewedHeadSHA, SubjectDigest: f.p.SubjectDigest, Roster: f.p.Roster}); err != nil {
-				t.Fatal(err)
-			}
-			if started {
-				err := appendLaunchRecord(f.dir, panel.LaunchRecord{Record: panel.RecordLaunch, Spec: "131-test", Panel: slug, Slot: "R1", Round: 1, Attempt: 1, Family: "a", Model: "m", Status: "started", RunnerKind: "process", RunnerSource: "default", NonceSHA256: strings.Repeat("a", 64), ArgvSHA256: strings.Repeat("b", 64), PGID: os.Getpid(), CreatedAt: time.Now().UTC().Format(time.RFC3339Nano)})
-				if err != nil {
-					t.Fatal(err)
-				}
-			}
-			_, err := runPanelCmd("recover", slug, "R1", "--reason", "recorded output", "--spec", "131-test")
-			want := "recovery: mindspec panel launch 'panel'\\''s review' 'R1' --spec '131-test'"
-			if err == nil || !strings.Contains(err.Error(), want) {
-				t.Fatalf("recovery command want %q: %v", want, err)
-			}
-		})
-	}
-}
-
-func TestPanelRecover_RepairsSubmittedAttempt(t *testing.T) {
-	f := newLaunchFixture(t)
-	if out, err := f.run(t, false); err != nil {
-		t.Fatalf("launch: %v %s", err, out)
-	}
-	f.status(t, "final")
-	before := slotRead(t, filepath.Join(f.dir, "dispositions.jsonl"))
-	seq := f.latest(t).Seq
-	slotWrite(t, filepath.Join(f.dir, "R1-round-1.json"), "damaged")
-	f.status(t, "damaged")
-	out, err := launchRun(t, panelRecoverCmd, "run", "R1")
-	if err != nil {
-		t.Fatalf("recover submitted attempt: %v; stdout=%s", err, out)
-	}
-	f.status(t, "final")
-	if !strings.Contains(out, fmt.Sprintf("seq %d", seq)) || f.latest(t).Seq != seq {
-		t.Fatalf("selected seq changed: %s", out)
-	}
-	if !bytes.Equal(before, slotRead(t, filepath.Join(f.dir, "dispositions.jsonl"))) {
-		t.Fatal("repair appended an immutable outcome or submission")
-	}
-}
-
-func TestPanelLaunch_RefusesEarlierAttemptSymlink(t *testing.T) {
-	f := newLaunchFixture(t)
-	f.configure(t, "file", "", "")
-	if out, err := f.run(t, false); err != nil {
-		t.Fatalf("first run: %v %s", err, out)
-	}
-	seq := f.latest(t).Seq
-	previous := filepath.Join(f.layout(t).AttemptDir(1), "verdict.json")
-	f.scriptBody(t, "ln -s "+shellQuoteTarget(previous)+` "$(dirname "$1")/verdict.json"`)
-	out, err := f.run(t, true)
-	if err == nil {
-		t.Fatalf("prior attempt symlink counted as final: %s", out)
-	}
-	f.status(t, "malformed")
-	if f.latest(t).Seq != seq {
-		t.Fatal("symlink produced a submission")
-	}
-	events := f.events(t)
-	if len(events) != 6 || events[3].Status != "malformed" || events[5].Status != "malformed" {
-		t.Fatalf("unsafe output outcomes: %+v", events)
-	}
-}
-
-func TestPanelLaunch_RefusesOutputFIFO(t *testing.T) {
-	for _, name := range []string{"verdict.json", "exit.json", "stderr.log"} {
-		t.Run(name, func(t *testing.T) {
-			f := newLaunchFixture(t)
-			f.configure(t, "file", "LIMIT", "")
-			f.runner(t, "", 0)
-			original := panelLaunchProcessFn
-			defer func() { panelLaunchProcessFn = original }()
-			pipes := make(chan string, 4)
-			panelLaunchProcessFn = func(in panellaunch.Request) error {
-				if err := panellaunch.Run(in); err != nil {
-					return err
-				}
-				path := filepath.Join(in.Dir, name)
-				if err := os.Rename(path, path+".saved"); err != nil {
-					return err
-				}
-				if err := syscall.Mkfifo(path, 0o600); err != nil {
-					return err
-				}
-				pipes <- path
-				return nil
-			}
-			done := make(chan error, 1)
-			go func() { _, err := f.run(t, false); done <- err }()
-			var runErr error
-			select {
-			case runErr = <-done:
-			case <-time.After(30 * time.Second):
-				// Release only this test's readers, including repeated digest reads.
-				var paths []string
-				deadline := time.After(30 * time.Second)
-				ticker := time.NewTicker(5 * time.Millisecond)
-				defer ticker.Stop()
-			releasing:
-				for {
-					select {
-					case path := <-pipes:
-						paths = append(paths, path)
-					case <-ticker.C:
-						for _, path := range paths {
-							pipe, err := os.OpenFile(path, os.O_RDWR|syscall.O_NONBLOCK, 0o600)
-							if err != nil {
-								t.Fatal(err)
-							}
-							_, _ = pipe.Write([]byte("{}"))
-							_ = pipe.Close()
-						}
-					case <-done:
-						break releasing
-					case <-deadline:
-						t.Fatal("FIFO reader did not stop")
-					}
-				}
-				t.Fatal("launch blocked on an attempt output FIFO")
-			}
-			if runErr == nil {
-				t.Fatal("FIFO counted as final")
-			}
-			want, count := "malformed", 4
-			if name == "exit.json" {
-				want, count = "launch_failed", 2
-			}
-			f.status(t, want)
-			if f.latest(t).Seq != 0 {
-				t.Fatal("unsafe output created a submission")
-			}
-			events := f.events(t)
-			if len(events) != count || events[len(events)-1].Status != want {
-				t.Fatalf("FIFO outcomes: %+v", events)
-			}
-		})
-	}
-}
-
 func TestPanelSubmit_RefusesUnsafeAttemptFile(t *testing.T) {
 	for _, kind := range []string{"symlink", "fifo", "directory"} {
 		t.Run(kind, func(t *testing.T) {
@@ -1177,112 +847,6 @@ func TestPanelSubmit_RefusesUnsafeAttemptFile(t *testing.T) {
 				t.Fatalf("unsafe file counted: %+v %v", latest, err)
 			}
 		})
-	}
-}
-
-func TestPanelLaunch_LargeDiagnosticTranscript(t *testing.T) {
-	for _, exit := range []int{0, 7} {
-		t.Run(fmt.Sprint(exit), func(t *testing.T) {
-			f := newLaunchFixture(t)
-			f.runner(t, `dd if=/dev/zero bs=1048576 count=17 2>/dev/null | tr '\000' x; printf '\n'`, exit)
-			out, err := f.run(t, false)
-			if exit == 0 {
-				if err != nil {
-					t.Fatalf("valid verdict after large diagnostics must submit: %v; output: %s", err, out)
-				}
-				f.status(t, "final")
-			} else {
-				if err == nil {
-					t.Fatal("nonzero runner exit must refuse automatic submission")
-				}
-				f.status(t, "launch_failed")
-			}
-			out, err = launchRun(t, panelRecoverCmd, "run", "R1")
-			if err != nil {
-				t.Fatalf("recover must submit the valid block: %v; output: %s", err, out)
-			}
-			f.status(t, "final")
-			subs, err := panel.LatestSubmissions(f.dir, 1)
-			if err != nil || subs["R1"].Seq != 1 {
-				t.Fatalf("wrong recovered submission: %+v %v", subs, err)
-			}
-			if exit != 0 && subs["R1"].Via != "recover" {
-				t.Fatalf("missing recover submission: %+v", subs["R1"])
-			}
-		})
-	}
-}
-
-func TestPanelLaunch_VerdictPayloadLimit(t *testing.T) {
-	for _, size := range []int{panel.MaxVerdictBytes, panel.MaxVerdictBytes + 1} {
-		for _, ending := range []string{"\\n", "\\r\\n"} {
-			for _, exit := range []int{0, 7} {
-				t.Run(fmt.Sprintf("%d/%s/exit%d", size, ending, exit), func(t *testing.T) {
-					f := newLaunchFixture(t)
-					base := paneltest.Bytes(t, f.v)
-					f.v.Rationale = strings.Repeat("x", size-len(base)+len(f.v.Rationale))
-					raw := paneltest.Bytes(t, f.v)
-					if len(raw) != size {
-						t.Fatalf("payload size %d, want %d", len(raw), size)
-					}
-					payload := filepath.Join(f.root, "boundary.json")
-					slotWrite(t, payload, string(raw))
-					f.scriptBody(t, `prompt=$(cat)
-nonce=$(printf '%s\n' "$prompt" | sed -n 's/^MINDSPEC-VERDICT-BEGIN //p')
-printf 'MINDSPEC-VERDICT-BEGIN %s`+ending+`' "$nonce"
-cat `+shellQuoteTarget(payload)+`
-printf '`+ending+`MINDSPEC-VERDICT-END %s`+ending+`' "$nonce"
-exit `+fmt.Sprint(exit))
-					out, err := f.run(t, false)
-					if size > panel.MaxVerdictBytes {
-						if err == nil {
-							t.Fatal("oversize verdict submitted by launch")
-						}
-						status := "malformed"
-						if exit != 0 {
-							status = "launch_failed"
-						}
-						f.status(t, status)
-						if _, err := launchRun(t, panelRecoverCmd, "run", "R1"); err == nil || !strings.Contains(err.Error(), "size limit") {
-							t.Fatalf("oversize verdict accepted by recover: %v", err)
-						}
-					} else {
-						if exit == 0 {
-							if err != nil {
-								t.Fatalf("boundary verdict must submit on launch: %v; output: %s", err, out)
-							}
-							f.status(t, "final")
-						} else {
-							if err == nil {
-								t.Fatal("nonzero runner exit must refuse automatic submission")
-							}
-							f.status(t, "launch_failed")
-						}
-						if out, err := launchRun(t, panelRecoverCmd, "run", "R1"); err != nil {
-							t.Fatalf("boundary verdict must submit on recover: %v; output: %s", err, out)
-						}
-						f.status(t, "final")
-					}
-					subs, err := panel.LatestSubmissions(f.dir, 1)
-					if err != nil {
-						t.Fatal(err)
-					}
-					if size > panel.MaxVerdictBytes {
-						if subs["R1"].Seq != 0 {
-							t.Fatalf("oversize verdict entered the ledger: %+v", subs["R1"])
-						}
-					} else {
-						via := "launch"
-						if exit != 0 {
-							via = "recover"
-						}
-						if subs["R1"].Seq != 1 || subs["R1"].Via != via || subs["R1"].FileSHA256 != panellaunch.Hash(raw) {
-							t.Fatalf("wrong boundary submission: %+v", subs["R1"])
-						}
-					}
-				})
-			}
-		}
 	}
 }
 
@@ -1353,57 +917,6 @@ func TestPanelLaunch_PgidReadRecovery(t *testing.T) {
 			}
 		})
 	}
-}
-
-func TestPanelLaunch_RetryDetailArgRunner(t *testing.T) {
-	f := newLaunchFixture(t)
-	good := paneltest.Bytes(t, f.v)
-	bad := bytes.Replace(good, []byte(`"round":1`), []byte(`"round":`+strings.Repeat("9", 1048000)), 1)
-	if bytes.Equal(bad, good) {
-		t.Fatal("replacement failed")
-	}
-	_, refusal := panel.ParseVerdictV2(bad)
-	if refusal == nil {
-		t.Fatal("bad round accepted")
-	}
-	t.Logf("verdict bytes=%d retry refusal bytes=%d", len(bad), len(retryRefusal(refusal)))
-	badPath, goodPath := filepath.Join(f.root, "bad.json"), filepath.Join(f.root, "good.json")
-	slotWrite(t, badPath, string(bad))
-	slotWrite(t, goodPath, string(good))
-	runner := config.Runner{Family: "a", Kind: "process", Argv: []string{f.script, "{prompt}"}, Prompt: "arg", Output: "stdout"}
-	cfg, err := json.Marshal(map[string]any{"panel": map[string]any{"runners": []config.Runner{runner}}})
-	if err != nil {
-		t.Fatal(err)
-	}
-	slotWrite(t, filepath.Join(f.root, ".mindspec", "config.local.yaml"), string(cfg))
-	config.ResetCache()
-	f.scriptBody(t, `nonce=$(printf '%s\n' "$1" | sed -n 's/^MINDSPEC-VERDICT-BEGIN //p')
-if [ ! -e retry-marker ]; then
- : > retry-marker
- file=`+shellQuoteTarget(badPath)+`
-else
- file=`+shellQuoteTarget(goodPath)+`
-fi
-printf 'MINDSPEC-VERDICT-BEGIN %s\n' "$nonce"
-cat "$file"
-printf '\nMINDSPEC-VERDICT-END %s\n' "$nonce"`)
-	out, err := f.run(t, false)
-	events := f.events(t)
-	for _, event := range events {
-		t.Logf("attempt=%d status=%s", event.Attempt, event.Status)
-	}
-	prompt := slotRead(t, filepath.Join(f.layout(t).AttemptDir(2), "prompt.md"))
-	if len(prompt) > 16384 {
-		t.Errorf("retry prompt too large: %d bytes", len(prompt))
-	}
-	if err != nil {
-		t.Fatalf("valid second response could not submit: %v (output bytes=%d)", err, len(out))
-	}
-	f.status(t, "final")
-	if len(events) != 4 || events[1].Status != "malformed" || events[3].Status != "submitted" {
-		t.Fatalf("expected retry and submission: %+v", events)
-	}
-
 }
 
 func TestPanelLaunch_RetryDetailBound(t *testing.T) {
