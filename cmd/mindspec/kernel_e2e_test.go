@@ -170,7 +170,9 @@ func (e *kernelE2E) tracker(args ...string) []byte {
 }
 func (e *kernelE2E) run(args ...string) (string, int) {
 	e.t.Helper()
-	defer e.f.Store.ResetIndex()
+	if e.f.Store != nil {
+		defer e.f.Store.ResetIndex()
+	}
 	e.t.Logf("binary %v", args[:min(len(args), 3)])
 	key := args[0]
 	if key == "panel" || key == "impl" {

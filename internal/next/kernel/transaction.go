@@ -282,12 +282,24 @@ func (s *Store) commitPlan(plan pendingSubmission, initial map[string]any) error
 			}
 			return fmt.Errorf("store changed before the write: %w\nrecovery: rerun the same command", err)
 		}
+		// Publish panel evidence before the tracker changes. A publication failure
+		// must not leave a pending submission, record or closing pin in the store.
+		for _, w := range plan.Writes {
+			if w.Kind == "panel" {
+				if err := w.apply(s); err != nil {
+					return err
+				}
+			}
+		}
 		if len(initial) > 0 {
 			if err := s.WriteMetadata(plan.Primary, initial); err != nil {
 				return err
 			}
 		}
 		for _, w := range plan.Writes {
+			if w.Kind == "panel" {
+				continue
+			}
 			err := w.apply(s)
 			if errors.Is(err, ErrCASMismatch) && w.Kind != "create" {
 				// Retry the same guarded write. Do not adopt a changed input.

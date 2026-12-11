@@ -27,7 +27,9 @@ func readImplKernelState(root, specID string) (*kernel.State, error) {
 	if err != nil {
 		return nil, err
 	}
-	return implKernelState(kernel.NewStore(root, epic, nil), specID, dir)
+	store := kernel.NewStore(root, epic, nil)
+	store.Spec = specID
+	return implKernelState(store, specID, dir)
 }
 
 func implKernelState(store *kernel.Store, specID, dir string) (*kernel.State, error) {

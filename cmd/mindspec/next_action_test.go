@@ -33,11 +33,13 @@ def save():
  with open(path,'w') as f: json.dump(rows,f,sort_keys=True)
 def row(id):
  return next(r for r in rows if r['id']==id)
-if args[0]=='list': print(json.dumps(rows,sort_keys=True));sys.exit(0)
+if args[0]=='list':
+ labels=[args[i+1] for i,a in enumerate(args[:-1]) if a=='--label']
+ print(json.dumps([r for r in rows if all(l in r.get('labels',[]) for l in labels)],sort_keys=True));sys.exit(0)
 if args[0]=='create':
  parent=val('--parent');n=1
  while any(r['id']==parent+'.'+str(n) for r in rows): n+=1
- r={'id':parent+'.'+str(n),'parent':parent,'title':args[1],'issue_type':val('--type'),'status':'open','metadata':metadata(),'labels':['mindspec']}
+ r={'id':parent+'.'+str(n),'parent':parent,'title':args[1],'issue_type':val('--type'),'status':'open','metadata':metadata(),'labels':val('--labels').split(',')}
  rows.append(r);save();print(json.dumps(r));sys.exit(0)
 if args[0]=='update':
  r=row(args[1])

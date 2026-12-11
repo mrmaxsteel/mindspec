@@ -256,7 +256,12 @@ func (f *Fixture) Seed(r kernel.Record) {
 		key = f.Epic + ".final.r999.lens"
 	}
 	created := f.Create(key, f.Epic)
-	r.Labels = created.Labels
+	r.Labels = nil
+	for _, label := range created.Labels {
+		if label != "mindspec-key:"+key || r.Key() == key {
+			r.Labels = append(r.Labels, label)
+		}
+	}
 	delete(f.Fake.Records, created.ID)
 	f.Fake.Records[r.ID] = r
 	f.Store.ResetIndex()
