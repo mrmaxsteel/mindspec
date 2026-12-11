@@ -5,8 +5,9 @@ import (
 	"go/parser"
 	"go/token"
 	"path/filepath"
-	"runtime"
 	"testing"
+
+	"github.com/mrmaxsteel/mindspec/internal/testroot"
 )
 
 // TestRawMergeFence_CallSiteShapeSentinel is the derive-don't-carry
@@ -31,10 +32,7 @@ import (
 // gate.go fresh on every run and REDs the moment either number drifts,
 // rather than trusting the prose.
 func TestRawMergeFence_CallSiteShapeSentinel(t *testing.T) {
-	_, thisFile, _, ok := runtime.Caller(0)
-	if !ok {
-		t.Fatal("runtime.Caller failed")
-	}
+	thisFile := filepath.Join(testroot.Dir(t), "rawmergefence_test.go")
 	path := filepath.Join(filepath.Dir(thisFile), "gate.go")
 	fset := token.NewFileSet()
 	file, err := parser.ParseFile(fset, path, nil, 0)

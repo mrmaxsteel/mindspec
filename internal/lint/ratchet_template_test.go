@@ -24,9 +24,10 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
-	"runtime"
 	"strings"
 	"testing"
+
+	"github.com/mrmaxsteel/mindspec/internal/testroot"
 )
 
 type tmplClass string
@@ -242,7 +243,7 @@ func TestInstructTemplateFieldClassification(t *testing.T) {
 	t.Run("fixture_unclassified_field_flagged", func(t *testing.T) {
 		// Negative fixture: a template carrying a brand-new field
 		// must surface as UNCLASSIFIED.
-		_, thisFile, _, _ := runtime.Caller(0)
+		thisFile := filepath.Join(testroot.Dir(t), "ratchet_template_test.go")
 		td := filepath.Join(filepath.Dir(thisFile), "testdata")
 		src, err := os.ReadFile(filepath.Join(td, "ratchet_template_newfield.md.txt"))
 		if err != nil {
