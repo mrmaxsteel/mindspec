@@ -207,7 +207,7 @@ func TestS135NormaliseGrowth(t *testing.T) {
 }
 
 func TestS135RepairStoredGrowth(t *testing.T) {
-	for _, artifact := range []string{"implicit", "explicit", "attempt-alias"} {
+	for _, artifact := range []string{"implicit", "explicit", "attempt-alias", "changed", "stale"} {
 		t.Run(artifact, func(t *testing.T) {
 			f, id, _, subject := slotRecordFixture(t)
 			v := paneltest.Verdict("REQUEST_CHANGES")
@@ -222,8 +222,34 @@ func TestS135RepairStoredGrowth(t *testing.T) {
 			path, err := kernel.SlotVerdictPath(f.State(), id)
 			f.Must(err)
 			file := filepath.Join(f.Root, path)
-			f.Must(os.MkdirAll(filepath.Dir(file), 0755))
-			f.Must(os.WriteFile(file, stored, 0600))
+			target := panel.SubmitTarget{Dir: filepath.Dir(file), Slot: "R1", Round: 1}
+			_, err = panel.Submit(target, raw, verifyResolution)
+			f.Must(err)
+			published, err := os.ReadFile(file)
+			f.Must(err)
+			if !bytes.Equal(published, stored) {
+				t.Fatal("publication changed the normalised bytes")
+			}
+			if artifact == "changed" || artifact == "stale" {
+				state := f.State()
+				if artifact == "stale" {
+					v.Rationale = "later submission"
+					_, err = panel.Submit(target, paneltest.Bytes(t, v), verifyResolution)
+					f.Must(err)
+				} else {
+					stored = append(stored, ' ')
+				}
+				f.Must(os.WriteFile(file, stored, 0600))
+				f.Must(f.Store.SetStatusIf(id, "in_progress", "closed"))
+				_, err = kernel.Submit(state, kernel.SubmitOptions{Step: id, Repair: true, Reason: "recover raw close"})
+				if err == nil || !strings.Contains(err.Error(), "resubmit through the slot tool call") {
+					t.Fatalf("repair accepted bytes without the latest hash: %v", err)
+				}
+				if _, has := actorRecord(t, f, id).Metadata[kernel.KeyRecord]; has {
+					t.Fatal("refused repair wrote a record")
+				}
+				return
+			}
 			f.Must(f.Store.SetStatusIf(id, "in_progress", "closed"))
 			if artifact == "attempt-alias" {
 				incoming := attemptVerdict(t, f, "R1", string(stored))
@@ -254,6 +280,42 @@ func TestS135RepairStoredGrowth(t *testing.T) {
 			f.Must(err)
 			if !bytes.Equal(got, stored) || !receipt.Repaired || row.Status != "closed" {
 				t.Fatal("repair changed or did not receipt the stored verdict")
+			}
+		})
+	}
+}
+
+func TestS135RepairIncomingLimit(t *testing.T) {
+	for _, artifact := range []string{"implicit", "explicit"} {
+		t.Run(artifact, func(t *testing.T) {
+			f, id, lease, subject := slotRecordFixture(t)
+			v := paneltest.Verdict("REQUEST_CHANGES")
+			v.Model, v.ReviewedSHA, v.Rationale = "test-model", subject, strings.Repeat("r", 2*panel.MaxVerdictBytes)
+			raw := paneltest.Bytes(t, v)
+			path, err := kernel.SlotVerdictPath(f.State(), id)
+			f.Must(err)
+			file := filepath.Join(f.Root, path)
+			state := f.State()
+			f.Must(os.WriteFile(file, raw, 0600))
+			_, err = kernel.Submit(state, kernel.SubmitOptions{Step: id, Lease: lease.Token, Artifact: file})
+			if err == nil || !strings.Contains(err.Error(), "verdict file is larger than") {
+				t.Fatalf("normal submit accepted oversized input: %v", err)
+			}
+			f.Must(f.Store.SetStatusIf(id, "in_progress", "closed"))
+			o := kernel.SubmitOptions{Step: id, Repair: true, Reason: "recover raw close"}
+			if artifact == "explicit" {
+				o.Artifact = file
+			}
+			_, err = kernel.Submit(state, o)
+			if err == nil || !strings.Contains(err.Error(), "resubmit through the slot tool call") {
+				t.Fatalf("repair accepted oversized input without a submission: %v", err)
+			}
+			row := actorRecord(t, f, id)
+			if _, has := row.Metadata[kernel.KeyRecord]; has {
+				t.Fatal("refused repair wrote a record")
+			}
+			if _, has := row.Metadata[kernel.KeyClose]; has {
+				t.Fatal("refused repair wrote a receipt")
 			}
 		})
 	}

@@ -665,6 +665,9 @@ func tallyWithPanel(dir string, readLedger func(string) ([][]byte, error), regis
 			v.Findings = findings
 			if slot, err := SlotFinding(payload); err == nil {
 				v.SlotSHA256 = slot.SHA256
+				if round.VerdictSchema != 2 && len(payload.ConcreteChangesRequired) == 0 {
+					v.SlotSHA256 = findingHash([]byte(payload.Rationale))
+				}
 			}
 		}
 		if offRoster {

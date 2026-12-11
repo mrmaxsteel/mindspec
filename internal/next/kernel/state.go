@@ -141,7 +141,7 @@ func ReadState(store *Store, specID, specDir string) (State, error) {
 		for _, path := range paths {
 			data, err := panel.ReadVerdictFile(path, p.Panel.VerdictSchema)
 			if err != nil {
-				return s, termsafe.NewWrappedFailure(err, fmt.Sprintf("read verdict in %s: %s", p.Dir, err), fmt.Sprintf("in %s, repair %s, then rerun the command", p.Dir, filepath.Base(path)))
+				return s, pathFailure(err, fmt.Sprintf("read verdict in %s: ", p.Dir), fmt.Sprintf("in %s, repair %s, then rerun the command", p.Dir, filepath.Base(path)))
 			}
 			s.Verdicts[path] = data
 		}

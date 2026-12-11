@@ -108,8 +108,16 @@ func seedSlotClosed(t *testing.T, f *kerneltest.Fixture, id string, receipt kern
 // verdict and a receipt that names its hash.
 func closeSlotPass(t *testing.T, f *kerneltest.Fixture, id string, data []byte) {
 	t.Helper()
-	stored, _, err := panel.NormaliseVerdict(data, nil)
-	f.Must(err)
+	var payload struct {
+		Schema int `json:"schema"`
+	}
+	f.Must(json.Unmarshal(data, &payload))
+	stored := data
+	if payload.Schema != 0 && payload.Schema != 1 {
+		var err error
+		stored, _, err = panel.NormaliseVerdict(data, nil)
+		f.Must(err)
+	}
 	seedClosed(t, f, id, nil)
 	kerneltest.SlotReceipt(f, id, stored)
 }

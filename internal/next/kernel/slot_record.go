@@ -24,8 +24,8 @@ func slotRecord(s State, t Tuple, name string) (string, error) {
 	return readSlotRecord(s, t, name, false)
 }
 
-// slotRepairRecord reads a registered record as stored bytes. An attempt file
-// remains incoming evidence and keeps the incoming parser and limit.
+// slotRepairRecord reads a registered record with the stored limit only if
+// its bytes match the latest submission. Attempt files keep the incoming limit.
 func slotRepairRecord(s State, t Tuple, name string) (string, error) {
 	path, err := slotVerdictPath(s, t)
 	if err == nil {
@@ -54,16 +54,17 @@ func readSlotRecord(s State, t Tuple, name string, storedRecord bool) (string, e
 			return "", err
 		}
 	}
-	f, err := os.Open(checked.resolved)
-	if err != nil {
-		return "", pathFailure(err, "verdict file is not readable: ", slotRecovery(s, t))
-	}
-	defer f.Close()
-	limit := panel.MaxVerdictBytes
+	var data []byte
 	if storedRecord {
-		limit = panel.MaxStoredVerdictBytes
+		data, err = panel.ReadVerdictFile(checked.resolved, 2)
+	} else {
+		f, openErr := os.Open(checked.resolved)
+		if openErr != nil {
+			return "", pathFailure(openErr, "verdict file is not readable: ", slotRecovery(s, t))
+		}
+		defer f.Close()
+		data, err = io.ReadAll(io.LimitReader(f, int64(panel.MaxVerdictBytes)+1))
 	}
-	data, err := io.ReadAll(io.LimitReader(f, int64(limit)+1))
 	if err != nil {
 		return "", pathFailure(err, "verdict file is not readable: ", slotRecovery(s, t))
 	}
