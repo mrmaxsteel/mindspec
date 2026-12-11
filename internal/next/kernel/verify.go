@@ -98,7 +98,7 @@ func roundFindings(s State, res *panel.Result) ([]Finding, map[string]string, er
 		text := strings.Join(texts, "\n")
 		identity := recordDigest(data)
 		if parsed {
-			identity = recordDigest([]byte(text))
+			identity, _ = panel.FindingIdentity(payload, "veto")
 		}
 		if !hasText {
 			text = "the verdict file gives no reason"

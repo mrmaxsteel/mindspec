@@ -43,6 +43,46 @@ func findingHash(text []byte) string {
 	return hex.EncodeToString(sum[:])
 }
 
+// FindingIdentity hashes full redacted text before any cap. Slot lists use
+// compact JSON; vetoes join the rationale and changes with newlines.
+func FindingIdentity(v FindingVerdict, id string) (string, error) {
+	texts := v.ConcreteChangesRequired
+	list := false
+	switch id {
+	case "veto":
+		texts = append([]string{v.Rationale}, texts...)
+	case "slot":
+		list = len(texts) > 0
+		if !list {
+			texts = []string{v.Rationale}
+		}
+	default:
+		if !findingIDPattern.MatchString(id) {
+			return "", fmt.Errorf("unknown finding id")
+		}
+		i, err := strconv.Atoi(id[4 : len(id)-1])
+		if len(texts) == 0 {
+			texts = []string{v.Rationale}
+		}
+		if err != nil || i >= len(texts) {
+			return "", fmt.Errorf("unknown finding id")
+		}
+		texts = texts[i : i+1]
+	}
+	safe := make([]string, len(texts))
+	for i, text := range texts {
+		safe[i] = RedactFindingPaths(text)
+	}
+	if list {
+		raw, err := json.Marshal(safe)
+		if err != nil {
+			return "", err
+		}
+		return findingHash(raw), nil
+	}
+	return findingHash([]byte(strings.Join(safe, "\n"))), nil
+}
+
 // Findings implements OQ-4. An empty REQUEST_CHANGES verdict is INVALID rather
 // than an empty, vacuously discharged slot. Other recognized verdicts have no
 // blocking findings. The input is a single latest-round verdict selected by
@@ -66,7 +106,12 @@ func Findings(v FindingVerdict) ([]Finding, error) {
 	out := make([]Finding, len(texts))
 	for i, text := range texts {
 		text = RedactFindingPaths(text)
-		out[i] = Finding{ID: "ccr[" + strconv.Itoa(i) + "]", Text: text, SHA256: findingHash([]byte(text))}
+		id := "ccr[" + strconv.Itoa(i) + "]"
+		identity, err := FindingIdentity(v, id)
+		if err != nil {
+			return nil, err
+		}
+		out[i] = Finding{ID: id, Text: text, SHA256: identity}
 	}
 	return out, nil
 }
@@ -86,14 +131,11 @@ func SlotFinding(v FindingVerdict) (Finding, error) {
 	for i, f := range findings {
 		texts[i] = f.Text
 	}
-	raw := []byte(RedactFindingPaths(v.Rationale))
-	if len(v.ConcreteChangesRequired) > 0 {
-		raw, err = json.Marshal(texts)
-		if err != nil {
-			return Finding{}, err
-		}
+	identity, err := FindingIdentity(v, "slot")
+	if err != nil {
+		return Finding{}, err
 	}
-	return Finding{ID: "slot", Text: strings.Join(texts, "\n"), SHA256: findingHash(raw)}, nil
+	return Finding{ID: "slot", Text: strings.Join(texts, "\n"), SHA256: identity}, nil
 }
 
 // ReadFindingVerdict refuses stale rounds and absent slots, then reads the

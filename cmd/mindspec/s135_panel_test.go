@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -141,6 +142,19 @@ func TestS135SubmitStoredGrowth(t *testing.T) {
 			dir := filepath.Join(f.SpecDir, "reviews", "1")
 			file := filepath.Join(dir, "incoming.json")
 			f.Must(os.WriteFile(file, raw, 0600))
+			target := panel.SubmitTarget{Dir: dir, Slot: "R1", Round: 1}
+			old := v
+			old.Rationale += "old publication"
+			_, err = panel.Submit(target, paneltest.Bytes(t, old), paneltest.Resolve)
+			f.Must(err)
+			target.AfterAppend = func() error { return errors.New("injected append failure") }
+			_, err = panel.Submit(target, raw, paneltest.Resolve)
+			if err == nil || !strings.Contains(err.Error(), "injected append failure") {
+				t.Fatalf("append seam did not fail: %v", err)
+			}
+			bad := v
+			bad.Slot, bad.Rationale = "R2", strings.Repeat("x", 2*panel.MaxVerdictBytes)
+			f.Must(os.WriteFile(filepath.Join(dir, "R2-round-1.json"), paneltest.Bytes(t, bad), 0600))
 			if route == "submit" {
 				old := submitCommandStateFn
 				submitCommandStateFn = func(_, _ string) (kernel.State, error) { return f.State(), nil }
@@ -169,5 +183,51 @@ func TestS135SubmitStoredGrowth(t *testing.T) {
 				t.Fatal("submit shortened blocking text")
 			}
 		})
+	}
+}
+
+func TestS135Schema1VerbIdentity(t *testing.T) {
+	f := paneltest.NewLegacy(t)
+	payload := panel.FindingVerdict{Verdict: panel.VerdictRequestChanges, Rationale: "check /tmp/private/proof.txt"}
+	for _, slot := range []string{"R1", "R2"} {
+		v := panel.FindingVerdict{Verdict: panel.VerdictApprove}
+		if slot == "R1" {
+			v = payload
+		}
+		data, err := json.Marshal(v)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(f.Dir, slot+"-round-1.json"), data, 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	v, err := panel.ReadFindingVerdict(f.Dir, "R1", 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	minted, err := pickFinding(v, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	res, err := panel.Tally(f.Dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !res.Complete() || res.PassRule(true) {
+		t.Fatal("fixture must have an unresolved finding")
+	}
+	res.Panel.Refutations = []panel.Refutation{{Slot: "R1", Round: 1, Finding: minted.ID, FindingSHA256: minted.SHA256}}
+	if !res.PassRule(true) {
+		t.Fatal("verb-minted refutation did not discharge the schema-1 path finding")
+	}
+	res.Panel.Refutations[0].FindingSHA256 = strings.Repeat("0", 64)
+	if res.PassRule(true) {
+		t.Fatal("a changed identity discharged the finding")
+	}
+	res.Panel.Refutations = nil
+	res.Panel.Deferrals = []panel.Deferral{{Slot: "R1", Round: 1, Finding: minted.ID, FindingSHA256: minted.SHA256, FindingText: minted.Text, Bead: "follow-up", By: "operator", CreatedAt: paneltest.CreatedAt}}
+	if len(res.EffectiveDeferrals()) != 1 || !res.PassRule(true) {
+		t.Fatal("verb-minted deferral did not discharge the schema-1 path finding")
 	}
 }

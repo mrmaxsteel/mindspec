@@ -1,6 +1,7 @@
 package panel
 
 import (
+	"errors"
 	"fmt"
 	"io"
 	"path/filepath"
@@ -9,6 +10,10 @@ import (
 	"github.com/mrmaxsteel/mindspec/internal/safefile"
 	"github.com/mrmaxsteel/mindspec/internal/termsafe"
 )
+
+// ErrVerdictFileSize marks a file that cannot count as a stored verdict.
+// A state scan can leave its slot open; repair must reject its bytes.
+var ErrVerdictFileSize = errors.New("verdict file size is not valid")
 
 // ReadVerdictFile reads a regular verdict file without following its final
 // symlink or waiting on a pipe. A v2 file above the incoming limit must match
@@ -31,7 +36,7 @@ func ReadVerdictFile(path string, schema int) ([]byte, error) {
 		return nil, closeErr
 	}
 	if schema == 2 && len(data) > MaxStoredVerdictBytes {
-		return nil, fmt.Errorf("stored verdict exceeds %d bytes", MaxStoredVerdictBytes)
+		return nil, termsafe.NewWrappedFailure(ErrVerdictFileSize, fmt.Sprintf("stored verdict exceeds %d bytes", MaxStoredVerdictBytes), "resubmit through the slot tool call with a verdict of at most "+strconv.Itoa(MaxVerdictBytes)+" bytes")
 	}
 	if schema == 2 && len(data) > MaxVerdictBytes {
 		match := verdictFileRE.FindStringSubmatch(filepath.Base(path))
@@ -47,7 +52,7 @@ func ReadVerdictFile(path string, schema int) ([]byte, error) {
 				}
 			}
 		}
-		return nil, termsafe.NewFailure(fmt.Sprintf("verdict file is larger than %d bytes and has no matching latest submission", MaxVerdictBytes), "resubmit through the slot tool call with a verdict of at most "+strconv.Itoa(MaxVerdictBytes)+" bytes")
+		return nil, termsafe.NewWrappedFailure(ErrVerdictFileSize, fmt.Sprintf("verdict file is larger than %d bytes and has no matching latest submission", MaxVerdictBytes), "resubmit through the slot tool call with a verdict of at most "+strconv.Itoa(MaxVerdictBytes)+" bytes")
 	}
 	return data, nil
 }

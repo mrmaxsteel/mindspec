@@ -152,6 +152,7 @@ type Verdict struct {
 	Findings   []Finding
 	FileSHA256 string
 	SlotSHA256 string
+	payload    *FindingVerdict
 	// ArtifactPaths maps v2 finding IDs to their optional repository paths.
 	ArtifactPaths map[string]string
 	// ReadError marks an unreadable verdict as INVALID. It cannot supply findings.
@@ -663,11 +664,9 @@ func tallyWithPanel(dir string, readLedger func(string) ([][]byte, error), regis
 			findings, err := Findings(payload)
 			v.Invalid = err != nil
 			v.Findings = findings
+			v.payload = &payload
 			if slot, err := SlotFinding(payload); err == nil {
 				v.SlotSHA256 = slot.SHA256
-				if round.VerdictSchema != 2 && len(payload.ConcreteChangesRequired) == 0 {
-					v.SlotSHA256 = findingHash([]byte(payload.Rationale))
-				}
 			}
 		}
 		if offRoster {
