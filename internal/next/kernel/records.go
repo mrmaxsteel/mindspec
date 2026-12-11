@@ -85,7 +85,6 @@ type GateRound struct {
 	Slots     []string          `json:"slots"`
 	SlotCount int               `json:"slot_count"`
 	Paths     []string          `json:"paths,omitempty"`
-	Lenses    []SlotLens        `json:"lenses,omitempty"`
 	Lens      string            `json:"lens,omitempty"`
 	Verify    string            `json:"verify,omitempty"`
 	Prior     *GateRound        `json:"prior,omitempty"`

@@ -120,17 +120,12 @@ func publishSubmittedReview(state kernel.State, step string, receipt kernel.Rece
 		if err != nil {
 			return err
 		}
-		_, err = panel.Submit(panel.SubmitTarget{Dir: reg.Dir, Spec: state.SpecID, Panel: reg.Slug(), Slot: slot, Round: tuple.Round, SlotDir: layout.Dir}, data, func(p panel.Panel, roster panel.RosterSlot) (panel.SubmitResolution, error) {
+		_, err = panel.SubmitStored(panel.SubmitTarget{Dir: reg.Dir, Spec: state.SpecID, Panel: reg.Slug(), Slot: slot, Round: tuple.Round, SlotDir: layout.Dir}, data, func(p panel.Panel, roster panel.RosterSlot) (panel.SubmitResolution, error) {
 			resolved, err := resolveEffectivePanelSlot(cfg, reg.Dir, p, roster)
 			if err != nil {
 				return resolved, err
 			}
-			item := ""
-			if p.BeadID != nil {
-				item = *p.BeadID
-			}
-			resolved.Landed, err = landedBindingFor(panelSubmitMetadataFn, item, reg.Slug(), tuple.Round)
-			return resolved, err
+			return resolvePanelLanding(resolved, p, reg.Slug(), tuple.Round, panelSubmitMetadataFn)
 		})
 		return err
 	}

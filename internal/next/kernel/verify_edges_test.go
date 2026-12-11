@@ -69,8 +69,8 @@ func TestS134Verify_Schema1SlotRedaction(t *testing.T) {
 	if !has || len(findings) != 1 || findings[0].Finding != "slot" || findings[0].Slot != "R1" || findings[0].Text != want || strings.Contains(findings[0].Text, "/Users/") || strings.Contains(findings[0].Text, "/tmp/") {
 		t.Fatalf("schema-1 slot text is not redacted: %+v", findings)
 	}
-	if findings[0].FindingSHA256 != fmt.Sprintf("%x", sha256.Sum256([]byte(raw))) {
-		t.Fatal("schema-1 slot digest must pin the raw rationale")
+	if findings[0].FindingSHA256 != fmt.Sprintf("%x", sha256.Sum256([]byte(want))) {
+		t.Fatal("schema-1 slot digest must pin the redacted rationale")
 	}
 	lease, err := kernel.Lease(f.State(), kernel.LeaseOptions{Step: id}, kernel.LeaseDeps{})
 	f.Must(err)
@@ -78,7 +78,7 @@ func TestS134Verify_Schema1SlotRedaction(t *testing.T) {
 	f.Must(err)
 	res, err = panel.Tally(dir)
 	f.Must(err)
-	if len(res.Panel.Refutations) != 1 || res.Panel.Refutations[0].Finding != "slot" || res.Panel.Refutations[0].FindingText != want {
+	if !res.PassRule(true) || len(res.Panel.Refutations) != 1 || res.Panel.Refutations[0].Finding != "slot" || res.Panel.Refutations[0].FindingText != want {
 		t.Fatalf("schema-1 close lost redacted finding text: %+v", res.Panel.Refutations)
 	}
 	lines, err := panel.ReadLedger(dir)

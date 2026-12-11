@@ -166,6 +166,7 @@ func Register(f *Fixture, gate string, registration kernel.RegistrationRecord) {
 		// that absence while supplying the closed lens prerequisite as history.
 		round = kernel.GateRound{Round: registration.Round, Subject: registration.Subject, SlotCount: len(registration.Slots)}
 		id := fmt.Sprintf("%s.r%d.lens", tuple.Gate, round.Round)
+		round.Lens = id
 		f.Create(id, gate)
 		record := kernel.LensRecord{Step: id, Lenses: []kernel.SlotLens{}}
 		selected, err := kernel.RoundReviewerSlots(cfg, gateKind, round)
@@ -192,11 +193,13 @@ func Register(f *Fixture, gate string, registration kernel.RegistrationRecord) {
 	selected, err := kernel.RoundReviewerSlots(cfg, gateKind, rosterRound)
 	f.Must(err)
 	roster := []panel.RosterSlot{}
+	lenses, err := kernel.RoundLenses(f.State(), round)
+	f.Must(err)
 	for i, slot := range registration.Slots {
 		r := selected[i]
 		entry := panel.RosterSlot{Slot: slot, Family: r.Family, Model: r.Model, Lens: r.Lens}
 		if r.Lens != "adversarial" {
-			for _, lens := range round.Lenses {
+			for _, lens := range lenses {
 				if lens.Slot == slot {
 					entry.Focus = lens.Lens
 				}
@@ -288,7 +291,7 @@ func Lens(f *Fixture, gate string, record kernel.LensRecord) string {
 		metadata[kernel.KeyRePanel] = scope
 	}
 	f.Must(f.Store.WriteMetadata(record.Step, metadata))
-	round.Lens, round.Lenses = record.Step, record.Lenses
+	round.Lens = record.Step
 	f.Must(f.Store.WriteMetadata(gate, kernel.Metadata(kernel.KeyRound, round)))
 	closeRecord(f, record.Step)
 	return record.Step

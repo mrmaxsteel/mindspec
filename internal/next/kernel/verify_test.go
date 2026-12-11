@@ -138,7 +138,7 @@ func TestS134Verify_VetoFiles(t *testing.T) {
 				if !unexpected && i == 1 {
 					v = paneltest.Verdict(panel.VerdictRequestChanges)
 					v.HardBlock = true
-					v.Rationale = "retain this full veto rationale /Users/example/private/source.go"
+					v.Rationale = "retain this full veto rationale /Users/" + strings.Repeat("x", 8) + "/private/source.go"
 					v.ConcreteChangesRequired[0].Text = "retain this full veto change /tmp/private/change.txt"
 					v.ConcreteChangesRequired = append(v.ConcreteChangesRequired, v.ConcreteChangesRequired[0])
 					v.ConcreteChangesRequired[1].Text = "retain the second full veto change"
@@ -150,7 +150,7 @@ func TestS134Verify_VetoFiles(t *testing.T) {
 				closeSlotPass(t, f, gate+".r1."+v.Slot, data)
 			}
 			if unexpected {
-				put(t, filepath.Join(dir, "R9-round-1.json"), `{"verdict":"REJECT","rationale":"stray veto /Users/example/private/source.go","concrete_changes_required":["stray change /tmp/private/change.txt"]}`)
+				put(t, filepath.Join(dir, "R9-round-1.json"), `{"verdict":"REJECT","rationale":"stray veto /tmp/private/source.go","concrete_changes_required":["stray change /tmp/private/change.txt"]}`)
 			}
 			reduce(t, f, true)
 			id, v := verifyRecord(t, f, gate, 1)
@@ -167,8 +167,12 @@ func TestS134Verify_VetoFiles(t *testing.T) {
 			}
 			data, err := os.ReadFile(filepath.Join(dir, findings[0].Slot+"-round-1.json"))
 			f.Must(err)
-			if findings[0].FindingSHA256 != fmt.Sprintf("%x", sha256.Sum256(data)) {
-				t.Fatal("veto digest changed after redaction")
+			wantDigest := fmt.Sprintf("%x", sha256.Sum256(data))
+			if !unexpected {
+				wantDigest = fmt.Sprintf("%x", sha256.Sum256([]byte(findings[0].Text)))
+			}
+			if findings[0].FindingSHA256 != wantDigest {
+				t.Fatal("veto digest does not pin its redacted text or unparseable bytes")
 			}
 			lease, err := kernel.Lease(f.State(), kernel.LeaseOptions{Step: id}, kernel.LeaseDeps{})
 			f.Must(err)

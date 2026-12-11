@@ -102,6 +102,14 @@ func (r *Result) refutationApplies(v Verdict, ref Refutation) bool {
 	if ref.FindingSHA256 == "" {
 		return r.Panel.Telemetry == ""
 	}
+	if !validFindingID(ref.Finding) {
+		return false
+	}
+	if v.payload != nil {
+		identity, err := FindingIdentity(*v.payload, ref.Finding)
+		return err == nil && ref.FindingSHA256 == identity
+	}
+	// Legacy in-memory verdicts can carry only cached hashes.
 	if ref.Finding == "slot" {
 		return ref.FindingSHA256 == v.SlotSHA256
 	}

@@ -30,26 +30,7 @@ func TestS134Submit_RepairFinalMetadataBound(t *testing.T) {
 				changeActorMetadata(t, f, id, "open", kernel.KeyClose, kernel.KeyClosing, kernel.KeyReturns)
 				leaseActor(t, f, id, kernel.LeaseDeps{})
 			}
-			if kind == "lens" {
-				// Model the lens hook's round update before the receipt.
-				gate := f.Items[0] + ".review"
-				round, _, err := kernel.Decode[kernel.GateRound](actorRecord(t, f, gate).Metadata, kernel.KeyRound)
-				f.Must(err)
-				round.Lenses = nil
-				f.Must(f.Store.WriteMetadata(gate, kernel.Metadata(kernel.KeyRound, round)))
-				t.Cleanup(kernel.ReplaceCloseWriteHookForTest(kind, func(_ kernel.State, r kernel.Record, _ kernel.Receipt) ([]kernel.Write, error) {
-					data, _, err := kernel.Decode[string](r.Metadata, kernel.KeyRecord)
-					if err != nil {
-						return nil, err
-					}
-					var record kernel.LensRecord
-					if err := json.Unmarshal([]byte(data), &record); err != nil {
-						return nil, err
-					}
-					round.Lenses = record.Lenses
-					return []kernel.Write{{Kind: "metadata", ID: gate, Metadata: kernel.Metadata(kernel.KeyRound, round)}}, nil
-				}))
-			}
+
 			changeActorMetadata(t, f, id, "closed")
 			f.Must(f.Store.WriteMetadata(id, kernel.Metadata(kernel.KeyTakes, []kernel.TakeReason{{Via: "lease", Generation: 1, Reason: strings.Repeat("h", kernel.MetadataLimit-4096)}})))
 			before := actorRecord(t, f, id)
