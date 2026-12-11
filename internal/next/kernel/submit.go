@@ -311,7 +311,11 @@ func Submit(state State, options SubmitOptions) (Output, error) {
 					}
 				}
 
-				s.Store.submissionIdentity(submissionIdentity(options, record))
+				if !options.Repair {
+					s.Store.submissionIdentity(submissionIdentity(options, record))
+				} else {
+					updates[KeyPending] = nil
+				}
 				// The receipt, repair event and superseded lease share one
 				// durable write.
 				updates[KeyClose] = receipt

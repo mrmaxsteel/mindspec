@@ -6,7 +6,8 @@
   "status": "closed",
   "labels": [
     "mindspec",
-    "spec:001-x"
+    "spec:001-x",
+    "mindspec-key:test-1.1.review"
   ],
   "metadata": {
     "mindspec_key": "test-1.1.review",

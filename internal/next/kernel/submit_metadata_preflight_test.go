@@ -112,6 +112,7 @@ func TestS134Submit_RepairEventAndReceiptTogether(t *testing.T) {
 	actorCommit(t, f, "verdict.json", data, "")
 	f.Must(f.Store.WriteMetadata(id, kernel.Metadata(kernel.KeyRecord, data)))
 	changeActorMetadata(t, f, id, "closed")
+	f.Must(f.Store.WriteMetadata(id, kernel.Metadata(kernel.KeyPending, map[string]any{"identity": "interrupted"})))
 	before := actorRecord(t, f, id)
 	run := f.Store.Run
 	receiptError := errors.New("receipt store failed")
@@ -135,6 +136,18 @@ func TestS134Submit_RepairEventAndReceiptTogether(t *testing.T) {
 	if !reflect.DeepEqual(before, after) {
 		t.Error("failed repair receipt changed the step")
 	}
+	_, err = kernel.Submit(f.State(), kernel.SubmitOptions{Step: id, Repair: true, Reason: "recover", Artifact: "verdict.json"})
+	f.Must(err)
+	receipt := actorReceipt(t, f, id)
+	if !receipt.Repaired || receipt.Via != "repair" || actorRecord(t, f, id).Metadata[kernel.KeyPending] != nil {
+		t.Fatalf("repair retry did not finish and clear its continuation: %+v", receipt)
+	}
+	history, _, err := kernel.Decode[[]kernel.TakeReason](actorRecord(t, f, id).Metadata, kernel.KeyTakes)
+	f.Must(err)
+	if len(history) != 1 || history[0].Via != "repair" {
+		t.Fatalf("repair retry did not store one repair event: %+v", history)
+	}
+
 }
 
 // A halt first stores an answer, then adds halt_answer to its final receipt.

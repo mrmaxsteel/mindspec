@@ -687,6 +687,27 @@ func TestS134Verify_MetadataBound(t *testing.T) {
 	}
 	lease, err := kernel.Lease(f.State(), kernel.LeaseOptions{Step: id}, kernel.LeaseDeps{})
 	f.Must(err)
+	// Keep the full continuation within the bound, then decode it on retry.
+	run := f.Store.Run
+	failed := false
+	f.Store.Run = func(args ...string) ([]byte, error) {
+		if len(args) > 3 && args[0] == "update" && args[1] == f.ID(id) && args[2] == "--metadata" && hasReceiptMetadata(t, args[3]) {
+			failed = true
+			return nil, fmt.Errorf("receipt store failed")
+		}
+		return run(args...)
+	}
+	_, err = submitVerify(t, f, v, lease, nil)
+	f.Store.Run = run
+	if !failed || err == nil || !strings.Contains(err.Error(), "receipt store failed") {
+		t.Fatalf("receipt write failure did not fire: failed=%v err=%v", failed, err)
+	}
+	pending := record(t, f, id)
+	if pending.Metadata[kernel.KeyClose] != nil || pending.Metadata[kernel.KeyPending] == nil {
+		t.Fatal("failed receipt did not leave a continuation without a receipt")
+	}
+	_, err = kernel.CheckMetadataSize(id, pending.Metadata)
+	f.Must(err)
 	_, err = submitVerify(t, f, v, lease, nil)
 	f.Must(err)
 	returns, _, err := kernel.Decode[[]kernel.VerifyReturn](record(t, f, id).Metadata, kernel.KeyReturns)
