@@ -468,7 +468,9 @@ func markedTitle(title string) string {
 }
 
 // Create creates or reuses one computed identity and never adopts a collision.
-func (s *Store) Create(c CreateRecord) (*Record, error) {
+func (s *Store) Create(c CreateRecord) (*Record, error) { return s.create(c, true) }
+
+func (s *Store) create(c CreateRecord, reserve bool) (*Record, error) {
 	t, err := kernelid.Parse(c.ID)
 	if err != nil || t != c.Tuple || t.Epic != s.Epic {
 		return nil, fmt.Errorf("create needs a matching kernel tuple")
@@ -497,6 +499,20 @@ func (s *Store) Create(c CreateRecord) (*Record, error) {
 	parent, err := s.owned(c.Parent)
 	if err != nil {
 		return nil, err
+	}
+	if reserve {
+		// The parent is a write target for each new child identity.
+		children, _, err := Decode[map[string]bool](parent.Metadata, "mindspec_children")
+		if err != nil {
+			return nil, err
+		}
+		if children == nil {
+			children = map[string]bool{}
+		}
+		children[c.ID] = true
+		if err := s.WriteMetadata(parent.Key(), Metadata("mindspec_children", children)); err != nil {
+			return nil, err
+		}
 	}
 	if s.stage != nil {
 		s.stage.writes = append(s.stage.writes, stagedWrite{Kind: "create", Create: &c})

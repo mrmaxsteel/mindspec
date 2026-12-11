@@ -160,7 +160,7 @@ func TestS135LockScope(t *testing.T) {
 				if event == "git" {
 					gits++
 				}
-				if held && event != "bd:list" && event != "bd:show" && event != "bd:update" && event != "bd:create" && event != "bd:dep" && event != "token-check" {
+				if held && event != "bd:show" && event != "bd:update" && event != "bd:create" && event != "bd:dep" && event != "token-check" {
 					t.Errorf("%s ran with lock held", event)
 				}
 				if event == "bd:update" || event == "bd:create" || event == "bd:dep" {
@@ -340,12 +340,8 @@ func TestS135ConcurrentCreate(t *testing.T) {
 				}
 			}
 			err = b.Commit()
-			if conflict {
-				if !errors.Is(err, kernel.ErrCASMismatch) || !strings.Contains(err.Error(), "recovery: rerun") {
-					t.Fatalf("conflicting create: %v", err)
-				}
-			} else {
-				f.Must(err)
+			if !errors.Is(err, kernel.ErrCASMismatch) || !strings.Contains(err.Error(), "recovery: rerun") {
+				t.Fatalf("concurrent create: %v", err)
 			}
 			f.Store.ResetIndex()
 			r, err := f.Store.Lookup(id)
@@ -402,5 +398,61 @@ func TestS135CommandIndex(t *testing.T) {
 	f.Must(err)
 	if row.Metadata["index-test"] != true {
 		t.Fatal("committed keyed lookup lost an own write")
+	}
+}
+
+func TestS135ResumeAfterLeaseChange(t *testing.T) {
+	for _, change := range []string{"take", "grant"} {
+		for _, lateFirst := range []bool{false, true} {
+			t.Run(fmt.Sprintf("%s/late-first=%t", change, lateFirst), func(t *testing.T) {
+				f, id, deps := actorFixture(t)
+				a := leaseActor(t, f, id, deps)
+				commit := actorCommit(t, f, "proof.json", "{}", "bead/"+f.Items[0])
+				f.Fake.Writes, f.Fake.FailWrite = 0, 2
+				_, err := kernel.Submit(f.State(), kernel.SubmitOptions{Step: id, Lease: a.Token, Commit: commit})
+				if err == nil || f.Fake.Records[f.ID(id)].Metadata[kernel.KeyPending] == nil {
+					t.Fatal("partial submit did not leave a continuation")
+				}
+				f.Fake.FailWrite = 0
+				options := kernel.LeaseOptions{Step: id, Take: change == "take"}
+				if options.Take {
+					options.Reason = "replace actor"
+				} else {
+					kerneltest.SetClock(t, a.Lease.Expires.Add(time.Minute))
+				}
+				f.Store.ResetIndex()
+				b, err := kernel.Lease(f.State(), options, deps)
+				f.Must(err)
+				submit := func(token string) error {
+					f.Store.ResetIndex()
+					_, err := kernel.Submit(f.State(), kernel.SubmitOptions{Step: id, Lease: token, Commit: commit})
+					return err
+				}
+				if lateFirst {
+					err = submit(a.Token)
+					if err == nil {
+						r := f.Fake.Records[f.ID(id)]
+						receipt, _, e := kernel.Decode[kernel.Receipt](r.Metadata, kernel.KeyClose)
+						f.Must(e)
+						lease, _, e := kernel.Decode[kernel.LeaseRecord](r.Metadata, kernel.KeyLease)
+						f.Must(e)
+						if receipt.SupersededGeneration != b.Lease.Generation || lease.Ended != "superseded" {
+							t.Fatal("late continuation omitted the superseded lease")
+						}
+						return
+					}
+				}
+				f.Must(submit(b.Token))
+				if err := submit(a.Token); err == nil {
+					t.Fatal("old actor replaced the new holder's receipt")
+				}
+				r := f.Fake.Records[f.ID(id)]
+				receipt, _, err := kernel.Decode[kernel.Receipt](r.Metadata, kernel.KeyClose)
+				f.Must(err)
+				if receipt.Generation != b.Lease.Generation || r.Status != "closed" || r.Metadata[kernel.KeyPending] != nil {
+					t.Fatal("new holder did not finish its submission")
+				}
+			})
+		}
 	}
 }

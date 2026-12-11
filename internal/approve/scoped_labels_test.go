@@ -12,6 +12,7 @@ import (
 	"github.com/mrmaxsteel/mindspec/internal/executor"
 	"github.com/mrmaxsteel/mindspec/internal/next/kernel"
 	"github.com/mrmaxsteel/mindspec/internal/next/kernel/kerneltest"
+	"github.com/mrmaxsteel/mindspec/internal/validate"
 )
 
 type s135ForkExecutor struct {
@@ -186,5 +187,27 @@ func TestS135ForkFailureBeforeWrite(t *testing.T) {
 		if kerneltest.IsWrite(args) {
 			t.Fatalf("fork refusal wrote: %v", args)
 		}
+	}
+}
+
+func TestS135PlanCreateLabels(t *testing.T) {
+	old := planRunBDFn
+	t.Cleanup(func() { planRunBDFn = old })
+	created := false
+	planRunBDFn = func(args ...string) ([]byte, error) {
+		if args[0] == "create" {
+			created = true
+			if !slices.Contains(args, "mindspec,spec:001-x") {
+				t.Fatal("plan bead create omitted the spec label")
+			}
+			return []byte(`{"id":"test-child"}`), nil
+		}
+		return nil, nil
+	}
+	content := enrolPlan(1)
+	sections := validate.ParseBeadSections(content)
+	_, _, err := createBeadsFromParsed(t.TempDir(), "001-x", "test-epic", content, sections, []validate.WorkChunk{{ID: 1}})
+	if err != nil || !created {
+		t.Fatalf("plan bead create: created=%t err=%v", created, err)
 	}
 }

@@ -25,9 +25,10 @@ type stagedWrite struct {
 	Panel    *PanelWrite    `json:"panel,omitempty"`
 }
 type pendingSubmission struct {
-	Identity string        `json:"identity"`
-	Primary  string        `json:"primary"`
-	Writes   []stagedWrite `json:"writes"`
+	Identity   string        `json:"identity"`
+	Primary    string        `json:"primary"`
+	Generation int           `json:"generation"`
+	Writes     []stagedWrite `json:"writes"`
 }
 type writeStage struct {
 	source      *Store
@@ -68,7 +69,7 @@ func (w stagedWrite) apply(dst *Store) error {
 	case "panel":
 		return applyWrite(dst, Write{Kind: "panel", Panel: w.Panel})
 	case "create":
-		_, err := dst.Create(*w.Create)
+		_, err := dst.create(*w.Create, false)
 		return err
 	case "metadata":
 		if len(w.Metadata) == 0 {
@@ -194,64 +195,7 @@ func sameRecord(a, b Record) bool {
 	return bytes.Equal(normalize(a), normalize(b))
 }
 
-// checkCreates refreshes computed identities that have no physical id yet.
-func (s *Store) checkCreates(writes []stagedWrite) error {
-	creates := map[string]CreateRecord{}
-	for _, w := range writes {
-		if w.Create != nil {
-			creates[w.Create.ID] = *w.Create
-		}
-	}
-	if len(creates) == 0 {
-		return nil
-	}
-	fresh := &Store{Root: s.Root, Epic: s.Epic, Run: s.Run, Spec: s.Spec}
-	rows, err := fresh.All()
-	if err != nil {
-		return err
-	}
-	for key, c := range creates {
-		present, err := fresh.Lookup(key)
-		if err != nil {
-			return ErrCASMismatch
-		}
-		before, err := s.Lookup(key)
-		if err != nil {
-			return err
-		}
-		if present == nil {
-			if before != nil {
-				return ErrCASMismatch
-			}
-			continue
-		}
-		if before != nil && !sameRecord(*before, *present) {
-			return ErrCASMismatch
-		}
-		if before == nil {
-			parent, err := fresh.Lookup(c.Parent)
-			if err != nil {
-				return err
-			}
-			if parent == nil {
-				return ErrCASMismatch
-			}
-			want := Record{ID: present.ID, Parent: parent.ID, Title: markedTitle(c.Title), Type: c.Type, Status: "open", Labels: []string{"mindspec", "spec:" + s.Spec}, Metadata: mergedMetadata(c.Metadata, map[string]any{KeyTuple: c.Tuple, KeyID: ComputedKey(c.ID)})}
-			if !sameRecord(want, *present) {
-				return ErrCASMismatch
-			}
-		}
-	}
-	// Keep only command inputs and matching creates in the command index.
-	for _, r := range rows {
-		if _, ok := creates[r.Key()]; ok {
-			s.put(r)
-		}
-	}
-	return nil
-}
-
-// Commit rechecks write targets and create identities, then writes receipts last.
+// Commit rechecks write targets, then writes receipts last.
 func (s *Store) Commit() error {
 	if s.stage == nil || len(s.stage.writes) == 0 {
 		return nil
@@ -268,6 +212,13 @@ func (s *Store) Commit() error {
 		p.identity = ""
 	}
 	plan := pendingSubmission{Identity: p.identity, Primary: p.lastReceipt}
+	if primary, ok := p.before[p.lastReceipt]; ok {
+		lease, _, err := Decode[LeaseRecord](primary.Metadata, KeyLease)
+		if err != nil {
+			return err
+		}
+		plan.Generation = lease.Generation
+	}
 	initial := map[string]any{}
 	for _, group := range []int{0, 1, 2} {
 		for _, w := range p.writes {
@@ -330,9 +281,6 @@ func (s *Store) commitPlan(plan pendingSubmission, initial map[string]any) error
 				return err
 			}
 			return fmt.Errorf("store changed before the write: %w\nrecovery: rerun the same command", err)
-		}
-		if err := s.checkCreates(plan.Writes); err != nil {
-			return fmt.Errorf("store changed before create: %w\nrecovery: rerun the same command", err)
 		}
 		if len(initial) > 0 {
 			if err := s.WriteMetadata(plan.Primary, initial); err != nil {

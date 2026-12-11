@@ -11,6 +11,7 @@ import (
 
 	"github.com/mrmaxsteel/mindspec/internal/idvalidate/idrender"
 	"github.com/mrmaxsteel/mindspec/internal/next/kernel/kernelid"
+	"github.com/mrmaxsteel/mindspec/internal/phase"
 	"github.com/mrmaxsteel/mindspec/internal/termsafe"
 	"github.com/mrmaxsteel/mindspec/internal/workspace"
 )
@@ -56,8 +57,6 @@ func Lease(state State, options LeaseOptions, deps LeaseDeps) (LeaseResult, erro
 		if epic == nil {
 			return actorFailure("epic is missing")
 		}
-		raw, present := epic.Metadata["mindspec_phase"]
-		stored, _ := raw.(string)
 		s := state
 		err = WithCASRetry(func() error {
 			s, err := refreshActorState(s)
@@ -189,7 +188,7 @@ func Lease(state State, options LeaseOptions, deps LeaseDeps) (LeaseResult, erro
 		if err != nil {
 			return err
 		}
-		cachePhase = advancePhase && (stored == "plan" || (stored == "" && !present))
+		cachePhase = advancePhase
 		return nil
 	}()
 	if err == nil {
@@ -200,13 +199,24 @@ func Lease(state State, options LeaseOptions, deps LeaseDeps) (LeaseResult, erro
 	}
 	if cachePhase {
 		// The claim is durable. A cache failure must preserve its token.
-		cache, cacheErr := staged.stage.source.Stage()
-		if cacheErr == nil {
-			cacheErr = cache.WriteMetadata(state.Epic, map[string]any{"mindspec_phase": "implement", "mindspec_phase_semantics": "v2"})
-			if cacheErr == nil {
-				cacheErr = cache.Commit()
+		source := staged.stage.source
+		cacheErr := phase.WithPhaseWriteLock(state.Root, state.Epic, source.WriteMetadata, func(stored string, present bool) (map[string]any, error) {
+			if stored == "plan" || (stored == "" && !present) {
+				return map[string]any{"mindspec_phase": "implement", "mindspec_phase_semantics": "v2"}, nil
 			}
-		}
+			return nil, nil
+		}, func() (string, bool, error) {
+			if err := source.CheckUnchanged(state.Epic); err != nil {
+				return "", false, err
+			}
+			epic, err := source.Lookup(state.Epic)
+			if err != nil || epic == nil {
+				return "", false, actorFailure("epic is missing")
+			}
+			raw, present := epic.Metadata["mindspec_phase"]
+			stored, _ := raw.(string)
+			return stored, present, nil
+		})
 		if cacheErr != nil {
 			result.Warnings = append(result.Warnings, fmt.Sprintf("phase cache update failed: %s\nrecovery: mindspec repair phase %s", termsafe.Escape(cacheErr.Error()), idrender.Spec(state.SpecID)))
 		}

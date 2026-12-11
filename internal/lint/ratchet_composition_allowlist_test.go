@@ -9,6 +9,7 @@ package lint
 // (string, error), fail-closed — spec 120 R2/AC-2); Gate additionally
 // names the earlier ingress/D-gate where one fires first.
 var compositionCallAllowlist = map[string]compEntry{
+	"internal/next/kernel/scope.go ResolveScope workspace.SpecDir":                                                      {Count: 1, Gate: "SpecDir validates the resolved spec ID before path composition and returns an error on invalid input. TestS135SlugResolution covers scope selection before the first list."},
 	"cmd/mindspec/next_kernel.go readNextKernelStates workspace.SpecDir":                                                {Count: 1, Gate: "waist: SpecDir validates the resolved identity; TestS134Next_LeaseAndNoForeignWrites covers dispatch"},
 	"internal/complete/kernel.go completeKernelStateFn workspace.SpecDir":                                               {Count: 1, Gate: "waist: SpecDir validates the lineage identity; TestS134Complete_PassingGateCannotBeSkipped covers refusal"},
 	"cmd/mindspec/panel_kernel.go panelCreateKernelGate workspace.SpecDir":                                              {Count: 1, Gate: "SpecID validates the requested spec before SpecDir validates it again. Invalid IDs return no kernel gate. TestS134PanelCreate_InferGateIds covers the shorthand and invalid IDs."},

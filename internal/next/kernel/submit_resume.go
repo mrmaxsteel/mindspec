@@ -33,6 +33,14 @@ func resumeSubmission(s State, options SubmitOptions) (bool, Output, error) {
 	if pending.Identity == "" {
 		return false, Output{}, nil
 	}
+	lease, _, err := CurrentLease(s, *r)
+	if err != nil {
+		return true, Output{}, err
+	}
+	if pending.Generation != lease.Generation {
+		// Rebuild against the current grant, including supersede bookkeeping.
+		return false, Output{}, nil
+	}
 	if receipt, has, _ := Decode[Receipt](r.Metadata, KeyClose); has && receipt.Kind == "superseded" {
 		return false, Output{}, nil
 	}

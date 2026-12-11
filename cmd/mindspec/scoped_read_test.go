@@ -178,7 +178,6 @@ func s135CheckTrace(t *testing.T, f *kerneltest.Fixture, tr *s135Trace, receipt 
 	listed := false
 	writes, last := 0, -1
 	writeIDs := map[int]map[string]bool{}
-	createPass := map[int]bool{}
 	checked := map[int]map[string]bool{}
 	for i, args := range f.Fake.Calls {
 		p := tr.pass[i]
@@ -187,11 +186,9 @@ func s135CheckTrace(t *testing.T, f *kerneltest.Fixture, tr *s135Trace, receipt 
 			checked[p] = map[string]bool{}
 		}
 		if kerneltest.IsWrite(args) {
-			if args[0] == "create" {
-				createPass[p] = true
-			} else if args[0] == "dep" {
+			if args[0] == "dep" {
 				writeIDs[p][args[2]] = true
-			} else {
+			} else if args[0] != "create" {
 				writeIDs[p][args[1]] = true
 			}
 		}
@@ -203,11 +200,7 @@ func s135CheckTrace(t *testing.T, f *kerneltest.Fixture, tr *s135Trace, receipt 
 				t.Fatalf("unscoped list: %v", args)
 			}
 			if tr.locked[i] {
-				if !createPass[tr.pass[i]] {
-					t.Fatal("under-lock list without creates")
-				}
-				// Computed creates have no physical id. Recheck their scoped identities.
-				continue
+				t.Fatal("list ran under the phase lock")
 			}
 			if listed {
 				t.Fatal("command listed twice")
@@ -579,7 +572,7 @@ func TestS135LockScope(t *testing.T) {
 		writes := 0
 		restore := phase.SetOperationHookForTest(func(event string, held bool) {
 			seen[event]++
-			if held && event != "bd:list" && event != "bd:show" && event != "bd:create" && event != "bd:update" && event != "bd:dep" && event != "token-check" {
+			if held && event != "bd:show" && event != "bd:create" && event != "bd:update" && event != "bd:dep" && event != "token-check" {
 				t.Errorf("%s ran under phase lock", event)
 			}
 			if event == "bd:create" || event == "bd:update" || event == "bd:dep" {
