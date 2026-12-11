@@ -22,13 +22,14 @@ import (
 // Request contains only values needed by the supervisor. Started runs before
 // the start pipe is released, so the caller can register the process group.
 type Request struct {
-	Dir      string
-	SlotDir  string
-	Argv     []string
-	Prompt   string
-	Timeout  time.Duration
-	Started  func(int) error                 `json:"-"`
-	Register func(func() (int, error)) error `json:"-"`
+	ToolToken string `json:"-"`
+	Dir       string
+	SlotDir   string
+	Argv      []string
+	Prompt    string
+	Timeout   time.Duration
+	Started   func(int) error                 `json:"-"`
+	Register  func(func() (int, error)) error `json:"-"`
 	// SupervisorCommand permits a local supervisor substitute in process tests.
 	SupervisorCommand []string `json:"-"`
 }
@@ -61,7 +62,7 @@ func ReadAttemptFile(dir, name string, limit int64) ([]byte, error) {
 func Digests(dir string) (map[string]string, error) {
 	out := map[string]string{}
 	var readErr error
-	for _, name := range []string{"stdout.log", "stderr.log", "verdict.json"} {
+	for _, name := range []string{"stdout.log", "stderr.log"} {
 		f, err := safefile.Open(filepath.Join(dir, name))
 		if os.IsNotExist(err) {
 			continue

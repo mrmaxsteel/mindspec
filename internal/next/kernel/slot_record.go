@@ -21,6 +21,27 @@ import (
 // registered panel directory. When the gate has no registered panel, a file
 // in a worktree of this repository is accepted. The read writes nothing.
 func slotRecord(s State, t Tuple, name string) (string, error) {
+	return readSlotRecord(s, t, name, false)
+}
+
+// slotRepairRecord reads a registered record with the stored limit only if
+// its bytes match the latest submission. Attempt files keep the incoming limit.
+func slotRepairRecord(s State, t Tuple, name string) (string, error) {
+	path, err := slotVerdictPath(s, t)
+	if err == nil {
+		supplied, e1 := checkSuppliedPath(s.Root, name, slotRecovery(s, t))
+		registered, e2 := checkSuppliedPath(s.Root, path, slotRecovery(s, t))
+		if e1 == nil && e2 == nil {
+			parent, err := filepath.EvalSymlinks(filepath.Dir(supplied.clean))
+			if err == nil && filepath.Join(parent, filepath.Base(supplied.clean)) == registered.resolved {
+				return readSlotRecord(s, t, name, true)
+			}
+		}
+	}
+	return slotRecord(s, t, name)
+}
+
+func readSlotRecord(s State, t Tuple, name string, storedRecord bool) (string, error) {
 	checked, err := checkSuppliedPath(s.Root, name, slotRecovery(s, t))
 	if err != nil {
 		return "", pathFailure(err, "verdict file is not readable: ", slotRecovery(s, t))
@@ -33,22 +54,44 @@ func slotRecord(s State, t Tuple, name string) (string, error) {
 			return "", err
 		}
 	}
-	f, err := os.Open(checked.resolved)
+	var data []byte
+	if storedRecord {
+		data, err = panel.ReadVerdictFile(checked.resolved, 2)
+	} else {
+		f, openErr := os.Open(checked.resolved)
+		if openErr != nil {
+			return "", pathFailure(openErr, "verdict file is not readable: ", slotRecovery(s, t))
+		}
+		defer f.Close()
+		data, err = io.ReadAll(io.LimitReader(f, int64(panel.MaxVerdictBytes)+1))
+	}
 	if err != nil {
 		return "", pathFailure(err, "verdict file is not readable: ", slotRecovery(s, t))
 	}
-	defer f.Close()
-	data, err := io.ReadAll(io.LimitReader(f, panel.MaxVerdictBytes+1))
-	if err != nil {
-		return "", pathFailure(err, "verdict file is not readable: ", slotRecovery(s, t))
-	}
-	if len(data) > panel.MaxVerdictBytes {
+	if !storedRecord && len(data) > panel.MaxVerdictBytes {
 		return "", termsafe.NewFailure(fmt.Sprintf("verdict file is larger than %d bytes", panel.MaxVerdictBytes), "make the verdict shorter than "+strconv.Itoa(panel.MaxVerdictBytes)+" bytes (put long evidence in a file and name its path), then run the same submit command again")
 	}
 	if !utf8.Valid(data) {
 		return "", termsafe.NewFailure("verdict file is not valid UTF-8", slotRecovery(s, t))
 	}
-	return string(data), nil
+	return normaliseSlotVerdict(s, data, storedRecord)
+}
+
+func normaliseSlotVerdict(s State, data []byte, storedRecord bool) (string, error) {
+	normalise := panel.NormaliseVerdict
+	if storedRecord {
+		normalise = panel.NormaliseStoredVerdict
+	}
+	stored, warnings, err := normalise(data, func(short string) (string, error) {
+		return actorGit(s.Root, "rev-parse", "--verify", short+"^{commit}")
+	})
+	if err != nil {
+		return "", err
+	}
+	for _, warning := range warnings {
+		fmt.Fprintln(os.Stderr, "warning: "+warning)
+	}
+	return string(stored), nil
 }
 
 // slotFileInPanel accepts a verdict file outside the attempt directories only

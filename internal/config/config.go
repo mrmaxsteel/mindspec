@@ -2,6 +2,7 @@ package config
 
 import (
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"sort"
@@ -23,6 +24,7 @@ const (
 
 // Config represents .mindspec/config.yaml settings.
 type Config struct {
+	Warnings          []string `yaml:"-" json:"-"`
 	ProtectedBranches []string `yaml:"protected_branches"`
 	WorktreeRoot      string   `yaml:"worktree_root"`
 	AutoFinalize      bool     `yaml:"auto_finalize"`
@@ -364,8 +366,12 @@ type cachedConfig struct {
 
 var (
 	configCacheMu sync.Mutex
-	configCache   = map[string]cachedConfig{}
+	configCache             = map[string]cachedConfig{}
+	warningWriter io.Writer = os.Stderr
 )
+
+// SetWarningWriter selects the destination for warnings from later config loads.
+func SetWarningWriter(w io.Writer) { warningWriter = w }
 
 // Load reads .mindspec/config.yaml under root and returns the parsed Config.
 // Results are cached per resolved root path for the lifetime of the process so
@@ -500,6 +506,9 @@ func loadUncached(root string) (*Config, error) {
 		if tracked {
 			return nil, termsafe.NewFailure(fmt.Sprintf("panel.isolation_root %q is tracked", cfg.Panel.IsolationRoot), "set panel.isolation_root to an untracked directory")
 		}
+	}
+	for _, warning := range cfg.Warnings {
+		fmt.Fprintln(warningWriter, "warning: "+termsafe.Escape(warning))
 	}
 	return cfg, nil
 }

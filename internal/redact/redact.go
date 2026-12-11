@@ -97,6 +97,7 @@ var CommandTokens = map[string]struct{}{
 	"lease":       {},
 	"submit":      {},
 	"brief":       {},
+	"tool-server": {},
 
 	"":          {},
 	"adr":       {},

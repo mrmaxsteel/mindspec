@@ -86,9 +86,9 @@ func refusalFixtures(t *testing.T) []struct {
 			m["verdict"] = "REQUEST_CHANGES"
 			m["concrete_changes_required"] = []any{map[string]any{"text": "x", "basis": "executed", "command": json.Number(strings.Repeat("9", 40))}}
 		}},
-		{"traced command", "/concrete_changes_required/0/command", func(m map[string]any) {
+		{"hypothesis command", "/concrete_changes_required/0/command", func(m map[string]any) {
 			m["verdict"] = "REQUEST_CHANGES"
-			m["concrete_changes_required"] = []any{map[string]any{"text": "x", "basis": "traced", "command": 0}}
+			m["concrete_changes_required"] = []any{map[string]any{"text": "x", "basis": "hypothesis", "command": 0}}
 		}},
 		{"approve with item", "/concrete_changes_required", func(m map[string]any) {
 			m["concrete_changes_required"] = []any{map[string]any{"text": "x", "basis": "traced"}}

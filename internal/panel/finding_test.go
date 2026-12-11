@@ -10,7 +10,7 @@ import (
 )
 
 func TestFinding_ItemsAndHashes(t *testing.T) {
-	text := "fix /tmp/build/output and /Users/max/private before landing"
+	text := "fix /tmp/build/output and /Users/" + strings.Repeat("x", 8) + "/private before landing"
 	v := FindingVerdict{Verdict: VerdictRequestChanges, ConcreteChangesRequired: []string{text, "second"}}
 	findings, err := Findings(v)
 	if err != nil {
@@ -22,21 +22,21 @@ func TestFinding_ItemsAndHashes(t *testing.T) {
 	if findings[0].Text != "fix <path> and <path> before landing" {
 		t.Fatalf("unredacted storage: %q", findings[0].Text)
 	}
-	sum := sha256.Sum256([]byte(text))
+	sum := sha256.Sum256([]byte(RedactFindingPaths(text)))
 	if findings[0].SHA256 != hex.EncodeToString(sum[:]) {
-		t.Fatal("hash does not pin raw finding text")
+		t.Fatal("hash does not pin redacted finding text")
 	}
 	if err := HygienePredicate(mustMarshal(t, findings[0])); err != nil {
 		t.Fatal(err)
 	}
 	changed := v
-	changed.ConcreteChangesRequired = []string{strings.ReplaceAll(text, "max", "other"), "second"}
+	changed.ConcreteChangesRequired = []string{strings.ReplaceAll(text, strings.Repeat("x", 8), "other"), "second"}
 	f, err := Findings(changed)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if f[0].Text != findings[0].Text || f[0].SHA256 == findings[0].SHA256 {
-		t.Fatal("redaction hid a raw text change from hash")
+	if f[0].Text != findings[0].Text || f[0].SHA256 != findings[0].SHA256 {
+		t.Fatal("path redaction changed finding identity")
 	}
 }
 
@@ -63,7 +63,7 @@ func TestFinding_EmptyListRationale(t *testing.T) {
 	}
 }
 
-func TestFinding_EmptyListRawRationaleHash(t *testing.T) {
+func TestFinding_EmptyListRedactedRationaleHash(t *testing.T) {
 	for _, find := range []struct {
 		name string
 		get  func(FindingVerdict) (Finding, error)
@@ -87,15 +87,15 @@ func TestFinding_EmptyListRawRationaleHash(t *testing.T) {
 				if err != nil {
 					t.Fatal(err)
 				}
-				want := sha256.Sum256([]byte(rationale))
+				want := sha256.Sum256([]byte(RedactFindingPaths(rationale)))
 				if got.SHA256 != hex.EncodeToString(want[:]) {
-					t.Errorf("%q: SHA256=%s must pin raw rationale", rationale, got.SHA256)
+					t.Errorf("%q: SHA256=%s must pin redacted rationale", rationale, got.SHA256)
 				}
 				if got.Text != "fix <path>" {
 					t.Errorf("%q: Text=%q want %q", rationale, got.Text, "fix <path>")
 				}
-				if previous.SHA256 != "" && (got.SHA256 == previous.SHA256 || got.Text != previous.Text) {
-					t.Error("path-only rationale edit must change hash and retain redacted text")
+				if previous.SHA256 != "" && (got.SHA256 != previous.SHA256 || got.Text != previous.Text) {
+					t.Error("path-only rationale edit must keep hash and retain redacted text")
 				}
 				previous = got
 			}
@@ -126,9 +126,9 @@ func TestFinding_SlotHashPinsOrderedList(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	expected = sha256.Sum256([]byte(`["fix /tmp/a/x","two"]`))
+	expected = sha256.Sum256([]byte(`["fix \u003cpath\u003e","two"]`))
 	if f.SHA256 != hex.EncodeToString(expected[:]) {
-		t.Fatal("slot hash does not pin raw compact JSON with paths")
+		t.Fatal("slot hash does not pin redacted compact JSON")
 	}
 	if f.Text != "fix <path>\ntwo" {
 		t.Fatalf("unredacted slot storage: %q", f.Text)
@@ -138,8 +138,8 @@ func TestFinding_SlotHashPinsOrderedList(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if changed.SHA256 == f.SHA256 || changed.Text != f.Text {
-		t.Fatal("path-only list edit must change slot hash and retain redacted text")
+	if changed.SHA256 != f.SHA256 || changed.Text != f.Text {
+		t.Fatal("path-only list edit must keep slot hash and retain redacted text")
 	}
 	v.ConcreteChangesRequired = nil
 	v.Rationale = "fallback"
@@ -190,8 +190,8 @@ func TestFinding_LatestRoundAndEvidenceArray(t *testing.T) {
 
 func TestFinding_RedactPaths(t *testing.T) {
 	for text, want := range map[string]string{
-		"/tmp/":                         "<path>",
-		"`/Users/me/file` and '/tmp/a'": "`<path>` and '<path>'",
+		"/tmp/":                  "<path>",
+		"`/Users/` and '/tmp/a'": "`<path>` and '<path>'",
 		"repo/file and https://example.test/file": "repo/file and https://example.test/file",
 	} {
 		if got := RedactFindingPaths(text); got != want {

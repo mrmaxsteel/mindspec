@@ -30,7 +30,7 @@ var panelSubmitCmd = &cobra.Command{
 	RunE:         runPanelSubmit,
 }
 
-// resolveEffectivePanelSlot is called under Submit's ledger lock. It uses the
+// resolveEffectivePanelSlot runs before Submit takes the ledger lock. It uses the
 // same config load for runner kind, source and effective model.
 func resolveEffectivePanelSlot(cfg *config.Config, dir string, p panel.Panel, slot panel.RosterSlot) (panel.SubmitResolution, error) {
 	family, model := slot.Family, slot.Model
@@ -54,7 +54,36 @@ func resolveEffectivePanelSlot(cfg *config.Config, dir string, p panel.Panel, sl
 	if !ok {
 		return panel.SubmitResolution{}, guard.NewFailure("no runner for family "+termsafe.Escape(family), "add a runner for the family to panel.runners")
 	}
-	return panel.SubmitResolution{Family: family, Model: model, RunnerKind: runner.Kind, RunnerSource: cfg.RunnerSource(family)}, nil
+	return panel.SubmitResolution{Family: family, Model: model, RunnerKind: runner.Kind, RunnerSource: cfg.RunnerSource(family), ResolveSHA: func(short string) (string, error) {
+		return revParseForPanelFn(dir, short)
+	}}, nil
+}
+
+// resolvePanelLanding pins the landing check outside the ledger lock and
+// supplies the keyed store re-read that Submit runs before its writes.
+func resolvePanelLanding(resolved panel.SubmitResolution, p panel.Panel, slug string, round int, read func(string) (map[string]interface{}, error)) (panel.SubmitResolution, error) {
+	item := ""
+	if p.BeadID != nil {
+		item = *p.BeadID
+	}
+	landed, err := landedBindingFor(read, item, slug, round)
+	if err != nil {
+		return resolved, err
+	}
+	resolved.Landed = landed
+	if item != "" {
+		resolved.Recheck = func() error {
+			current, err := landedBindingFor(read, item, slug, round)
+			if err != nil {
+				return err
+			}
+			if current != landed {
+				return guard.NewFailure("panel landing state changed during submission", fmt.Sprintf("mindspec panel create %s --round %d", shellQuoteTarget(slug), round+1))
+			}
+			return nil
+		}
+	}
+	return resolved, nil
 }
 
 // findPanelSubmitSlot also accepts saved verdicts in a slot attempt directory.
@@ -189,8 +218,10 @@ func runPanelSubmit(cmd *cobra.Command, args []string) error {
 		return guard.NewFailure(termsafe.Escape(err.Error()), "select a readable verdict file and submit it again")
 	}
 	target := panel.SubmitTarget{Dir: reg.Dir, Spec: spec, Panel: slug, Slot: slot, Round: round, File: file, SlotDir: layout.Dir}
+	target.Warn = func(warning string) { fmt.Fprintln(cmd.ErrOrStderr(), "warning: "+warning) }
+	submitVerdict := panel.Submit
 	submit := func() error {
-		_, err := panel.Submit(target, data, func(p panel.Panel, roster panel.RosterSlot) (panel.SubmitResolution, error) {
+		_, err := submitVerdict(target, data, func(p panel.Panel, roster panel.RosterSlot) (panel.SubmitResolution, error) {
 			cfg, err := config.Load(root)
 			if err != nil {
 				return panel.SubmitResolution{}, err
@@ -199,12 +230,7 @@ func runPanelSubmit(cmd *cobra.Command, args []string) error {
 			if err != nil {
 				return resolved, err
 			}
-			beadID := ""
-			if p.BeadID != nil {
-				beadID = *p.BeadID
-			}
-			resolved.Landed, err = landedBindingFor(panelSubmitMetadataFn, beadID, slug, round)
-			return resolved, err
+			return resolvePanelLanding(resolved, p, slug, round, panelSubmitMetadataFn)
 		})
 		return err
 	}
@@ -250,6 +276,7 @@ func runPanelSubmit(cmd *cobra.Command, args []string) error {
 				return e
 			}
 			data = stored
+			submitVerdict = panel.SubmitStored
 			return submit()
 		}})
 	} else {

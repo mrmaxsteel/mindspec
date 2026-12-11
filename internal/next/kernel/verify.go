@@ -50,8 +50,8 @@ func returnsCover(findings []Finding, returns []VerifyReturn) bool {
 	return len(expected) == 0
 }
 
-// roundFindings uses the counted tally for findings and the actual file bytes
-// for veto identity and the read set. It never stores a shortened finding.
+// roundFindings uses the counted tally for findings and the full redacted
+// rationale and changes for veto identity. The read set pins the record bytes.
 func roundFindings(s State, res *panel.Result) ([]Finding, map[string]string, error) {
 	// The stored slot records are the authority, as in the tally. A fresh
 	// clone with no verdict file reads the same bytes.
@@ -79,10 +79,15 @@ func roundFindings(s State, res *panel.Result) ([]Finding, map[string]string, er
 	addVeto := func(v panel.Verdict) {
 		data := bytesByName[v.File]
 		var payload panel.FindingVerdict
-		if parsed, err := panel.ParseVerdictV2(data); err == nil {
-			payload = parsed.FindingVerdict()
+		parsed := false
+		if verdict, err := panel.ParseStoredVerdictV2(data); err == nil {
+			payload.Rationale, parsed = verdict.Rationale, true
+			for _, change := range verdict.ConcreteChangesRequired {
+				payload.ConcreteChangesRequired = append(payload.ConcreteChangesRequired, change.Text)
+			}
 		} else {
-			_ = json.Unmarshal(data, &payload)
+			err := json.Unmarshal(data, &payload)
+			parsed = res.VerdictSchema != 2 && err == nil
 		}
 		texts := append([]string{payload.Rationale}, payload.ConcreteChangesRequired...)
 		hasText := false
@@ -91,10 +96,14 @@ func roundFindings(s State, res *panel.Result) ([]Finding, map[string]string, er
 			texts[i] = panel.RedactFindingPaths(text)
 		}
 		text := strings.Join(texts, "\n")
+		identity := recordDigest(data)
+		if parsed {
+			identity, _ = panel.FindingIdentity(payload, "veto")
+		}
 		if !hasText {
 			text = "the verdict file gives no reason"
 		}
-		findings = append(findings, Finding{Slot: v.Slot, Round: v.Round, Finding: "veto", FindingSHA256: recordDigest(data), Text: text})
+		findings = append(findings, Finding{Slot: v.Slot, Round: v.Round, Finding: "veto", FindingSHA256: identity, Text: text})
 	}
 	for _, v := range res.Verdicts {
 		if v.Verdict == panel.VerdictReject || v.HardBlock {

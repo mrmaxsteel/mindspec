@@ -409,10 +409,14 @@ func tryKernelPanelCreate(cmd *cobra.Command, slug, spec, kind string) (bool, er
 		}
 		roster := make([]panel.RosterSlot, len(selected))
 		slots := make([]string, len(selected))
+		lenses, e := kernel.RoundLenses(*s, round)
+		if e != nil {
+			return e
+		}
 		for i, r := range selected {
 			roster[i] = panel.RosterSlot{Slot: r.Slot, Family: r.Family, Model: r.Model, Lens: r.Lens}
 			if r.Lens != "adversarial" {
-				for _, lens := range round.Lenses {
+				for _, lens := range lenses {
 					if lens.Slot == r.Slot {
 						roster[i].Focus = lens.Lens
 					}

@@ -16,7 +16,7 @@ func TestAttemptReadersRefuseUnsafeFiles(t *testing.T) {
 			t.Run(api+"/"+kind, func(t *testing.T) {
 				dir := t.TempDir()
 				name := "verdict.json"
-				if api == "StdoutVerdict" {
+				if api == "StdoutVerdict" || api == "Digests" {
 					name = "stdout.log"
 				}
 				if api == "ReadExit" {

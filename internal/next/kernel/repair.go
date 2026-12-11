@@ -50,7 +50,7 @@ func repairEvidence(s State, r Record) (SubmitOptions, error) {
 		if err != nil {
 			return o, err
 		}
-		data, err := slotRecord(s, t, path)
+		data, err := slotRepairRecord(s, t, path)
 		if err != nil {
 			return o, err
 		}

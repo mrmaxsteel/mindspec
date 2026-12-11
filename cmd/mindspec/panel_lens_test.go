@@ -373,10 +373,6 @@ func TestS134PanelCreate_LensRepairAndRetry(t *testing.T) {
 				if err == nil {
 					t.Fatal("fault did not fire")
 				}
-				round, _, err := kernel.Decode[kernel.GateRound](f.State().Records[gate].Metadata, kernel.KeyRound)
-				f.Must(err)
-				round.Lenses = []kernel.SlotLens{{Slot: "R1", Lens: "stale interrupted output"}}
-				f.Must(f.Store.WriteMetadata(gate, kernel.Metadata(kernel.KeyRound, round)))
 			}
 			f.Must(f.Store.SetStatusIf(id, "in_progress", "closed"))
 			c := &lensCLI{t: t, f: f, bin: bin, gate: gate, id: id, store: actorCmdStore(t, f)}
@@ -420,7 +416,9 @@ func TestS134PanelCreate_LensCrashTake(t *testing.T) {
 	}
 	round, _, err := kernel.Decode[kernel.GateRound](f.State().Records[gate].Metadata, kernel.KeyRound)
 	f.Must(err)
-	if !reflect.DeepEqual(round.Lenses, l2.Lenses) {
+	lenses, err := kernel.RoundLenses(f.State(), round)
+	f.Must(err)
+	if !reflect.DeepEqual(lenses, l2.Lenses) {
 		t.Fatal("refused submission overwrote L2")
 	}
 	c.ok("next-action", f.SpecID, "--apply")

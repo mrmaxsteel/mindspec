@@ -13,7 +13,7 @@ import (
 )
 
 // Finding is a blocking concrete_changes_required item, never the verdict's
-// reviewer-evidence findings array. Text is storage-safe; SHA256 pins RAW text.
+// reviewer-evidence findings array. SHA256 pins the full redacted text.
 type Finding struct {
 	ID     string `json:"finding"`
 	Text   string `json:"finding_text"`
@@ -34,13 +34,53 @@ var findingIDPattern = regexp.MustCompile(`^ccr\[(0|[1-9][0-9]*)\]$`)
 func validFindingID(id string) bool { return id == "slot" || findingIDPattern.MatchString(id) }
 
 // RedactFindingPaths replaces each machine-local path token before storage.
-// Hashing always precedes this replacement. Callers also use this function on
+// Hashing uses the full result. Callers also use this function on
 // follow-up bead descriptions before comparing them with stored findings.
 func RedactFindingPaths(text string) string { return localFindingPath.ReplaceAllString(text, "<path>") }
 
 func findingHash(text []byte) string {
 	sum := sha256.Sum256(text)
 	return hex.EncodeToString(sum[:])
+}
+
+// FindingIdentity hashes full redacted text before any cap. Slot lists use
+// compact JSON; vetoes join the rationale and changes with newlines.
+func FindingIdentity(v FindingVerdict, id string) (string, error) {
+	texts := v.ConcreteChangesRequired
+	list := false
+	switch id {
+	case "veto":
+		texts = append([]string{v.Rationale}, texts...)
+	case "slot":
+		list = len(texts) > 0
+		if !list {
+			texts = []string{v.Rationale}
+		}
+	default:
+		if !findingIDPattern.MatchString(id) {
+			return "", fmt.Errorf("unknown finding id")
+		}
+		i, err := strconv.Atoi(id[4 : len(id)-1])
+		if len(texts) == 0 {
+			texts = []string{v.Rationale}
+		}
+		if err != nil || i >= len(texts) {
+			return "", fmt.Errorf("unknown finding id")
+		}
+		texts = texts[i : i+1]
+	}
+	safe := make([]string, len(texts))
+	for i, text := range texts {
+		safe[i] = RedactFindingPaths(text)
+	}
+	if list {
+		raw, err := json.Marshal(safe)
+		if err != nil {
+			return "", err
+		}
+		return findingHash(raw), nil
+	}
+	return findingHash([]byte(strings.Join(safe, "\n"))), nil
 }
 
 // Findings implements OQ-4. An empty REQUEST_CHANGES verdict is INVALID rather
@@ -65,13 +105,19 @@ func Findings(v FindingVerdict) ([]Finding, error) {
 	}
 	out := make([]Finding, len(texts))
 	for i, text := range texts {
-		out[i] = Finding{ID: "ccr[" + strconv.Itoa(i) + "]", Text: RedactFindingPaths(text), SHA256: findingHash([]byte(text))}
+		text = RedactFindingPaths(text)
+		id := "ccr[" + strconv.Itoa(i) + "]"
+		identity, err := FindingIdentity(v, id)
+		if err != nil {
+			return nil, err
+		}
+		out[i] = Finding{ID: id, Text: text, SHA256: identity}
 	}
 	return out, nil
 }
 
 // SlotFinding pins the entire ordered list using its compact JSON encoding,
-// or the raw rationale when the list is empty. Its storage text is a readable
+// or the redacted rationale when the list is empty. Its storage text is a readable
 // list of the redacted findings. A list reorder or edit invalidates this hash.
 func SlotFinding(v FindingVerdict) (Finding, error) {
 	findings, err := Findings(v)
@@ -81,18 +127,15 @@ func SlotFinding(v FindingVerdict) (Finding, error) {
 	if len(findings) == 0 {
 		return Finding{}, fmt.Errorf("slot has no REQUEST_CHANGES findings")
 	}
-	raw := []byte(v.Rationale)
-	if len(v.ConcreteChangesRequired) > 0 {
-		raw, err = json.Marshal(v.ConcreteChangesRequired)
-		if err != nil {
-			return Finding{}, err
-		}
-	}
 	texts := make([]string, len(findings))
 	for i, f := range findings {
 		texts[i] = f.Text
 	}
-	return Finding{ID: "slot", Text: strings.Join(texts, "\n"), SHA256: findingHash(raw)}, nil
+	identity, err := FindingIdentity(v, "slot")
+	if err != nil {
+		return Finding{}, err
+	}
+	return Finding{ID: "slot", Text: strings.Join(texts, "\n"), SHA256: identity}, nil
 }
 
 // ReadFindingVerdict refuses stale rounds and absent slots, then reads the
@@ -142,6 +185,10 @@ func ReadFindingVerdict(dir, slot string, round int) (FindingVerdict, error) {
 	data, err := ReadVerdictFile(filepath.Join(dir, fmt.Sprintf("%s-round-%d.json", slot, round)), schema)
 	if err != nil {
 		return FindingVerdict{}, err
+	}
+	if schema == 2 {
+		v, err := ParseStoredVerdictV2(data)
+		return v.FindingVerdict(), err
 	}
 	var v FindingVerdict
 	if err := json.Unmarshal(data, &v); err != nil {

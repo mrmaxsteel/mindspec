@@ -76,6 +76,8 @@ func withPanelDispositionLock(dir string, fn func() error) error {
 		return fmt.Errorf("panel: acquire disposition lock: %w", err)
 	}
 	defer unlock()
+	dispositionHeld.Add(1)
+	defer dispositionHeld.Add(-1)
 
 	return fn()
 }
@@ -157,6 +159,7 @@ func readDispositionLines(path string) ([][]byte, error) {
 // defensively (withDispositionLock already created it under the lock,
 // but this function has no other caller path that skips that).
 func appendDispositionLine(path string, record []byte) error {
+	MarkDispositionEvent("store-write")
 	if err := os.MkdirAll(filepath.Dir(path), dispositionsDirMode); err != nil {
 		return fmt.Errorf("panel: create panel directory: %w", err)
 	}
