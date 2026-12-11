@@ -151,6 +151,7 @@ internal/executor/finalize_artifacts.go	finalizeArtifactRefusal	arg2:unprovable
 cmd/mindspec/panel_prompt.go	resolvePanelPrompt	arg1:unprovable
 cmd/mindspec/panel_kernel.go	panelKernelGuard	arg1:unprovable
 cmd/mindspec/panel_kernel.go	tryKernelPanelCreate	arg1:unprovable
+cmd/mindspec/panel_submit.go	resolvePanelLanding	arg1:unprovable
 cmd/mindspec/panel_submit.go	runPanelSubmit	arg1:unprovable
 internal/approve/impl_kernel.go	implKernelPreflight	arg1:unprovable
 # Enrolment recovery operands use safe ID renderers. Their registry

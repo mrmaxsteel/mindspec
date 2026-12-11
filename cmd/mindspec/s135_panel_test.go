@@ -10,6 +10,7 @@ import (
 	"testing"
 
 	"github.com/mrmaxsteel/mindspec/internal/config"
+	"github.com/mrmaxsteel/mindspec/internal/guard"
 	"github.com/mrmaxsteel/mindspec/internal/next/kernel"
 	"github.com/mrmaxsteel/mindspec/internal/next/kernel/kerneltest"
 	"github.com/mrmaxsteel/mindspec/internal/panel"
@@ -59,6 +60,7 @@ func TestS135SubmitSHAResolver(t *testing.T) {
 
 func TestS135SubmitLandingRecheck(t *testing.T) {
 	item, binding, reads := "work-item", "", 0
+	slug := "p'quoted"
 	read := func(id string) (map[string]interface{}, error) {
 		if id != item {
 			t.Fatalf("re-read the wrong item: %s", id)
@@ -66,13 +68,21 @@ func TestS135SubmitLandingRecheck(t *testing.T) {
 		reads++
 		return map[string]interface{}{"mindspec_landed_review_panel": binding}, nil
 	}
-	resolved, err := resolvePanelLanding(panel.SubmitResolution{}, panel.Panel{BeadID: &item}, "p", 1, read)
+	resolved, err := resolvePanelLanding(panel.SubmitResolution{}, panel.Panel{BeadID: &item}, slug, 1, read)
 	if err != nil || resolved.Landed || resolved.Recheck == nil || reads != 1 {
 		t.Fatalf("landing snapshot: %+v, reads=%d, error=%v", resolved, reads, err)
 	}
-	binding = "p@r1"
-	if err := resolved.Recheck(); err == nil || !strings.Contains(err.Error(), "landing state changed") || reads != 2 {
+	binding = slug + "@r1"
+	err = resolved.Recheck()
+	if err == nil || !strings.Contains(err.Error(), "landing state changed") || reads != 2 {
 		t.Fatalf("landing re-read did not refuse a concurrent landing: %v", err)
+	}
+	_, recovery, found := strings.Cut(err.Error(), "\nrecovery: ")
+	if want := `mindspec panel create 'p'\''quoted' --round 2`; !found || recovery != want {
+		t.Fatalf("wrong landing recovery: %q", recovery)
+	}
+	if matches := guard.FindFloorMatches(recovery); len(matches) != 0 {
+		t.Fatalf("landing recovery matches the destructive floor: %+v", matches)
 	}
 }
 
