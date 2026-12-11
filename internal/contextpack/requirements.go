@@ -54,7 +54,7 @@ func RequirementsAtTip(root, specID, path string) (string, error) {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
-	cmd := exec.CommandContext(ctx, "git", "show", branch+":"+path)
+	cmd := exec.CommandContext(ctx, "git", "show", "refs/heads/"+branch+":"+path)
 	cmd.Dir = root
 	data, err := cmd.Output()
 	if err != nil {
@@ -104,12 +104,18 @@ func requirementsDigestFailure(specID string) error {
 	return termsafe.NewFailure("requirements digest does not match the spec branch", "mindspec repair requirements-digest "+specID)
 }
 
-// RefreshRequirementsDesign replaces the requirements region and keeps citations.
+// RefreshRequirementsDesign removes all references and writes the current one.
 func RefreshRequirementsDesign(specDir, requirements, design string) string {
-	lines := strings.Split(design, "\n")
+	lines := []string{}
+	for _, line := range strings.Split(design, "\n") {
+		if !strings.HasPrefix(line, requirementsMarker) {
+			lines = append(lines, line)
+		}
+	}
+	design = strings.Join(lines, "\n")
 	start, end := -1, len(lines)
 	for i, line := range lines {
-		if start < 0 && line == "## Requirements" {
+		if start < 0 && strings.TrimSpace(line) == "## Requirements" {
 			start = i
 			continue
 		}

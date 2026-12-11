@@ -158,3 +158,30 @@ func TestS135RequirementsForeignPath(t *testing.T) {
 		t.Fatalf("foreign reference accepted: %v", err)
 	}
 }
+
+func TestS135RequirementsRepairAllReferences(t *testing.T) {
+	const path = ".mindspec/docs/specs/099-test/spec.md"
+	root := buildFixtureRepo(t, []fixtureFile{{rel: path, body: "## Requirements\nOwn text\n"}})
+	specDir := filepath.Dir(filepath.Join(root, path))
+	stale := RequirementsDesign(specDir, "Old text")
+	for name, design := range map[string]string{
+		"notes":          strings.Replace(stale, "## Requirements", "## Notes", 1),
+		"trailing-space": strings.Replace(stale, "## Requirements", "## Requirements ", 1),
+		"multiple":       stale + "\n\n## Notes\n" + strings.Split(stale, "\n")[2],
+	} {
+		t.Run(name, func(t *testing.T) {
+			if _, err := ResolveRequirements(root, "099-test", design); err == nil {
+				t.Fatal("stale reference accepted")
+			}
+			requirements, err := RequirementsAtTip(root, "099-test", path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			design = RefreshRequirementsDesign(specDir, requirements, design+"\n\n## ADR Decisions\nKeep citations.")
+			body, err := ResolveRequirements(root, "099-test", design)
+			if err != nil || !strings.Contains(body, "Own text") || !strings.Contains(body, "Keep citations.") || strings.Count(design, requirementsMarker) != 1 {
+				t.Fatalf("repair did not converge: design=%q body=%q error=%v", design, body, err)
+			}
+		})
+	}
+}

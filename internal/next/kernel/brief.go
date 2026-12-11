@@ -439,9 +439,9 @@ func renderBriefPathLines(b *strings.Builder, paths []string, prefix string) {
 func briefDefaultRef(root string) (string, error) {
 	candidates := []string{}
 	if ref, err := actorGit(root, "symbolic-ref", "--quiet", "refs/remotes/origin/HEAD"); err == nil && strings.HasPrefix(ref, "refs/remotes/origin/") {
-		candidates = append(candidates, strings.TrimPrefix(ref, "refs/remotes/"))
+		candidates = append(candidates, ref)
 	}
-	candidates = append(candidates, "origin/main", "origin/master")
+	candidates = append(candidates, "refs/remotes/origin/main", "refs/remotes/origin/master")
 	for _, ref := range candidates {
 		if _, err := actorGit(root, "rev-parse", "--verify", ref+"^{commit}"); err == nil {
 			return ref, nil

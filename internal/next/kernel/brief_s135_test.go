@@ -163,7 +163,7 @@ func TestS135FinalBriefFallback(t *testing.T) {
 	s135Git(t, f, "symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/develop")
 	body, err := kernel.Brief(f.State(), f.Epic+".final.r1.lens")
 	f.Must(err)
-	if !strings.Contains(body, "Base: "+base) || !strings.Contains(body, "Base fallback: merge-base origin/develop") || strings.Contains(body, "upstream.txt") {
+	if !strings.Contains(body, "Base: "+base) || !strings.Contains(body, "Base fallback: merge-base refs/remotes/origin/develop") || strings.Contains(body, "upstream.txt") {
 		t.Fatal(body)
 	}
 }
@@ -463,7 +463,7 @@ func TestS135FinalBriefDefaultCandidates(t *testing.T) {
 			f, base, _ := s135Final(t, 0, "feature\n")
 			s := f.State()
 			delete(s.Records[s.Epic].Metadata, "mindspec_fork_sha")
-			ref := "origin/main"
+			ref := "refs/remotes/origin/main"
 			switch state {
 			case "dangling-head":
 				s135Git(t, f, "symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/master")
@@ -474,7 +474,7 @@ func TestS135FinalBriefDefaultCandidates(t *testing.T) {
 			case "master-only":
 				s135Git(t, f, "update-ref", "refs/remotes/origin/master", base)
 				s135Git(t, f, "update-ref", "-d", "refs/remotes/origin/main")
-				ref = "origin/master"
+				ref = "refs/remotes/origin/master"
 			case "no-head-trunk", "tree-main-recovery":
 				branch := "trunk"
 				if state == "tree-main-recovery" {
@@ -593,7 +593,7 @@ func TestS135FinalBriefNoOriginRecovery(t *testing.T) {
 			s := f.State()
 			delete(s.Records[s.Epic].Metadata, "mindspec_fork_sha")
 			_, err := kernel.ReviewSlotBody(s, f.Epic+".final")
-			if err == nil || !strings.Contains(err.Error(), "origin/main, origin/master") {
+			if err == nil || !strings.Contains(err.Error(), "refs/remotes/origin/main, refs/remotes/origin/master") {
 				t.Fatalf("missing origin accepted: %v", err)
 			}
 			_, recovery, ok := strings.Cut(err.Error(), "\nrecovery: ")
@@ -604,6 +604,56 @@ func TestS135FinalBriefNoOriginRecovery(t *testing.T) {
 			body, err := kernel.ReviewSlotBody(f.State(), f.Epic+".final")
 			f.Must(err)
 			briefContains(t, body, "Base: "+base, "+feature")
+		})
+	}
+}
+
+func TestS135RequirementsBranchTagCollision(t *testing.T) {
+	f, _, _ := s135Final(t, 0, "feature\n")
+	s135Git(t, f, "tag", "spec/"+f.SpecID)
+	s135Write(t, filepath.Join(f.SpecDir, "spec.md"), "## Requirements\nCHANGED-BRANCH-REQUIREMENT\n")
+	s135Commit(t, f)
+	r := f.Fake.Records[f.Items[0]]
+	gate := r.ID + ".review"
+	f.Must(f.Store.WriteMetadata(gate, kernel.Metadata(kernel.KeyRound, kernel.GateRound{Round: 1, Paths: []string{"feature.txt"}})))
+	for name, render := range map[string]func() (string, error){
+		"digest": func() (string, error) { return contextpack.ResolveRequirements(f.Root, f.SpecID, r.Design) },
+		"brief":  func() (string, error) { return kernel.ReviewSlotBody(f.State(), gate) },
+	} {
+		t.Run(name, func(t *testing.T) {
+			body, err := render()
+			if err == nil || body != "" || !strings.Contains(err.Error(), "recovery: mindspec repair requirements-digest "+f.SpecID) {
+				t.Fatalf("stale tagged requirements accepted: body=%q error=%v", body, err)
+			}
+		})
+	}
+}
+
+func TestS135FinalBriefRemoteTagCollision(t *testing.T) {
+	for _, branch := range []string{"main", "master", "develop"} {
+		t.Run(branch, func(t *testing.T) {
+			f, base, subject := s135Final(t, 0, "feature\n")
+			ref := "refs/remotes/origin/" + branch
+			s135Git(t, f, "update-ref", ref, base)
+			s135Git(t, f, "symbolic-ref", "--delete", "refs/remotes/origin/HEAD")
+			if branch == "develop" {
+				s135Git(t, f, "symbolic-ref", "refs/remotes/origin/HEAD", ref)
+			} else if branch == "master" {
+				s135Git(t, f, "update-ref", "-d", "refs/remotes/origin/main")
+			}
+			s135Git(t, f, "tag", "origin/"+branch, "main")
+			s := f.State()
+			delete(s.Records[s.Epic].Metadata, "mindspec_fork_sha")
+			body, err := kernel.ReviewSlotBody(s, f.Epic+".final")
+			f.Must(err)
+			if !strings.Contains(body, "Base: "+base) || strings.Contains(body, "upstream.txt") {
+				t.Fatalf("brief used the tag: %s", body)
+			}
+			f.Must(f.Store.WriteMetadata(f.Epic, map[string]any{"mindspec_fork_sha": subject}))
+			_, err = kernel.ReviewSlotBody(f.State(), f.Epic+".final")
+			if err == nil || !strings.Contains(err.Error(), "recovery: bd update '"+f.Epic+"' --set-metadata mindspec_fork_sha='"+base+"'") {
+				t.Fatalf("recovery used the tag: %v", err)
+			}
 		})
 	}
 }
