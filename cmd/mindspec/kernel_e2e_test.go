@@ -103,6 +103,7 @@ func newKernelE2EWithPlan(t *testing.T, bin string, f *kerneltest.Fixture, docs,
 	e.git(root, "add", "-f", ".beads/config.yaml", ".beads/issues.jsonl")
 	e.git(root, "add", ".")
 	e.git(root, "commit", "-qm", "fixture")
+	e.git(root, "update-ref", "refs/remotes/origin/main", "HEAD")
 	branch, err := workspace.SpecBranch(f.SpecID)
 	e.must(err)
 	e.git(root, "branch", branch)

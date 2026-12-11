@@ -320,13 +320,20 @@ func briefScope(s State, gate string, round GateRound) ([]string, error) {
 func briefBase(s State, item, subject string) (string, error) {
 	if item == "" {
 		if value, exists := s.Records[s.Epic].Metadata["mindspec_fork_sha"]; exists {
+			recovery := fmt.Sprintf("bd update %s --set-metadata mindspec_fork_sha=\"$(git merge-base %s %s)\"", briefQuote(s.Epic), briefQuote(briefDefaultRef(s.Root)), briefQuote(subject))
 			base, ok := value.(string)
 			raw, err := hex.DecodeString(base)
 			if !ok || err != nil || len(raw) != 20 {
-				return "", termsafe.NewFailure("recorded fork commit is invalid", "repair the recorded fork commit before rendering the brief")
+				return "", termsafe.NewFailure("recorded fork commit is invalid", recovery)
 			}
 			if _, err := actorGit(s.Root, "rev-parse", "--verify", base+"^{commit}"); err != nil {
-				return "", err
+				return "", termsafe.NewFailure("recorded fork commit is absent", recovery)
+			}
+			if strings.EqualFold(base, subject) {
+				return "", termsafe.NewFailure("recorded fork commit equals the reviewed subject", recovery)
+			}
+			if _, err := actorGit(s.Root, "merge-base", "--is-ancestor", base, subject); err != nil {
+				return "", termsafe.NewFailure("recorded fork commit is not an ancestor of the reviewed subject", recovery)
 			}
 			return base, nil
 		}

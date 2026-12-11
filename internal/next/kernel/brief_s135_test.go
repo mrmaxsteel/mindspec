@@ -111,6 +111,44 @@ func TestS135FinalBriefBase(t *testing.T) {
 		t.Fatal(after)
 	}
 }
+func TestS135FinalBriefBaseEqualsSubject(t *testing.T) {
+	f, base, subject := s135Final(t, 0, "feature\n")
+	s135RefuseFork(t, f, strings.ToUpper(subject), "recorded fork commit equals the reviewed subject")
+	f.Must(f.Store.WriteMetadata(f.Epic, map[string]any{"mindspec_fork_sha": base}))
+	body, err := kernel.ReviewSlotBody(f.State(), f.Epic+".final")
+	f.Must(err)
+	briefContains(t, body, "Base: "+base, "+feature")
+}
+
+func TestS135FinalBriefBaseNotAncestor(t *testing.T) {
+	f, base, _ := s135Final(t, 0, "feature\n")
+	side := s135Git(t, f, "-c", "user.name=Kernel Test", "-c", "user.email=kernel@example.invalid", "commit-tree", base+"^{tree}", "-p", base, "-m", "side branch")
+	s135RefuseFork(t, f, side, "recorded fork commit is not an ancestor of the reviewed subject")
+}
+
+func s135RefuseFork(t *testing.T, f *kerneltest.Fixture, base, reason string) {
+	t.Helper()
+	f.Must(f.Store.WriteMetadata(f.Epic, map[string]any{"mindspec_fork_sha": base}))
+	before := kerneltest.Snapshot(t, f)
+	for name, render := range map[string]func() (string, error){
+		"Brief":          func() (string, error) { return kernel.Brief(f.State(), f.Epic+".final.r1.lens") },
+		"ReviewSlotBody": func() (string, error) { return kernel.ReviewSlotBody(f.State(), f.Epic+".final") },
+	} {
+		t.Run(name, func(t *testing.T) {
+			body, err := render()
+			if err == nil {
+				t.Fatalf("invalid recorded fork accepted: %s", base)
+			}
+			if body != "" || !strings.Contains(err.Error(), reason) || !strings.Contains(err.Error(), "recovery: bd update '"+f.Epic+"' --set-metadata mindspec_fork_sha=") {
+				t.Fatalf("wrong fork refusal: body=%q error=%v", body, err)
+			}
+		})
+	}
+	if before != kerneltest.Snapshot(t, f) {
+		t.Fatal("fork refusal wrote state")
+	}
+}
+
 func TestS135FinalBriefFallback(t *testing.T) {
 	f, base, _ := s135Final(t, 0, "feature\n")
 	r := f.Fake.Records[f.Epic]
