@@ -139,6 +139,7 @@ func TestStoreRejectsMalformedPhysicalIDs(t *testing.T) {
 				r.ID = id
 				r.Metadata[kernel.KeyID] = work
 				f.Fake.Records[work] = r
+				f.Store.ResetIndex()
 				writes := 0
 				f.Fake.Hook = func(args []string) error {
 					if args[0] != "list" {
@@ -217,7 +218,7 @@ func TestS134Store_CAS(t *testing.T) {
 			}
 			return f.Store.SetStatusIf(id, r.Status, "in_progress")
 		})
-		if (failures == 1) != (err == nil) || calls != 2 || reads < 2 {
+		if (failures == 1) != (err == nil) || calls != 2 || reads != 0 {
 			t.Fatalf("retry failures=%d calls=%d reads=%d: %v", failures, calls, reads, err)
 		}
 	}

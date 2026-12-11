@@ -26,6 +26,7 @@ type FakeBD struct {
 	ReadIDs        map[int][]string
 	Hook           func([]string) error
 	next           int
+	RealShapes     bool
 	FailWrite      int
 	Writes         int
 }
@@ -95,6 +96,9 @@ func (f *FakeBD) Run(args ...string) ([]byte, error) {
 		for _, r := range records {
 			f.ReadIDs[callIndex] = append(f.ReadIDs[callIndex], r.ID)
 		}
+		if f.RealShapes {
+			return f.realShapes(records, false)
+		}
 		return json.Marshal(records)
 	case "show":
 		r, ok := f.Records[args[1]]
@@ -102,6 +106,9 @@ func (f *FakeBD) Run(args ...string) ([]byte, error) {
 			return nil, ExitError(1)
 		}
 		f.ReadIDs[callIndex] = []string{r.ID}
+		if f.RealShapes {
+			return f.realShapes([]kernel.Record{r}, true)
+		}
 		return json.Marshal([]kernel.Record{r})
 	case "create":
 		id := value("--id")
@@ -243,4 +250,35 @@ func IsWrite(args []string) bool {
 		return false
 	}
 	return args[0] == "create" || args[0] == "update" || args[0] == "close" || (args[0] == "dep" && len(args) > 1 && args[1] == "add")
+}
+
+// realShapes emits the distinct dependency forms returned by list and show.
+func (f *FakeBD) realShapes(records []kernel.Record, show bool) ([]byte, error) {
+	data, err := json.Marshal(records)
+	if err != nil {
+		return nil, err
+	}
+	var rows []map[string]any
+	if err := json.Unmarshal(data, &rows); err != nil {
+		return nil, err
+	}
+	for i, r := range records {
+		deps := []map[string]any{}
+		for _, d := range r.Dependencies {
+			id := d.ID
+			if d.DependsOnID != "" {
+				id = d.DependsOnID
+			}
+			if show {
+				deps = append(deps, map[string]any{"id": id, "dependency_type": d.Type, "issue_type": f.Records[id].Type})
+			} else {
+				deps = append(deps, map[string]any{"issue_id": r.ID, "depends_on_id": id, "type": d.Type})
+			}
+		}
+		if show && r.Parent != "" {
+			deps = append(deps, map[string]any{"id": r.Parent, "dependency_type": "parent-child", "title": f.Records[r.Parent].Title})
+		}
+		rows[i]["dependencies"] = deps
+	}
+	return json.Marshal(rows)
 }

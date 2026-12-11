@@ -42,6 +42,7 @@ func Lease(state State, options LeaseOptions, deps LeaseDeps) (LeaseResult, erro
 		return result, actorFailure("operation needs a store")
 	}
 	advancePhase := false
+	cachePhase := false
 	staged, err := state.Store.Stage()
 	if err != nil {
 		return result, err
@@ -188,11 +189,7 @@ func Lease(state State, options LeaseOptions, deps LeaseDeps) (LeaseResult, erro
 		if err != nil {
 			return err
 		}
-		if advancePhase && (stored == "plan" || (stored == "" && !present)) {
-			if err := staged.WriteMetadata(state.Epic, map[string]any{"mindspec_phase": "implement", "mindspec_phase_semantics": "v2"}); err != nil {
-				return err
-			}
-		}
+		cachePhase = advancePhase && (stored == "plan" || (stored == "" && !present))
 		return nil
 	}()
 	if err == nil {
@@ -200,6 +197,19 @@ func Lease(state State, options LeaseOptions, deps LeaseDeps) (LeaseResult, erro
 	}
 	if err != nil {
 		return LeaseResult{}, err
+	}
+	if cachePhase {
+		// The claim is durable. A cache failure must preserve its token.
+		cache, cacheErr := staged.stage.source.Stage()
+		if cacheErr == nil {
+			cacheErr = cache.WriteMetadata(state.Epic, map[string]any{"mindspec_phase": "implement", "mindspec_phase_semantics": "v2"})
+			if cacheErr == nil {
+				cacheErr = cache.Commit()
+			}
+		}
+		if cacheErr != nil {
+			result.Warnings = append(result.Warnings, fmt.Sprintf("phase cache update failed: %s\nrecovery: mindspec repair phase %s", termsafe.Escape(cacheErr.Error()), idrender.Spec(state.SpecID)))
+		}
 	}
 	return result, nil
 }

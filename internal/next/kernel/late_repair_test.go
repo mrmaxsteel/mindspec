@@ -24,6 +24,7 @@ func changeActorMetadata(t *testing.T, f *kerneltest.Fixture, id string, status 
 		r.Status = status
 	}
 	f.Fake.Records[r.ID] = r
+	f.Store.ResetIndex()
 }
 
 func seededRecordActor(t *testing.T, kind string) (*kerneltest.Fixture, string, string) {

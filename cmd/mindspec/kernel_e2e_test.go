@@ -161,6 +161,7 @@ func (e *kernelE2E) git(root string, args ...string) string {
 }
 func (e *kernelE2E) tracker(args ...string) []byte {
 	e.t.Helper()
+	defer e.f.Store.ResetIndex()
 	out, err := e.f.Command("bd", args...)
 	if err != nil {
 		e.t.Fatalf("sandbox tracker %v: %v %s", args, err, out)
@@ -169,6 +170,7 @@ func (e *kernelE2E) tracker(args ...string) []byte {
 }
 func (e *kernelE2E) run(args ...string) (string, int) {
 	e.t.Helper()
+	defer e.f.Store.ResetIndex()
 	e.t.Logf("binary %v", args[:min(len(args), 3)])
 	key := args[0]
 	if key == "panel" || key == "impl" {

@@ -165,6 +165,10 @@ func TestS134Flags_ApplyDiffOnlyComputedWrites(t *testing.T) {
 	for _, args := range f.Fake.Calls {
 		switch args[0] {
 		case "list":
+		case "show":
+			if len(args) < 2 || (args[1] != f.ID(final) && args[1] != "foreign-bug") {
+				t.Fatalf("unexpected compare read: %v", args)
+			}
 		case "create":
 		case "dep":
 			writes++

@@ -20,6 +20,28 @@ type Dependency struct {
 	Type        string `json:"type"`
 	DependsOnID string `json:"depends_on_id,omitempty"`
 }
+
+// UnmarshalJSON accepts the list and show dependency shapes.
+func (d *Dependency) UnmarshalJSON(data []byte) error {
+	type wire Dependency
+	var value struct {
+		wire
+		DependencyType string `json:"dependency_type"`
+	}
+	if err := json.Unmarshal(data, &value); err != nil {
+		return err
+	}
+	*d = Dependency(value.wire)
+	if d.DependsOnID != "" {
+		d.ID = d.DependsOnID
+	}
+	if value.DependencyType != "" {
+		d.Type = value.DependencyType
+	}
+	d.DependsOnID = ""
+	return nil
+}
+
 type Record struct {
 	ID           string         `json:"id"`
 	Parent       string         `json:"parent,omitempty"`
@@ -132,6 +154,14 @@ func (s *Store) ResetIndex() { s.loaded = false; s.index = nil; s.keyed = nil }
 func (s *Store) Remember(r Record) { s.put(r) }
 
 func (s *Store) put(r Record) {
+	// Own writes must have the same value types as a JSON read of the store.
+	// The write paths have already checked that these records can be encoded.
+	if data, err := json.Marshal(r); err == nil {
+		var wire Record
+		if json.Unmarshal(data, &wire) == nil {
+			r = wire
+		}
+	}
 	for i, old := range s.index {
 		if old.ID == r.ID {
 			s.index[i] = r

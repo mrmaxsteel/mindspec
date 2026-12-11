@@ -240,7 +240,7 @@ func Submit(state State, options SubmitOptions) (Output, error) {
 				if err = actorChildren(s, r); err != nil {
 					return err
 				}
-				receipt.Repaired = options.Repair && r.Status == "closed"
+				receipt.Repaired = r.Status == "closed"
 				if options.Repair {
 					receipt.Via = "repair"
 				}

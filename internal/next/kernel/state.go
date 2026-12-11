@@ -69,6 +69,27 @@ func ReadState(store *Store, specID, specDir string) (State, error) {
 	for _, r := range all {
 		s.Graph[r.ID] = r
 	}
+	// Follow known edges outside the label scope without scanning other specs.
+	pending := append([]Record{}, all...)
+	for len(pending) > 0 {
+		r := pending[0]
+		pending = pending[1:]
+		ids := []string{recordParent(r)}
+		for _, d := range r.Dependencies {
+			ids = append(ids, d.ID)
+		}
+		for _, id := range ids {
+			if _, seen := s.Graph[id]; id == "" || seen {
+				continue
+			}
+			linked, err := store.ReadKey(id)
+			if err != nil {
+				return s, err
+			}
+			s.Graph[id] = *linked
+			pending = append(pending, *linked)
+		}
+	}
 	s.Links = links
 	for _, link := range links {
 		s.Items = append(s.Items, link.ID)

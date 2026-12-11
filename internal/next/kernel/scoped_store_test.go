@@ -2,6 +2,7 @@ package kernel_test
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"path/filepath"
 	"reflect"
@@ -10,6 +11,7 @@ import (
 	"time"
 
 	"github.com/mrmaxsteel/mindspec/internal/next/kernel"
+	"github.com/mrmaxsteel/mindspec/internal/next/kernel/kernelid"
 	"github.com/mrmaxsteel/mindspec/internal/next/kernel/kerneltest"
 	"github.com/mrmaxsteel/mindspec/internal/phase"
 )
@@ -158,7 +160,7 @@ func TestS135LockScope(t *testing.T) {
 				if event == "git" {
 					gits++
 				}
-				if held && event != "bd:show" && event != "bd:update" && event != "bd:create" && event != "bd:dep" && event != "token-check" {
+				if held && event != "bd:list" && event != "bd:show" && event != "bd:update" && event != "bd:create" && event != "bd:dep" && event != "token-check" {
 					t.Errorf("%s ran with lock held", event)
 				}
 				if event == "bd:update" || event == "bd:create" || event == "bd:dep" {
@@ -231,5 +233,144 @@ func TestS135ConcurrentWriteRefused(t *testing.T) {
 	_, err := kernel.Lease(f.State(), kernel.LeaseOptions{Step: id}, deps)
 	if err == nil || !strings.Contains(err.Error(), "store changed") {
 		t.Fatalf("stale inputs were accepted: %v", err)
+	}
+}
+
+func TestS135LeaseWriteFailure(t *testing.T) {
+	for _, operation := range []string{"grant", "renew", "release", "take"} {
+		t.Run(operation, func(t *testing.T) {
+			f, id, deps := actorFixture(t)
+			options := kernel.LeaseOptions{Step: id}
+			if operation != "grant" {
+				lease := leaseActor(t, f, id, deps)
+				switch operation {
+				case "renew":
+					options.Renew = lease.Token
+				case "release":
+					options.Release = lease.Token
+				case "take":
+					options.Take, options.Reason = true, "replace actor"
+				}
+			}
+			// Require the phase-cache write for all operations that advance it.
+			f.Must(f.Store.WriteMetadata(f.Epic, map[string]any{"mindspec_phase": "plan"}))
+			initial := s135Snapshot(t, f)
+			f.Fake.Writes = 0
+			_, err := kernel.Lease(f.State(), options, deps)
+			f.Must(err)
+			count := f.Fake.Writes
+			normalize := func() string {
+				var rows map[string]kernel.Record
+				f.Must(json.Unmarshal(s135Snapshot(t, f), &rows))
+				for key, r := range rows {
+					if r.Key() == id {
+						lease, has, err := kernel.Decode[kernel.LeaseRecord](r.Metadata, kernel.KeyLease)
+						f.Must(err)
+						if has && lease.TokenHash != "" {
+							lease.TokenHash = "issued-token"
+							r.Metadata[kernel.KeyLease] = lease
+							rows[key] = r
+						}
+					}
+				}
+				data, err := json.Marshal(rows)
+				f.Must(err)
+				return string(data)
+			}
+			want := normalize()
+			for fail := 1; fail <= count; fail++ {
+				t.Run(fmt.Sprintf("write-%d", fail), func(t *testing.T) {
+					s135Restore(t, f, initial)
+					f.Fake.FailWrite = fail
+					result, err := kernel.Lease(f.State(), options, deps)
+					if err != nil {
+						if result.Token != "" {
+							t.Fatal("failed grant returned a token")
+						}
+						f.Fake.FailWrite = 0
+						result, err = kernel.Lease(f.State(), options, deps)
+						f.Must(err)
+						if normalize() != want {
+							t.Fatal("lease retry differs from clean run")
+						}
+					} else if len(result.Warnings) == 0 || !strings.Contains(strings.Join(result.Warnings, "\n"), "mindspec repair phase") {
+						t.Fatal("cache failure omitted recovery warning")
+					}
+					s := f.State()
+					lease, _, err := kernel.CurrentLease(s, s.Records[id])
+					f.Must(err)
+					if operation == "grant" || operation == "take" {
+						if result.Token == "" || lease.TokenHash != result.Lease.TokenHash || lease.TokenHash == "" {
+							t.Fatal("durable grant lost its token")
+						}
+					} else if operation == "release" && lease.TokenHash != "" {
+						t.Fatal("release did not converge")
+					}
+				})
+			}
+		})
+	}
+}
+
+func TestS135ConcurrentCreate(t *testing.T) {
+	for _, conflict := range []bool{false, true} {
+		t.Run(fmt.Sprint(conflict), func(t *testing.T) {
+			f := kerneltest.Enrolled(t, kerneltest.WithFake(false))
+			id := f.Items[0] + ".impl.a1"
+			tuple, err := kernelid.Parse(id)
+			f.Must(err)
+			c := kernel.CreateRecord{ID: id, Parent: f.Items[0], Type: "step", Title: "implement", Tuple: tuple}
+			stage := func() *kernel.Store {
+				s := kernel.NewStore(f.Root, f.Epic, f.Fake.Run)
+				s.Spec = f.SpecID
+				staged, err := s.Stage()
+				f.Must(err)
+				_, err = staged.Create(c)
+				f.Must(err)
+				return staged
+			}
+			a, b := stage(), stage()
+			f.Must(a.Commit())
+			if conflict {
+				for key, r := range f.Fake.Records {
+					if r.Key() == id {
+						r.Title = "changed"
+						f.Fake.Records[key] = r
+					}
+				}
+			}
+			err = b.Commit()
+			if conflict {
+				if !errors.Is(err, kernel.ErrCASMismatch) || !strings.Contains(err.Error(), "recovery: rerun") {
+					t.Fatalf("conflicting create: %v", err)
+				}
+			} else {
+				f.Must(err)
+			}
+			f.Store.ResetIndex()
+			r, err := f.Store.Lookup(id)
+			f.Must(err)
+			if r == nil {
+				t.Fatal("missing create")
+			}
+			_, err = f.Store.Create(c)
+			f.Must(err)
+		})
+	}
+}
+
+func TestS135DependencyShapes(t *testing.T) {
+	f := kerneltest.Enrolled(t, kerneltest.WithFake(false))
+	f.Fake.RealShapes = true
+	f.Store.ResetIndex()
+	_, err := f.Store.All()
+	f.Must(err)
+	f.Must(phase.WithPhaseLock(f.Root, func() error { return f.Store.CheckUnchanged(f.Items[1]) }))
+	// A real dependency change must still fail the comparison.
+	r := f.Fake.Records[f.Items[1]]
+	r.Dependencies = nil
+	f.Fake.Records[r.ID] = r
+	if err := phase.WithPhaseLock(f.Root, func() error { return f.Store.CheckUnchanged(f.Items[1]) }); !errors.Is(err, kernel.ErrCASMismatch) {
+		t.Fatalf("changed dependency accepted: %v", err)
 	}
 }

@@ -117,8 +117,20 @@ func approveEnrolment(root, specID, approvedBy, specDir, planPath string, result
 				}
 			}
 		}
+		fork, _ := metadata["mindspec_fork_sha"].(string)
+		if fork == "" {
+			fork, err = specForkSHA(specID, exec)
+			if err != nil {
+				result.Warnings = append(result.Warnings, "could not record the spec fork; the final brief must resolve its base")
+			}
+		}
 		if err = enrolMarkEpic(store); err != nil {
 			return err
+		}
+		if saved, _ := metadata["mindspec_fork_sha"].(string); saved == "" && fork != "" {
+			if err := store.WriteMetadata(epic, map[string]any{"mindspec_fork_sha": fork}); err != nil {
+				return err
+			}
 		}
 		enrolStage("epic")
 		specContent := readFileOrEmpty(filepath.Join(specDir, "spec.md"))
@@ -472,7 +484,18 @@ func enrolGraph(store *kernel.Store, starts []string) (enrolWaits, error) {
 		id := pending[0]
 		pending = pending[1:]
 		record, exists := byID[id]
-		if !exists || seen[record.ID] {
+		if !exists {
+			if _, parseErr := kernelid.Parse(id); parseErr == nil {
+				continue // This computed gate has not been created yet.
+			}
+			linked, err := store.ReadKey(id)
+			if err != nil {
+				return nil, err
+			}
+			record = *linked
+			byID[id] = record
+		}
+		if seen[record.ID] {
 			continue
 		}
 		seen[record.ID] = true

@@ -12,11 +12,16 @@ func specForkSHA(specID string, exec executor.Executor) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	for _, ref := range []string{"origin/HEAD", "origin/main", "origin/master"} {
+	for _, ref := range []string{"origin/HEAD", "origin/main", "origin/master", "main", "master"} {
 		sha, err := exec.MergeBase(branch, ref)
 		if err == nil {
 			return sha, nil
 		}
 	}
-	return "", fmt.Errorf("cannot resolve the spec fork against origin/HEAD\nrecovery: restore the origin default-branch tracking ref, then rerun approval")
+	// A repository can start on its spec branch without a default branch yet.
+	// Leave the fork absent in that case. The brief uses its no-base path.
+	if _, err := exec.MergeBase(branch, branch); err == nil {
+		return "", nil
+	}
+	return "", fmt.Errorf("cannot resolve the spec fork\nrecovery: restore a default-branch ref, then rerun approval")
 }

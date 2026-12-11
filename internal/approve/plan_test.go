@@ -1241,7 +1241,9 @@ func TestApprovePlan_CommitsEnrolledArtifactsBeforeHandoff(t *testing.T) {
 
 func TestApprovePlan_EnrolmentPreservesStoredPhase(t *testing.T) {
 	f := enrolFixture(t)
-	f.Must(f.Store.WriteMetadata(f.Epic, map[string]any{"mindspec_phase": "implement"}))
+	epic := f.Fake.Records[f.Epic]
+	epic.Metadata["mindspec_phase"] = "implement"
+	f.Fake.Records[f.Epic] = epic
 	result, err := enrolApprove(f)
 	f.Must(err)
 	if result == nil || len(result.BeadIDs) != 3 || !f.State().Enrolled {

@@ -116,8 +116,11 @@ func TestS134Dispatch_OrderVisibilityAndParity(t *testing.T) {
 							t.Fatalf("snapshot diff disagrees with projected writes:\nwant %+v\ngot %+v", want, got)
 						}
 					}
-					receiptAt, closeAt := -1, -1
+					receiptAt, closeAt, lastWrite := -1, -1, -1
 					for i, args := range f.Fake.Calls {
+						if kerneltest.IsWrite(args) {
+							lastWrite = i
+						}
 						if args[0] != "update" {
 							continue
 						}
@@ -129,8 +132,8 @@ func TestS134Dispatch_OrderVisibilityAndParity(t *testing.T) {
 							closeAt = i
 						}
 					}
-					if receiptAt < 0 || closeAt <= receiptAt {
-						t.Fatalf("close before receipt: %v", f.Fake.Calls)
+					if receiptAt < 0 || closeAt != receiptAt || receiptAt != lastWrite {
+						t.Fatalf("close and receipt must share the last write: %v", f.Fake.Calls)
 					}
 				}
 				return result
@@ -279,7 +282,7 @@ func TestS134Dispatch_CASCloseRetry(t *testing.T) {
 				return nil
 			}
 			_, err := kernel.Pass(reg, f.State(), true)
-			if (err == nil) != (mismatches == 1) || calls != 2 || writes != 2 {
+			if (err == nil) != (mismatches == 1) || calls != 1 || writes != 2 {
 				t.Fatalf("retry did not rerun pass: calls=%d writes=%d error=%v", calls, writes, err)
 			}
 			r, e := f.Store.Lookup(id)
@@ -290,7 +293,7 @@ func TestS134Dispatch_CASCloseRetry(t *testing.T) {
 				t.Fatal("wrong durable status after retry")
 			}
 			receipt, ok, e := kernel.Decode[kernel.Receipt](r.Metadata, kernel.KeyClose)
-			if e != nil || !ok || receipt.Kind != "superseded" {
+			if e != nil || ok != (mismatches == 1) || (ok && receipt.Kind != "superseded") {
 				t.Fatal("receipt lost during retry")
 			}
 		})

@@ -50,6 +50,7 @@ func TestS134Closes_UnreceiptedSlot(t *testing.T) {
 				delete(r.Metadata, kernel.KeyClose)
 				delete(r.Metadata, kernel.KeyRecord)
 				f.Fake.Records[physical] = r
+				f.Store.ResetIndex()
 			} else {
 				seedClosed(t, f, id, nil)
 			}

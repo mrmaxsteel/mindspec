@@ -33,6 +33,7 @@ type writeStage struct {
 	writes      []stagedWrite
 	lastReceipt string
 	identity    string
+	prepareErr  error
 }
 
 func (p *writeStage) metadata(key string, updates map[string]any) {
@@ -100,11 +101,9 @@ func (s *Store) Stage() (*Store, error) {
 	if err != nil {
 		return nil, err
 	}
+	var prepareErr error
 	if s.metadataDir == "" {
-		s.metadataDir, err = KernelTempDir(s.Root)
-		if err != nil {
-			return nil, err
-		}
+		s.metadataDir, prepareErr = KernelTempDir(s.Root)
 	}
 	data, err := json.Marshal(rows)
 	if err != nil {
@@ -115,7 +114,7 @@ func (s *Store) Stage() (*Store, error) {
 	if err := json.Unmarshal(data, &copy.index); err != nil {
 		return nil, err
 	}
-	copy.stage = &writeStage{source: s, before: map[string]Record{}}
+	copy.stage = &writeStage{source: s, before: map[string]Record{}, prepareErr: prepareErr}
 	for _, r := range rows {
 		copy.stage.before[r.Key()] = r
 	}
@@ -149,21 +148,113 @@ func (s *Store) CheckUnchanged(keys ...string) error {
 		if len(rows) != 1 {
 			return ErrCASMismatch
 		}
-		want, _ := json.Marshal(r)
-		have, _ := json.Marshal(rows[0])
-		if !bytes.Equal(want, have) {
+		if !sameRecord(*r, rows[0]) {
 			return ErrCASMismatch
 		}
 	}
 	return nil
 }
 
-// Commit rechecks only existing write targets, then writes receipts last.
+// sameRecord ignores ordering and the two dependency wire shapes.
+func sameRecord(a, b Record) bool {
+	normalize := func(r Record) []byte {
+		r.Labels = append([]string{}, r.Labels...)
+		sort.Strings(r.Labels)
+		deps := map[string]Dependency{}
+		for _, d := range r.Dependencies {
+			if d.DependsOnID != "" {
+				d.ID = d.DependsOnID
+			}
+			d.DependsOnID = ""
+			if d.Type == "parent-child" {
+				r.Parent = d.ID
+				continue
+			}
+			deps[d.ID+"/"+d.Type] = d
+		}
+		r.Dependencies = []Dependency{}
+		for _, d := range deps {
+			r.Dependencies = append(r.Dependencies, d)
+		}
+		sort.Slice(r.Dependencies, func(i, j int) bool {
+			a, b := r.Dependencies[i], r.Dependencies[j]
+			return a.ID+"/"+a.Type < b.ID+"/"+b.Type
+		})
+		data, _ := json.Marshal(r)
+		var value any
+		_ = json.Unmarshal(data, &value)
+		data, _ = json.Marshal(value)
+		return data
+	}
+	return bytes.Equal(normalize(a), normalize(b))
+}
+
+// checkCreates refreshes computed identities that have no physical id yet.
+func (s *Store) checkCreates(writes []stagedWrite) error {
+	creates := map[string]CreateRecord{}
+	for _, w := range writes {
+		if w.Create != nil {
+			creates[w.Create.ID] = *w.Create
+		}
+	}
+	if len(creates) == 0 {
+		return nil
+	}
+	fresh := &Store{Root: s.Root, Epic: s.Epic, Run: s.Run, Spec: s.Spec}
+	rows, err := fresh.All()
+	if err != nil {
+		return err
+	}
+	for key, c := range creates {
+		present, err := fresh.Lookup(key)
+		if err != nil {
+			return ErrCASMismatch
+		}
+		before, err := s.Lookup(key)
+		if err != nil {
+			return err
+		}
+		if present == nil {
+			if before != nil {
+				return ErrCASMismatch
+			}
+			continue
+		}
+		if before != nil && !sameRecord(*before, *present) {
+			return ErrCASMismatch
+		}
+		if before == nil {
+			parent, err := fresh.Lookup(c.Parent)
+			if err != nil {
+				return err
+			}
+			if parent == nil {
+				return ErrCASMismatch
+			}
+			want := Record{ID: present.ID, Parent: parent.ID, Title: markedTitle(c.Title), Type: c.Type, Status: "open", Labels: []string{"mindspec", "spec:" + s.Spec}, Metadata: mergedMetadata(c.Metadata, map[string]any{KeyTuple: c.Tuple, KeyID: ComputedKey(c.ID)})}
+			if !sameRecord(want, *present) {
+				return ErrCASMismatch
+			}
+		}
+	}
+	// Keep only command inputs and matching creates in the command index.
+	for _, r := range rows {
+		if _, ok := creates[r.Key()]; ok {
+			s.put(r)
+		}
+	}
+	return nil
+}
+
+// Commit rechecks write targets and create identities, then writes receipts last.
 func (s *Store) Commit() error {
 	if s.stage == nil || len(s.stage.writes) == 0 {
 		return nil
 	}
 	p := s.stage
+	if p.prepareErr != nil {
+		return p.prepareErr
+	}
 	plan := pendingSubmission{Identity: p.identity, Primary: p.lastReceipt}
 	initial := map[string]any{}
 	for _, group := range []int{0, 1, 2} {
@@ -222,6 +313,9 @@ func (s *Store) commitPlan(plan pendingSubmission, initial map[string]any) error
 		if err := s.CheckUnchanged(ordered...); err != nil {
 			return fmt.Errorf("store changed before the write: %w\nrecovery: rerun the same command", err)
 		}
+		if err := s.checkCreates(plan.Writes); err != nil {
+			return fmt.Errorf("store changed before create: %w\nrecovery: rerun the same command", err)
+		}
 		if len(initial) > 0 {
 			if err := s.WriteMetadata(plan.Primary, initial); err != nil {
 				return err
@@ -230,9 +324,7 @@ func (s *Store) commitPlan(plan pendingSubmission, initial map[string]any) error
 		for _, w := range plan.Writes {
 			err := w.apply(s)
 			if errors.Is(err, ErrCASMismatch) {
-				if err = s.CheckUnchanged(w.Key); err != nil {
-					return err
-				}
+				// Retry the same guarded write. Do not adopt a changed input.
 				err = w.apply(s)
 			}
 			if err != nil {

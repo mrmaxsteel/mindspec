@@ -840,7 +840,7 @@ func init() { registerNextFlags(nextCmd) }
 // production flag types and NoOptDefVal behavior.
 func registerNextFlags(cmd *cobra.Command) {
 	cmd.Flags().Int("pick", 0, "Pick a specific item by number (1-based) when multiple are ready; 0 (default) means unset — defaults to item 1; negative values are rejected")
-	cmd.Flags().String("spec", "", "Target spec ID to filter ready work (auto-detected if exactly one active spec)")
+	cmd.Flags().String("spec", "", "Target spec ID (use the current spec worktree if omitted)")
 	cmd.Flags().Bool("force", false, "Bypass the context clear gate (use when you know your context is clean)")
 	cmd.Flags().Bool("emit-only", false, "Emit bead primer without claiming, creating worktree, or updating state (for multi-agent mode)")
 	cmd.Flags().String("allow-not-ready", "", "Override named readiness signals: --allow-not-ready=MF-1,MF-2,MF-3,MF-4; requires --evidence when recording failures")

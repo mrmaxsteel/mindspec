@@ -121,6 +121,19 @@ func ApproveSpec(root, specID, approvedBy string, exec executor.Executor) (*Spec
 		deferralIDs = sortedDeferralIDs(ids)
 	}
 
+	fork := ""
+	if existingEpicID == "" {
+		if specNum > 0 {
+			if err := phase.CheckSpecNumberCollision(specNum); err != nil {
+				return nil, fmt.Errorf("spec number collision: %w", err)
+			}
+		}
+		fork, err = specForkSHA(specID, exec)
+		if err != nil {
+			return nil, err
+		}
+	}
+
 	// Step 2: Update spec frontmatter + markdown Approval section.
 	specPath := filepath.Join(specDir, "spec.md")
 	if err = updateSpecApprovalWithGate(specPath, approvedBy, outcome); err != nil {
@@ -146,16 +159,7 @@ func ApproveSpec(root, specID, approvedBy string, exec executor.Executor) (*Spec
 			result.Warnings = append(result.Warnings, msg)
 		}
 	} else {
-		if specNum > 0 {
-			if err := phase.CheckSpecNumberCollision(specNum); err != nil {
-				return nil, fmt.Errorf("spec number collision: %w", err)
-			}
-		}
-		// Spec 080: include mindspec_phase in initial epic metadata
-		fork, err := specForkSHA(specID, exec)
-		if err != nil {
-			return nil, err
-		}
+		// Seed the phase and fork in the epic create.
 		metadataFields := map[string]interface{}{"spec_id": specID, "spec_title": titleFromSpecID(specID), "mindspec_fork_sha": fork}
 		if specNum > 0 {
 			metadataFields["spec_num"] = specNum

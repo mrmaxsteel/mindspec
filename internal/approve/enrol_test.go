@@ -101,6 +101,7 @@ func enrolFixture(t *testing.T) *kerneltest.Fixture {
 	// Use the shared repository builder with an entirely local fake store.
 	f := kerneltest.PreKernelSpec(t, kerneltest.WithFake(kernel.NativeIDs))
 	f.SpecID = "001-x"
+	f.Store.Spec = f.SpecID
 	f.SpecDir = filepath.Join(f.Root, ".mindspec", "specs", f.SpecID)
 	f.Items = nil
 	for id, r := range f.Fake.Records {
@@ -203,6 +204,7 @@ func TestS134Enrol_CreatesAndRefusesSecondApproval(t *testing.T) {
 // physical identities differ between fixtures; the producer's work text is separate.
 func enrolShape(t *testing.T, f *kerneltest.Fixture, items []string) string {
 	t.Helper()
+	f.Store.ResetIndex()
 	all, err := f.Store.All()
 	f.Must(err)
 	owned := []kernel.Record{}
@@ -211,6 +213,7 @@ func enrolShape(t *testing.T, f *kerneltest.Fixture, items []string) string {
 			owned = append(owned, r)
 		}
 	}
+	slices.SortFunc(owned, func(a, b kernel.Record) int { return strings.Compare(a.ID, b.ID) })
 	data, err := json.Marshal(owned)
 	f.Must(err)
 	text := string(data)

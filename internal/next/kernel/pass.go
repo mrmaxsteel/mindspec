@@ -152,7 +152,7 @@ func overlay(state *State, w Write) error {
 		}
 		metadata[KeyID] = w.ID
 		metadata[KeyTuple] = w.Create.Tuple
-		state.Records[w.ID] = Record{ID: w.ID, Parent: w.Create.Parent, Type: w.Create.Type, Title: markedTitle(w.Create.Title), Labels: []string{"mindspec"}, Status: "open", Metadata: metadata}
+		state.Records[w.ID] = Record{ID: w.ID, Parent: w.Create.Parent, Type: w.Create.Type, Title: markedTitle(w.Create.Title), Labels: []string{"mindspec", "spec:" + state.SpecID}, Status: "open", Metadata: metadata}
 	case "metadata", "close", "link":
 		r, ok := state.Records[w.ID]
 		if !ok {
@@ -222,9 +222,7 @@ func applyWrite(s *Store, w Write) error {
 			return err
 		}
 		if r.Status != "closed" {
-			if err = s.SetStatusIf(w.ID, r.Status, "closed"); err != nil {
-				return err
-			}
+			return s.SetStatusMetadataIf(w.ID, r.Status, "closed", Metadata(KeyClose, *w.Receipt))
 		}
 		return s.WriteReceipt(w.ID, *w.Receipt)
 	}

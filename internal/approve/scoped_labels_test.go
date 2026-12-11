@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -124,5 +125,66 @@ func TestS135CreateLabels(t *testing.T) {
 	}
 	if _, ok := f.Fake.Records[epic].Metadata[kernel.KeyRun]; !ok {
 		t.Fatal("plan did not enroll epic")
+	}
+}
+
+func TestS135ChildrenQuery(t *testing.T) {
+	old := planListJSONFn
+	defer func() { planListJSONFn = old }()
+	planListJSONFn = func(args ...string) ([]byte, error) {
+		want := []string{"--parent", "test-epic", "--all", "-n", "0"}
+		if !reflect.DeepEqual(args, want) {
+			t.Fatalf("children list argv: %v", args)
+		}
+		return []byte(`[{"id":"test-child","status":"in_progress"}]`), nil
+	}
+	children, err := queryExistingChildren("test-epic", "001-x")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(children) != 1 || checkExistingBeadsSafety(children) == nil {
+		t.Fatal("unlabelled active child escaped supersede guard")
+	}
+}
+
+func TestS135ForkWithoutRemote(t *testing.T) {
+	f := enrolFixture(t)
+	head, err := f.Command("git", "rev-parse", "HEAD")
+	f.Must(err)
+	_, err = f.Command("git", "update-ref", "refs/heads/main", strings.TrimSpace(string(head)))
+	f.Must(err)
+	_, err = f.Command("git", "branch", "spec/"+f.SpecID)
+	f.Must(err)
+	e := &s135ForkExecutor{MockExecutor: &executor.MockExecutor{}, real: executor.NewMindspecExecutor(f.Root)}
+	epic := s135ApproveSpec(t, f, e)
+	if f.Fake.Records[epic].Metadata["mindspec_fork_sha"] != strings.TrimSpace(string(head)) {
+		t.Fatal("local default fork was not recorded")
+	}
+}
+
+func TestS135ForkFailureBeforeWrite(t *testing.T) {
+	f := enrolFixture(t)
+	stubDocumentGateAudit(t)
+	for id := range f.Fake.Records {
+		delete(f.Fake.Records, id)
+	}
+	path := filepath.Join(f.SpecDir, "spec.md")
+	before := []byte(specE2EValidSpecMD(f.SpecID))
+	f.Must(os.WriteFile(path, before, 0600))
+	e := &s135ForkExecutor{MockExecutor: &executor.MockExecutor{}, real: executor.NewMindspecExecutor(f.Root)}
+	f.Fake.Calls = nil
+	_, err := ApproveSpec(f.Root, f.SpecID, "operator", e)
+	if err == nil {
+		t.Fatal("missing spec branch accepted")
+	}
+	after, readErr := os.ReadFile(path)
+	f.Must(readErr)
+	if string(after) != string(before) {
+		t.Fatal("fork refusal changed spec approval")
+	}
+	for _, args := range f.Fake.Calls {
+		if kerneltest.IsWrite(args) {
+			t.Fatalf("fork refusal wrote: %v", args)
+		}
 	}
 }
