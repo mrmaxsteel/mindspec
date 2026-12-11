@@ -190,6 +190,102 @@ func TestS135RedactIdempotent(t *testing.T) {
 	}
 }
 
+func TestS135StoredNormalise(t *testing.T) {
+	for _, route := range []string{"read", "submit"} {
+		t.Run(route, func(t *testing.T) {
+			target, data, resolve := submitFixture(t)
+			v, err := ParseVerdictV2(data)
+			if err != nil {
+				t.Fatal(err)
+			}
+			v.Rationale = strings.Repeat("r", 10240) + " /tmp/source"
+			v.InputsRead = []string{"source.go"}
+			v.CommandsRun = []CommandRun{{Cmd: "/tmp/source " + strings.Repeat("c", 4000), Exit: "0", Tail: strings.Repeat("t", 4096)}}
+			data = mustMarshal(t, v)
+			if route == "submit" {
+				receipt, err := SubmitStored(target, data, resolve)
+				if err != nil {
+					t.Fatal(err)
+				}
+				data, err = os.ReadFile(filepath.Join(target.Dir, "R1-round-1.json"))
+				if err != nil || receipt.FileSHA256 != findingHash(data) {
+					t.Fatalf("stored bytes do not match receipt: %v", err)
+				}
+				v = VerdictV2{}
+				if err := json.Unmarshal(data, &v); err != nil {
+					t.Fatal(err)
+				}
+			} else {
+				v, err = ParseStoredVerdictV2(data)
+				if err != nil {
+					t.Fatal(err)
+				}
+			}
+			if len(v.Rationale) > 500 || len(v.InputsRead) != 0 || len(v.CommandsRun[0].Cmd) > 160 || v.CommandsRun[0].Tail != "" || strings.Contains(v.CommandsRun[0].Cmd, "/tmp/") {
+				t.Fatal("stored verdict bypassed normalisation")
+			}
+		})
+	}
+}
+
+func TestS135RoundStoredLimit(t *testing.T) {
+	for _, source := range []string{"file", "record"} {
+		t.Run(source, func(t *testing.T) {
+			target, _, _ := submitFixture(t)
+			data := bytes.Repeat([]byte(" "), MaxStoredVerdictBytes+1)
+			var records map[string][]byte
+			if source == "file" {
+				if err := os.WriteFile(filepath.Join(target.Dir, "R1-round-1.json"), data, 0600); err != nil {
+					t.Fatal(err)
+				}
+			} else {
+				records = map[string][]byte{"R1-round-1.json": data}
+			}
+			_, err := RoundVerdictBytes(target.Dir, 1, records)
+			if err == nil || !strings.Contains(err.Error(), "stored verdict exceeds") {
+				t.Fatalf("round read bypassed the stored limit: %v", err)
+			}
+		})
+	}
+}
+
+func TestS135StoredIdempotent(t *testing.T) {
+	for _, kind := range []string{"APPROVE", "REQUEST_CHANGES"} {
+		t.Run(kind, func(t *testing.T) {
+			target, data, resolve := submitFixture(t)
+			v, err := ParseVerdictV2(data)
+			if err != nil {
+				t.Fatal(err)
+			}
+			v.Verdict, v.Rationale = kind, strings.Repeat("/tmp/ ", 70000)
+			v.InputsRead = []string{"source.go"}
+			v.CommandsRun = []CommandRun{{Cmd: "/tmp/source " + strings.Repeat("c", 4000), Exit: "0", Tail: "output"}}
+			if kind == "REQUEST_CHANGES" {
+				v.ConcreteChangesRequired = []ChangeRequired{{Text: "inspect /tmp/source", Basis: "traced"}}
+			}
+			receipt, err := Submit(target, mustMarshal(t, v), resolve)
+			if err != nil {
+				t.Fatal(err)
+			}
+			stored, err := os.ReadFile(filepath.Join(target.Dir, "R1-round-1.json"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if kind == "REQUEST_CHANGES" && len(stored) <= MaxVerdictBytes {
+				t.Fatal("stored fixture does not cross the incoming limit")
+			}
+			again, warnings, err := NormaliseStoredVerdict(stored, nil)
+			if err != nil || len(warnings) != 0 || !bytes.Equal(stored, again) || receipt.FileSHA256 != findingHash(again) {
+				t.Fatalf("normalisation changed stored bytes or their receipt hash: %v", err)
+			}
+			retry, err := SubmitStored(target, stored, resolve)
+			if err != nil || retry.Seq != receipt.Seq || retry.FileSHA256 != receipt.FileSHA256 {
+				t.Fatalf("stored retry changed the receipt: %v", err)
+			}
+		})
+	}
+}
+
 func s135Git(t *testing.T, dir string, args ...string) string {
 	t.Helper()
 	cmd := exec.Command("git", append([]string{"-C", dir}, args...)...)

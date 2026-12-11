@@ -275,12 +275,22 @@ func ParseVerdictV2(data []byte) (VerdictV2, error) {
 	if len(data) > MaxVerdictBytes {
 		return VerdictV2{}, verdictError("", "file exceeds 1 MiB")
 	}
-	return ParseStoredVerdictV2(data)
+	return parseVerdictV2(data)
 }
 
-// ParseStoredVerdictV2 checks the full schema and relations after normalisation.
+// ParseStoredVerdictV2 checks and normalises a stored verdict before decoding it.
 // Stored records can exceed the incoming limit due to redaction and escaping.
 func ParseStoredVerdictV2(data []byte) (VerdictV2, error) {
+	stored, _, err := NormaliseStoredVerdict(data, nil)
+	if err != nil {
+		return VerdictV2{}, err
+	}
+	return parseVerdictV2(stored)
+}
+
+// parseVerdictV2 validates bytes without changing them. Submission uses it
+// before normalisation; stored readers use ParseStoredVerdictV2.
+func parseVerdictV2(data []byte) (VerdictV2, error) {
 	MarkDispositionEvent("parse")
 	var v VerdictV2
 	if len(data) > MaxStoredVerdictBytes {

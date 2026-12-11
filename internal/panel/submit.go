@@ -69,8 +69,8 @@ func Submit(target SubmitTarget, data []byte, resolve SubmitResolver) (Submissio
 	return submit(target, data, resolve, false)
 }
 
-// SubmitStored publishes a validated kernel record. It checks the stored schema
-// and limit, preserves the bytes, and runs the same target and model checks.
+// SubmitStored checks and normalises a kernel record with the stored limit.
+// It runs the same target and model checks as Submit.
 func SubmitStored(target SubmitTarget, data []byte, resolve SubmitResolver) (SubmissionRecord, error) {
 	return submit(target, data, resolve, true)
 }
@@ -150,7 +150,7 @@ func submit(target SubmitTarget, data []byte, resolve SubmitResolver, isStored b
 			}
 			parse := ParseVerdictV2
 			if isStored {
-				parse = ParseStoredVerdictV2
+				parse = parseVerdictV2
 			}
 			v, err := parse(data)
 			if err != nil {
@@ -176,13 +176,13 @@ func submit(target SubmitTarget, data []byte, resolve SubmitResolver, isStored b
 			if err := checkSubmitModel(v.Model, effective.Model); err != nil {
 				return err
 			}
-			prepared := data
-			var warnings []string
-			if !isStored {
-				prepared, warnings, err = NormaliseVerdict(data, effective.ResolveSHA)
-				if err != nil {
-					return err
-				}
+			normalise := NormaliseVerdict
+			if isStored {
+				normalise = NormaliseStoredVerdict
+			}
+			prepared, warnings, err := normalise(data, effective.ResolveSHA)
+			if err != nil {
+				return err
 			}
 			for _, warning := range warnings {
 				if target.Warn != nil {

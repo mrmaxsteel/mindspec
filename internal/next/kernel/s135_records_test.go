@@ -258,3 +258,62 @@ func TestS135RepairStoredGrowth(t *testing.T) {
 		})
 	}
 }
+
+func TestS135RepairStoredNormalise(t *testing.T) {
+	for _, kind := range []string{"APPROVE", "REQUEST_CHANGES"} {
+		for _, artifact := range []string{"implicit", "explicit", "metadata"} {
+			t.Run(kind+"/"+artifact, func(t *testing.T) {
+				f, id, _, subject := slotRecordFixture(t)
+				v := paneltest.Verdict(kind)
+				v.Model, v.ReviewedSHA = "test-model", subject
+				v.Rationale = strings.Repeat("r", 10240) + " /Users/" + "private/source"
+				v.InputsRead = []string{"source.go"}
+				for i := 0; i < 100; i++ {
+					v.CommandsRun = append(v.CommandsRun, panel.CommandRun{Cmd: "/Users/" + "private/source " + strings.Repeat("c", 4000), Exit: "0", Tail: strings.Repeat("t", 4096)})
+				}
+				raw := paneltest.Bytes(t, v)
+				path, err := kernel.SlotVerdictPath(f.State(), id)
+				f.Must(err)
+				file := filepath.Join(f.Root, path)
+				f.Must(os.MkdirAll(filepath.Dir(file), 0755))
+				f.Must(os.WriteFile(file, raw, 0600))
+				if artifact == "metadata" {
+					f.Must(f.Store.WriteMetadata(id, kernel.Metadata(kernel.KeyRecord, string(raw))))
+				}
+				f.Must(f.Store.SetStatusIf(id, "in_progress", "closed"))
+				opts := kernel.SubmitOptions{Step: id, Repair: true, Reason: "recover raw close"}
+				if artifact == "explicit" {
+					opts.Artifact = file
+				}
+				_, err = kernel.Submit(f.State(), opts)
+				f.Must(err)
+				row, receipt := actorRecord(t, f, id), actorReceipt(t, f, id)
+				stored, err := kernel.ReceiptBytes(row, receipt)
+				f.Must(err)
+				// Decode the actual bytes, without a reader that can normalise them.
+				var got panel.VerdictV2
+				f.Must(json.Unmarshal(stored, &got))
+				if len(stored) >= len(raw) || strings.Contains(string(stored), "/Users/") || bytes.Contains(stored, []byte(`"inputs_read"`)) {
+					t.Fatal("repair did not slim and redact the stored bytes")
+				}
+				if got.ReviewedSHA != subject || receipt.RecordSHA256 != digestOf(string(stored)) {
+					t.Fatal("repair did not resolve the commit or bind the stored bytes")
+				}
+				if kind == "APPROVE" && len(got.Rationale) > 500 {
+					t.Fatal("repair did not cap the rationale")
+				}
+				if kind == "REQUEST_CHANGES" && got.Rationale != panel.RedactFindingPaths(v.Rationale) {
+					t.Fatal("repair shortened blocking text")
+				}
+				if len(got.CommandsRun) != 100 {
+					t.Fatal("repair lost commands")
+				}
+				for _, cmd := range got.CommandsRun {
+					if len(cmd.Cmd) > 160 || cmd.Tail != "" {
+						t.Fatal("repair retained command output or an uncapped command")
+					}
+				}
+			})
+		}
+	}
+}

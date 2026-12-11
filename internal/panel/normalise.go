@@ -35,6 +35,17 @@ func NormaliseVerdict(data []byte, resolveSHA func(string) (string, error)) ([]b
 	return normaliseVerdict(data, v, resolveSHA)
 }
 
+// NormaliseStoredVerdict checks the stored limit and schema, then applies the
+// same rules as incoming verdicts. Already normal bytes stay byte-equal.
+func NormaliseStoredVerdict(data []byte, resolveSHA func(string) (string, error)) ([]byte, []string, error) {
+	MarkDispositionEvent("normalise")
+	v, err := parseVerdictV2(data)
+	if err != nil {
+		return nil, nil, err
+	}
+	return normaliseVerdict(data, v, resolveSHA)
+}
+
 func normaliseVerdict(data []byte, v VerdictV2, resolveSHA func(string) (string, error)) ([]byte, []string, error) {
 	raw, err := decodeVerdictObject(data)
 	if err != nil {
@@ -110,5 +121,8 @@ func normaliseVerdict(data []byte, v VerdictV2, resolveSHA func(string) (string,
 		return data, warnings, nil
 	}
 	stored, err := json.Marshal(m)
+	if err == nil && len(stored) > MaxStoredVerdictBytes {
+		return nil, nil, verdictError("", fmt.Sprintf("stored verdict exceeds %d bytes", MaxStoredVerdictBytes))
+	}
 	return stored, warnings, err
 }

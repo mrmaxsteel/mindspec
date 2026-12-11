@@ -65,6 +65,20 @@ func RoundVerdictFiles(dir string, round int) ([]string, error) {
 // record-backed names read the same in every checkout. A nil records map
 // gives the disk files only.
 func RoundVerdictBytes(dir string, round int, records map[string][]byte) (map[string][]byte, error) {
+	lines, err := ReadLedger(dir)
+	if err != nil {
+		return nil, err
+	}
+	schema := 0
+	for _, line := range lines {
+		var event RoundRecord
+		if err := json.Unmarshal(line, &event); err != nil {
+			return nil, err
+		}
+		if event.Record == RecordRound && event.Round == round {
+			schema = event.VerdictSchema
+		}
+	}
 	names, err := RoundVerdictFiles(dir, round)
 	if err != nil {
 		return nil, err
@@ -80,6 +94,9 @@ func RoundVerdictBytes(dir string, round int, records map[string][]byte) (map[st
 			continue
 		}
 		if n, err := strconv.Atoi(match[2]); err == nil && n == round {
+			if schema == 2 && len(data) > MaxStoredVerdictBytes {
+				return nil, &VerdictReadError{Name: name, Err: fmt.Errorf("stored verdict exceeds %d bytes", MaxStoredVerdictBytes)}
+			}
 			out[name] = data
 		}
 	}
@@ -87,7 +104,7 @@ func RoundVerdictBytes(dir string, round int, records map[string][]byte) (map[st
 		if _, ok := records[name]; ok {
 			continue
 		}
-		data, err := os.ReadFile(filepath.Join(dir, name))
+		data, err := ReadVerdictFile(filepath.Join(dir, name), schema)
 		if err != nil {
 			return nil, &VerdictReadError{Name: name, Err: err}
 		}

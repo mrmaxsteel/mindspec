@@ -144,6 +144,10 @@ func ReadFindingVerdict(dir, slot string, round int) (FindingVerdict, error) {
 	if err != nil {
 		return FindingVerdict{}, err
 	}
+	if schema == 2 {
+		v, err := ParseStoredVerdictV2(data)
+		return v.FindingVerdict(), err
+	}
 	var v FindingVerdict
 	if err := json.Unmarshal(data, &v); err != nil {
 		return FindingVerdict{}, err

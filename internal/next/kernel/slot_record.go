@@ -67,19 +67,21 @@ func readSlotRecord(s State, t Tuple, name string, storedRecord bool) (string, e
 	if err != nil {
 		return "", pathFailure(err, "verdict file is not readable: ", slotRecovery(s, t))
 	}
-	if storedRecord {
-		if _, err := panel.ParseStoredVerdictV2(data); err != nil {
-			return "", err
-		}
-		return string(data), nil
-	}
-	if len(data) > panel.MaxVerdictBytes {
+	if !storedRecord && len(data) > panel.MaxVerdictBytes {
 		return "", termsafe.NewFailure(fmt.Sprintf("verdict file is larger than %d bytes", panel.MaxVerdictBytes), "make the verdict shorter than "+strconv.Itoa(panel.MaxVerdictBytes)+" bytes (put long evidence in a file and name its path), then run the same submit command again")
 	}
 	if !utf8.Valid(data) {
 		return "", termsafe.NewFailure("verdict file is not valid UTF-8", slotRecovery(s, t))
 	}
-	stored, warnings, err := panel.NormaliseVerdict(data, func(short string) (string, error) {
+	return normaliseSlotVerdict(s, data, storedRecord)
+}
+
+func normaliseSlotVerdict(s State, data []byte, storedRecord bool) (string, error) {
+	normalise := panel.NormaliseVerdict
+	if storedRecord {
+		normalise = panel.NormaliseStoredVerdict
+	}
+	stored, warnings, err := normalise(data, func(short string) (string, error) {
 		return actorGit(s.Root, "rev-parse", "--verify", short+"^{commit}")
 	})
 	if err != nil {

@@ -199,6 +199,17 @@ func Submit(state State, options SubmitOptions) (Output, error) {
 			} else if recordKind(tuple.Kind) != (options.Record != "" || storedRepair) || (tuple.Kind == "implement" || tuple.Kind == "fix") != (options.Commit != "") {
 				return actorFailure("artifact does not fit the step kind")
 			}
+			if slot {
+				// All sources, including metadata repair, normalise before hashing.
+				if record, err = normaliseSlotVerdict(s, []byte(record), true); err != nil {
+					return err
+				}
+				if options.Repair {
+					if err = slotRecordReceipted(s, r, []byte(record)); err != nil {
+						return err
+					}
+				}
+			}
 			var receipt Receipt
 			if stored {
 				receipt = Receipt{Kind: "passed", RecordSHA256: recordDigest([]byte(record))}
