@@ -80,7 +80,8 @@ type PreparedSubmission struct {
 	Store    func() (SubmissionRecord, error)
 }
 
-var errSubmissionChanged = errors.New("panel changed during submission")
+// ErrSubmissionChanged asks the caller to prepare again before it takes a lock.
+var ErrSubmissionChanged = errors.New("panel changed during submission")
 
 // Submit checks the payload before taking the disposition lock.
 func Submit(target SubmitTarget, data []byte, resolve SubmitResolver) (SubmissionRecord, error) {
@@ -100,7 +101,7 @@ func submit(target SubmitTarget, data []byte, resolve SubmitResolver, isStored b
 			return SubmissionRecord{}, err
 		}
 		selected, err := prepared.Store()
-		if !errors.Is(err, errSubmissionChanged) {
+		if !errors.Is(err, ErrSubmissionChanged) {
 			return selected, err
 		}
 	}
@@ -372,7 +373,7 @@ func prepareSubmit(target SubmitTarget, data []byte, resolve SubmitResolver, isS
 			}
 			for name, old := range before {
 				if !bytes.Equal(old, after[name]) {
-					return errSubmissionChanged
+					return ErrSubmissionChanged
 				}
 			}
 			if err := checkAuthority(); err != nil {

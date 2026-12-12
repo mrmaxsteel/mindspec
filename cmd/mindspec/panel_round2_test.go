@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"github.com/mrmaxsteel/mindspec/internal/panel"
+	"github.com/mrmaxsteel/mindspec/internal/panel/paneltest"
 )
 
 func TestPanelDefer_ApproveResubmittedRequestChanges(t *testing.T) {
@@ -30,6 +31,7 @@ func TestPanelDefer_ApproveResubmittedRequestChanges(t *testing.T) {
 			v.Verdict = panel.VerdictRequestChanges
 			v.Findings = nil
 			v.ConcreteChangesRequired = []panel.ChangeRequired{{Text: "minor nit", Basis: "traced"}}
+			f.tokens["R1"] = paneltest.Dispatch(t, f.dir, "R1", "", 0)
 			requirePanelVerb(t, f.args(f.file(t, v))...)
 			out, tallyErr := runPanelVerbCmd("tally", "p", "--spec", "900-test")
 			res, err := panel.Tally(f.dir)

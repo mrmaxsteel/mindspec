@@ -333,7 +333,7 @@ func TestS134PanelSubmit_RevokedAfterReceipt(t *testing.T) {
 	actorCmdGit(t, f, "add", ".")
 	actorCmdGit(t, f, "-c", "user.name=Test", "-c", "user.email=test@example.invalid", "commit", "-qm", "different verdict")
 	raw, refusal := tokenBinaryIn(t, f, f.Root, bin, "panel", "submit", "1", "--spec", f.SpecID, "--slot", "R1", "--round", "1", "--file", file, "--token", first)
-	if refusal == nil || !strings.Contains(string(raw), "step already has a different result") || !strings.Contains(string(raw), "recovery: mindspec next-action") {
+	if refusal == nil || string(raw) != "Error: step already has a different result\nrecovery: mindspec next-action\n" {
 		t.Fatalf("wrong revoked panel refusal: %v %q", refusal, raw)
 	}
 	if !reflect.DeepEqual(before, actorCmdRead(t, store, id)) {

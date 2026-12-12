@@ -290,3 +290,28 @@ func TestS135PanelTokenLock(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func TestS135RecoverLedgerCompatibility(t *testing.T) {
+	t.Run("read", func(t *testing.T) {
+		target, data, resolve := tokenSubmitFixture(t)
+		r, err := Submit(target, data, resolve)
+		if err != nil {
+			t.Fatal(err)
+		}
+		r.Via, r.Seq = "recover", 2
+		rawAppendSubmitTest(t, target.Dir, r)
+		lines, err := ReadLedger(target.Dir)
+		if err != nil {
+			t.Fatalf("stored recover row is unreadable: %v", err)
+		}
+		var stored SubmissionRecord
+		if err := json.Unmarshal(lines[len(lines)-1], &stored); err != nil || stored.Via != "recover" {
+			t.Fatalf("recover row lost: %v", err)
+		}
+	})
+	t.Run("write", func(t *testing.T) {
+		target, data, resolve := tokenSubmitFixture(t)
+		target.Via = "recover"
+		assertTokenNoChange(t, target.Dir, func() error { _, err := Submit(target, data, resolve); return err }, "invalid submission source")
+	})
+}

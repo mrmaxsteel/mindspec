@@ -20,7 +20,7 @@ type Fixture struct {
 	Dir     string
 	Panel   panel.Panel
 	SlotDir string
-	t       testing.TB
+	tokens  map[string]string
 }
 
 func New(t testing.TB) Fixture { return newFixture(t, 2) }
@@ -36,8 +36,20 @@ func newFixture(t testing.TB, schema int) Fixture {
 	if err := panel.WriteSnapshot(dir, p); err != nil {
 		t.Fatal(err)
 	}
-	f := Fixture{t: t, Dir: dir, Panel: p, SlotDir: filepath.Join(root, "scratch", "test", "p", "r1", "R1")}
+	f := Fixture{Dir: dir, Panel: p, SlotDir: filepath.Join(root, "scratch", "test", "p", "r1", "R1"), tokens: map[string]string{}}
 	f.Round(t, schema)
+	if schema != 0 {
+		for _, slot := range p.Roster {
+			token, hash, err := panel.MintToken()
+			if err != nil {
+				t.Fatal(err)
+			}
+			f.tokens[slot.Slot] = token
+			event := f.Launch("dispatched", p.Round, 1)
+			event.Slot, event.TokenSHA256 = slot.Slot, hash
+			Seed(t, dir, event)
+		}
+	}
 	return f
 }
 func (f Fixture) Round(t testing.TB, schema int) {
@@ -83,7 +95,7 @@ func Bytes(t testing.TB, v panel.VerdictV2) []byte {
 	return b
 }
 func (f Fixture) Launch(status string, round, attempt int) panel.LaunchRecord {
-	return panel.LaunchRecord{Record: panel.RecordLaunch, Spec: f.Panel.Spec, Panel: filepath.Base(f.Dir), Slot: "R1", Round: round, Attempt: attempt, Family: "harness", Model: "m", Status: status, RunnerKind: "harness", RunnerSource: "default", CreatedAt: CreatedAt, TokenSHA256: fmt.Sprintf("%x", sha256.Sum256([]byte("test-only-submission-credential"))), PGID: 100, ArgvSHA256: strings.Repeat("b", 64), NonceSHA256: strings.Repeat("c", 64)}
+	return panel.LaunchRecord{Record: panel.RecordLaunch, Spec: f.Panel.Spec, Panel: filepath.Base(f.Dir), Slot: "R1", Round: round, Attempt: attempt, Family: "harness", Model: "m", Status: status, RunnerKind: "harness", RunnerSource: "default", CreatedAt: CreatedAt, TokenSHA256: fmt.Sprintf("%x", sha256.Sum256([]byte(f.credential("R1")))), PGID: 100, ArgvSHA256: strings.Repeat("b", 64), NonceSHA256: strings.Repeat("c", 64)}
 }
 func (f Fixture) Attempt(t testing.TB, k int) string {
 	t.Helper()
@@ -97,19 +109,17 @@ func itoa(k int) string { b, _ := json.Marshal(k); return string(b) }
 func Resolve(p panel.Panel, s panel.RosterSlot) (panel.SubmitResolution, error) {
 	return panel.SubmitResolution{Family: s.Family, Model: s.Model, RunnerKind: "harness", RunnerSource: "default"}, nil
 }
-func (f Fixture) Target() panel.SubmitTarget {
-	rows, err := panel.SlotAttempts(f.Dir, f.Panel.Round)
-	if err != nil {
-		f.t.Fatal(err)
+func (f Fixture) credential(slot string) string {
+	if token := f.tokens[slot]; token != "" {
+		return token
 	}
-	started := false
-	for _, e := range rows["R1"] {
-		if e.Status == "started" || e.Status == "dispatched" {
-			started = true
-		}
+	return "test-only-submission-credential"
+}
+func (f Fixture) Target() panel.SubmitTarget { return f.TargetFor("R1") }
+func (f Fixture) TargetFor(slot string) panel.SubmitTarget {
+	dir := f.SlotDir
+	if dir != "" {
+		dir = filepath.Join(filepath.Dir(dir), slot)
 	}
-	if !started {
-		Seed(f.t, f.Dir, f.Launch("dispatched", f.Panel.Round, 1))
-	}
-	return panel.SubmitTarget{Token: "test-only-submission-credential", Dir: f.Dir, Spec: f.Panel.Spec, Panel: filepath.Base(f.Dir), Slot: "R1", Round: f.Panel.Round, SlotDir: f.SlotDir}
+	return panel.SubmitTarget{Token: f.credential(slot), Dir: f.Dir, Spec: f.Panel.Spec, Panel: filepath.Base(f.Dir), Slot: slot, Round: f.Panel.Round, SlotDir: dir}
 }

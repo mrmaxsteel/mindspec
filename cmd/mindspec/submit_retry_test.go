@@ -35,9 +35,9 @@ func TestS134SubmitCmd_GateRetrySlotPublishes(t *testing.T) {
 	}
 	for _, slot := range []string{"R1", "R2"} {
 		id := gate + ".r1." + slot
-		lease, err := kernel.Lease(f.State(), kernel.LeaseOptions{Step: id}, kernel.LeaseDeps{})
+		lease, err := leaseFixtureActor(t, f, kernel.LeaseOptions{Step: id}, kernel.LeaseDeps{})
 		f.Must(err)
-		out, err = kernelPanelRun(t, submitCmd, id, "--lease", lease.Token, "--artifact", verdict(slot, "verdict-"+slot+".json"))
+		out, err = kernelPanelRun(t, submitCmd, id, "--token", lease.SubmissionToken, "--artifact", verdict(slot, "verdict-"+slot+".json"))
 		kernelPanelRequire(t, out, err)
 	}
 	if _, err := kernel.NextAction(f.State(), true); err != nil || kernelPanelRecord(t, f, gate).Status != "closed" {
@@ -56,14 +56,14 @@ func TestS134SubmitCmd_GateRetrySlotPublishes(t *testing.T) {
 			printed = a.Submit
 		}
 	}
-	want := []string{"mindspec", "submit", retry, "--lease", "<token>", "--artifact", "<path>"}
+	want := []string{"mindspec", "submit", retry, "--token", "-", "--artifact", "<path>"}
 	if !reflect.DeepEqual(printed, want) {
 		t.Fatalf("one applied pass prints submit %q for the retry, want %q: %+v", printed, want, o.Actions)
 	}
-	lease, err := kernel.Lease(f.State(), kernel.LeaseOptions{Step: retry}, kernel.LeaseDeps{})
+	lease, err := leaseFixtureActor(t, f, kernel.LeaseOptions{Step: retry}, kernel.LeaseDeps{})
 	f.Must(err)
 	args := append([]string{}, printed[2:]...)
-	args[2], args[4] = lease.Token, verdict("R1", "verdict-retry.json")
+	args[2], args[4] = lease.SubmissionToken, verdict("R1", "verdict-retry.json")
 	out, err = kernelPanelRun(t, submitCmd, args...)
 	kernelPanelRequire(t, out, err)
 	if kernelPanelRecord(t, f, retry).Status != "closed" {

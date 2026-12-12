@@ -63,6 +63,16 @@ func init() {
 }
 
 func Submit(state State, options SubmitOptions) (Output, error) {
+	for retry := 0; retry < 16; retry++ {
+		out, err := submitOnce(state, options)
+		if !errors.Is(err, panel.ErrSubmissionChanged) {
+			return out, err
+		}
+	}
+	return Output{}, termsafe.NewFailure("panel changed during submission", "submit the same result again")
+}
+
+func submitOnce(state State, options SubmitOptions) (Output, error) {
 	if !state.Enrolled {
 		return Output{}, ErrPreKernel
 	}

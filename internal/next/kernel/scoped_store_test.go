@@ -648,18 +648,7 @@ func TestS135ResumeAfterLeaseChange(t *testing.T) {
 					return err
 				}
 				if lateFirst {
-					err = submit(a.SubmissionToken)
-					if err == nil {
-						r := f.Fake.Records[f.ID(id)]
-						receipt, _, e := kernel.Decode[kernel.Receipt](r.Metadata, kernel.KeyClose)
-						f.Must(e)
-						lease, _, e := kernel.Decode[kernel.LeaseRecord](r.Metadata, kernel.KeyLease)
-						f.Must(e)
-						if receipt.SupersededGeneration != b.Lease.Generation || lease.Ended != "superseded" {
-							t.Fatal("late continuation omitted the superseded lease")
-						}
-						return
-					}
+					actorRefusal(t, f, func() error { return submit(a.SubmissionToken) }, "submission token")
 				}
 				f.Must(submit(b.SubmissionToken))
 				if err := submit(a.SubmissionToken); err == nil {

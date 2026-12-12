@@ -552,7 +552,7 @@ func validateExecutionRecord(m map[string]interface{}, kind string) error {
 		if err := in("verdict", "APPROVE", "REQUEST_CHANGES", "REJECT", "VOID"); err != nil {
 			return err
 		}
-		if err := in("via", "direct", "launch"); err != nil {
+		if err := in("via", "direct", "launch", "recover"); err != nil {
 			return err
 		}
 		if err := optionalString(m, "reason", kind); err != nil {

@@ -249,12 +249,13 @@ func (e *kernelE2E) lease(id string, extra ...string) string {
 	}
 	row := e.row(id)
 	tuple, _, _ := row.Tuple()
+	path, err := kernel.SlotVerdictPath(e.f.State(), id)
+	e.must(err)
+	lease, _, err := kernel.Decode[kernel.LeaseRecord](row.Metadata, kernel.KeyLease)
+	e.must(err)
 	for _, reg := range e.f.State().Panels {
-		if reg.Panel.KernelGate == tuple.Gate {
-			return paneltest.Dispatch(e.t, reg.Dir, fmt.Sprintf("R%d", tuple.Slot), id, func() int {
-				lease, _, _ := kernel.Decode[kernel.LeaseRecord](row.Metadata, kernel.KeyLease)
-				return lease.Generation
-			}())
+		if reg.Slug() == filepath.Base(filepath.Dir(path)) && reg.Panel.Round == tuple.Round {
+			return paneltest.Dispatch(e.t, reg.Dir, fmt.Sprintf("R%d", tuple.Slot), id, lease.Generation)
 		}
 	}
 	e.t.Fatal("review-slot lease has no registered panel")
@@ -1308,7 +1309,7 @@ func TestS134SubmitCmd_PublishesStoredReview(t *testing.T) {
 	out, err := kernelPanelCreate(t, f, "1")
 	kernelPanelRequire(t, out, err)
 	id := gate + ".r1.R1"
-	lease, err := kernel.Lease(f.State(), kernel.LeaseOptions{Step: id}, kernel.LeaseDeps{})
+	lease, err := leaseFixtureActor(t, f, kernel.LeaseOptions{Step: id}, kernel.LeaseDeps{})
 	f.Must(err)
 	v := paneltest.Verdict("APPROVE")
 	v.Slot, v.Round, v.ReviewedSHA, v.Model = "R1", 1, head, "wrong-model"
@@ -1316,8 +1317,15 @@ func TestS134SubmitCmd_PublishesStoredReview(t *testing.T) {
 	data := paneltest.Bytes(t, v)
 	f.Must(os.WriteFile(file, data, 0600))
 	store := actorCmdStore(t, f)
-	out, err = kernelPanelRun(t, submitCmd, id, "--lease", "wrong-token", "--artifact", file)
-	kernelPanelRefusal(t, out, err, "lease token is not current")
+	out, err = kernelPanelRun(t, submitCmd, id, "--token", "wrong-token", "--artifact", file)
+	kernelPanelRefusal(t, out, err, "effective model")
+	// A valid payload reaches the independent token refusal.
+	v.Model = "test-model"
+	f.Must(os.WriteFile(file, paneltest.Bytes(t, v), 0600))
+	out, err = kernelPanelRun(t, submitCmd, id, "--token", "wrong-token", "--artifact", file)
+	kernelPanelRefusal(t, out, err, "submission token")
+	v.Model = "wrong-model"
+	f.Must(os.WriteFile(file, paneltest.Bytes(t, v), 0600))
 	subs, err := panel.LatestSubmissions(filepath.Dir(file), 1)
 	f.Must(err)
 	if len(subs) != 0 {
@@ -1325,7 +1333,7 @@ func TestS134SubmitCmd_PublishesStoredReview(t *testing.T) {
 	}
 	ledgerBefore, err := panel.ReadLedger(filepath.Dir(file))
 	f.Must(err)
-	out, err = kernelPanelRun(t, submitCmd, id, "--lease", lease.Token, "--artifact", file)
+	out, err = kernelPanelRun(t, submitCmd, id, "--token", lease.SubmissionToken, "--artifact", file)
 	kernelPanelRefusal(t, out, err, "effective model")
 	row := actorCmdRead(t, store, id)
 	_, hasReceipt, err := kernel.Decode[kernel.Receipt](row.Metadata, kernel.KeyClose)
@@ -1339,7 +1347,7 @@ func TestS134SubmitCmd_PublishesStoredReview(t *testing.T) {
 	}
 	v.Model = "test-model"
 	f.Must(os.WriteFile(file, paneltest.Bytes(t, v), 0600))
-	out, err = kernelPanelRun(t, submitCmd, id, "--lease", lease.Token, "--artifact", file)
+	out, err = kernelPanelRun(t, submitCmd, id, "--token", lease.SubmissionToken, "--artifact", file)
 	kernelPanelRequire(t, out, err)
 	subs, err = panel.LatestSubmissions(filepath.Dir(file), 1)
 	f.Must(err)
@@ -1359,7 +1367,7 @@ func TestS134SubmitCmd_PublishesStoredReview(t *testing.T) {
 	ledgerBefore, err = panel.ReadLedger(filepath.Dir(file))
 	f.Must(err)
 	before := kerneltest.Snapshot(t, f)
-	out, err = kernelPanelRun(t, submitCmd, id, "--lease", lease.Token, "--artifact", file)
+	out, err = kernelPanelRun(t, submitCmd, id, "--token", lease.SubmissionToken, "--artifact", file)
 	kernelPanelRequire(t, out, err)
 	ledgerAfter, err = panel.ReadLedger(filepath.Dir(file))
 	f.Must(err)
@@ -1378,7 +1386,7 @@ func TestS134SubmitCmd_RefreshesPublicationState(t *testing.T) {
 	out, err := kernelPanelCreate(t, f, "1")
 	kernelPanelRequire(t, out, err)
 	id := gate + ".r1.R1"
-	lease, err := kernel.Lease(f.State(), kernel.LeaseOptions{Step: id}, kernel.LeaseDeps{})
+	lease, err := leaseFixtureActor(t, f, kernel.LeaseOptions{Step: id}, kernel.LeaseDeps{})
 	f.Must(err)
 	v := paneltest.Verdict("APPROVE")
 	v.Slot, v.Round, v.ReviewedSHA, v.Model = "R1", 1, head, "test-model"
@@ -1393,7 +1401,7 @@ func TestS134SubmitCmd_RefreshesPublicationState(t *testing.T) {
 		return stale, nil
 	}
 	t.Cleanup(func() { submitCommandStateFn = old })
-	out, err = kernelPanelRun(t, submitCmd, id, "--lease", lease.Token, "--artifact", file)
+	out, err = kernelPanelRun(t, submitCmd, id, "--token", lease.SubmissionToken, "--artifact", file)
 	kernelPanelRequire(t, out, err)
 	subs, err := panel.LatestSubmissions(filepath.Dir(file), 1)
 	f.Must(err)

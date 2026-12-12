@@ -200,7 +200,8 @@ func sameRecord(a, b Record) bool {
 
 // Commit rechecks write targets, then writes receipts last.
 func (s *Store) Commit() error {
-	if s.stage == nil {
+	// Check submission authority even when the plan has no new writes.
+	if s.stage == nil || len(s.stage.writes) == 0 && s.submitCheck == nil && s.submitStore == nil {
 		return nil
 	}
 	p := s.stage

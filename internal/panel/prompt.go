@@ -56,8 +56,7 @@ func promptShellQuote(s string) string { return "'" + strings.ReplaceAll(s, "'",
 // RenderSlotPrompt renders without writes or process calls.
 func RenderSlotPrompt(in PromptInput) string {
 	var b strings.Builder
-	// Keep stored printable text unchanged. Escape any added control bytes.
-	b.WriteString(escapeBriefText(in.Brief))
+	b.WriteString(escapeBriefText(slotModeBrief(in.Brief, in.Kind)))
 	b.WriteString("\n\n## Slot\n\n")
 	fmt.Fprintf(&b, "Slot: %s\nFamily: %s\nModel (the verdict model value): %s\nLens: %s\nFocus: %s\n",
 		termsafe.Escape(in.Slot), termsafe.Escape(in.Family), termsafe.Escape(in.Model), termsafe.Escape(in.Lens), termsafe.Escape(in.Focus))
@@ -98,6 +97,26 @@ func RenderSlotPrompt(in PromptInput) string {
 	}
 	b.WriteString("\nWrite scratch only in the slot directory. Use absolute paths within it.\n")
 	return b.String()
+}
+
+// slotModeBrief changes only managed guidance. Quoted source stays unchanged.
+func slotModeBrief(brief, kind string) string {
+	if kind != "process" {
+		return brief
+	}
+	for _, region := range []string{"conduct", "verdict-contract"} {
+		open, close := "<!-- mindspec:"+region+" -->", "<!-- /mindspec:"+region+" -->"
+		before, rest, found := strings.Cut(brief, open)
+		body, after, closed := strings.Cut(rest, close)
+		if !found || !closed {
+			continue
+		}
+		for _, line := range []string{"Use mindspec panel submit with --token - or the slot submit tool.", "Use mindspec panel submit with --token - or the slot submit tool, as the slot prompt directs."} {
+			body = strings.ReplaceAll(body, line, "Call the "+SubmitTool+" tool with the verdict JSON in payload.")
+		}
+		brief = before + open + body + close + after
+	}
+	return brief
 }
 
 // PriorRoundItems selects N-1 before reading any submission or verdict. A file

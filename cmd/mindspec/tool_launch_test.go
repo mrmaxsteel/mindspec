@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 
@@ -386,12 +387,14 @@ func TestS135LaunchFinalBeforeRegister(t *testing.T) {
 			oldRun, oldLock := panelLaunchProcessFn, panelLaunchAcquireSlotLock
 			t.Cleanup(func() { panelLaunchProcessFn, panelLaunchAcquireSlotLock = oldRun, oldLock })
 			var hostLedger []byte
+			var hostEvents []panel.SlotAttempt
 			storeFinal := func() {
 				target := panel.SubmitTarget{Dir: f.dir, Panel: "run", Slot: "R1", Round: 1, Token: paneltest.Dispatch(t, f.dir, "R1", "", 0)}
 				if _, err := panel.Submit(target, paneltest.Bytes(t, f.v), paneltest.Resolve); err != nil {
 					t.Fatal(err)
 				}
 				hostLedger = slotRead(t, filepath.Join(f.dir, "dispositions.jsonl"))
+				hostEvents = f.events(t)
 			}
 			locked, registered, spawned := false, false, false
 			panelLaunchAcquireSlotLock = func(path string) (*panel.SlotLock, error) {
@@ -422,6 +425,9 @@ func TestS135LaunchFinalBeforeRegister(t *testing.T) {
 			}
 			if locked != (stage != "initial") || registered != (stage == "register") || spawned {
 				t.Errorf("lock reached=%v, registration reached=%v, spawn called=%v", locked, registered, spawned)
+			}
+			if !reflect.DeepEqual(hostEvents, f.events(t)) {
+				t.Error("refused launch wrote attempt records")
 			}
 			if !bytes.Equal(hostLedger, slotRead(t, filepath.Join(f.dir, "dispositions.jsonl"))) {
 				t.Error("refused launch changed the concurrent host submission")

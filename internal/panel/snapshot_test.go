@@ -52,7 +52,7 @@ func TestGateV2_LedgerSnapshotReplacement(t *testing.T) {
 			if !gateV2Read(t, dir).PassRule(true) {
 				t.Fatal("prerequisite: all original approvals must pass")
 			}
-			seedTestRecords(t, dir, submitLaunch(1, 1, "dispatched"))
+			target = authoriseSubmitTarget(t, target, true)
 			before := gateV2Read(t, dir)
 			if before.PassRule(true) {
 				t.Fatal("prerequisite: a dispatched replacement must block")

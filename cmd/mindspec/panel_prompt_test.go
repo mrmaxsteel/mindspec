@@ -81,11 +81,11 @@ func TestPanelPrompt_Render(t *testing.T) {
 			}
 			argument, _, _ = strings.Cut(argument, "\n")
 			// Let a POSIX shell parse the word without running the command.
-			parsed, err := exec.Command("sh", "-c", "set -- "+argument+"; printf '%s\\n' \"$#\" \"$1\"").CombinedOutput()
+			parsed, err := exec.Command("sh", "-c", "set -- "+argument+"; printf '%s\\n' \"$#\" \"$1\" \"$2\" \"$3\"").CombinedOutput()
 			if err != nil {
 				t.Fatalf("parse submission argument: %v\n%s", err, parsed)
 			}
-			want := "1\n" + filepath.Join(slotDir, "attempt-1", "verdict.json") + "\n"
+			want := "3\n" + filepath.Join(slotDir, "attempt-1", "verdict.json") + "\n--token\n-\n"
 			if string(parsed) != want {
 				t.Fatalf("wrong --file shell argument: got %q, want %q", parsed, want)
 			}
@@ -332,7 +332,7 @@ func TestPanelPrompt_UnfilledBriefRecovery(t *testing.T) {
 func TestPanelPrompt_KernelSlotCommands(t *testing.T) {
 	slotDir := filepath.Join(t.TempDir(), "R1")
 	out := panel.RenderSlotPrompt(panel.PromptInput{Kind: "harness", SlotDir: slotDir, Attempt: 2, LeaseStep: "kernel-1.1.review.r1.R1"})
-	want := "Submit the verdict JSON through this command:\nmindspec panel submit --file '" + filepath.Join(slotDir, "attempt-2", "verdict.json") + "' --lease <token>\nReplace <token> with the token that mindspec lease 'kernel-1.1.review.r1.R1' printed.\n"
+	want := "Submit the verdict JSON through this command:\nmindspec panel submit --file '" + filepath.Join(slotDir, "attempt-2", "verdict.json") + "' --token -\nSend the submission token from panel checkout --dispatch on stdin. Or call the mindspec_submit tool with token, target and payload.\n"
 	if !strings.Contains(out, want) {
 		t.Fatalf("leased submit command missing:\n%s\nwant:\n%s", out, want)
 	}

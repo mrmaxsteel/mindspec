@@ -38,7 +38,7 @@ func TestS134PanelReaders_PreKernelTrackerFailure(t *testing.T) {
 		f.Must(os.WriteFile(file, paneltest.Bytes(t, v), 0o644))
 		return file
 	}
-	out, err = kernelPanelRun(t, panelSubmitCmd, "legacy", "--spec", f.SpecID, "--slot", "R1", "--round", "1", "--file", verdict("R1"))
+	out, err = kernelPanelRun(t, panelSubmitCmd, "legacy", "--spec", f.SpecID, "--slot", "R1", "--round", "1", "--file", verdict("R1"), "--token", paneltest.Dispatch(t, dir, "R1", "", 0))
 	kernelPanelRequire(t, out, err)
 	fake := fakeDeferralBD(t)
 	rebindWrite(t, fake, "epics.json", fmt.Sprintf(`[{"id":%q,"issue_type":"epic","metadata":{"spec_id":%q}}]`, f.Epic, f.SpecID))
@@ -59,7 +59,7 @@ func TestS134PanelReaders_PreKernelTrackerFailure(t *testing.T) {
 		run  func(*testing.T) (string, error)
 	}{
 		{"submit", true, "R2 final", func(t *testing.T) (string, error) {
-			return kernelPanelRun(t, panelSubmitCmd, "legacy", "--spec", f.SpecID, "--slot", "R2", "--round", "1", "--file", verdict("R2"))
+			return kernelPanelRun(t, panelSubmitCmd, "legacy", "--spec", f.SpecID, "--slot", "R2", "--round", "1", "--file", verdict("R2"), "--token", paneltest.Dispatch(t, dir, "R2", "", 0))
 		}},
 		{"verify", true, "R1", func(t *testing.T) (string, error) {
 			return kernelPanelRun(t, panelVerifyCmd, "legacy", "--spec", f.SpecID)

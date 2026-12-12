@@ -379,7 +379,7 @@ func TestS134PanelCreate_LensRepairAndRetry(t *testing.T) {
 			f.Must(f.Store.SetStatusIf(id, "in_progress", "closed"))
 			c := &lensCLI{t: t, f: f, bin: bin, gate: gate, id: id, store: actorCmdStore(t, f)}
 			if stored {
-				c.ok("submit", id, "--repair", "--reason", "recover close")
+				c.ok("submit", id, "--repair", "--reason", "recover close", "--token", lease.SubmissionToken)
 			} else {
 				c.ok("next-action", f.SpecID, "--apply")
 				round, _, err := kernel.Decode[kernel.GateRound](f.State().Records[gate].Metadata, kernel.KeyRound)

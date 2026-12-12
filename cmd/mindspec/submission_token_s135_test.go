@@ -1367,3 +1367,21 @@ func TestS135CmdPublishedSlotRetryAfterExpiry(t *testing.T) {
 		})
 	}
 }
+
+func TestS135ReviewSlotToolBindingRefused(t *testing.T) {
+	f, args := s135SubmitCase(t, "review-slot")
+	rebindWrite(t, f.Root, ".mindspec/config.yaml", "panel:\n  runners:\n    - family: codex\n      kind: process\n      argv: [codex, exec]\n      prompt: stdin\n      tool_attach: codex\n")
+	config.ResetCache()
+	s135Runner(t, f)
+	before := kerneltest.Snapshot(t, f)
+	out, err := kernelPanelRun(t, leaseCmd, args[0], "--take", "--reason", "bound actor", "--tool-binding", "codex")
+	if err == nil {
+		t.Fatal("review slot tool binding returned success")
+	}
+	if strings.Contains(out, "-c") {
+		t.Fatal("refused lease printed attach settings")
+	}
+	if kerneltest.Snapshot(t, f) != before {
+		t.Fatal("refused binding changed the store")
+	}
+}

@@ -63,7 +63,7 @@ func (r BriefRegions) authored() string {
 	b.WriteString("<!-- mindspec:conduct -->\n## Conduct\n\n")
 	for _, rule := range r.Conduct {
 		if rule.ID == "panel.submit" {
-			b.WriteString("panel.submit: Submit through the route in the slot prompt.\n")
+			b.WriteString("panel.submit: Use mindspec panel submit with --token - or the slot submit tool.\n")
 			continue
 		}
 		fmt.Fprintf(&b, "%s: %s — %s\n", termsafe.Escape(rule.ID), termsafe.Escape(rule.Prohibition), termsafe.Escape(rule.Replacement))
@@ -78,7 +78,7 @@ const verdictContract = `<!-- mindspec:verdict-contract -->
 
 Review the change at the reviewed commit. Return one JSON object.
 Use mindspec panel schema for the JSON Schema.
-Use the submission route in the slot prompt.
+Use mindspec panel submit with --token - or the slot submit tool, as the slot prompt directs.
 
 - Required: schema (2), slot, round, reviewed_sha (7 to 40 lowercase hex digits; must resolve to one commit; submit stores the full id), status (draft or final), verdict, model, rationale, concrete_changes_required, commands_run.
 - verdict: APPROVE, REQUEST_CHANGES, REJECT or VOID.

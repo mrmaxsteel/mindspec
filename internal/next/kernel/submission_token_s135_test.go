@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
+	"os"
 	"path/filepath"
 	"reflect"
 	"strings"
@@ -551,4 +552,96 @@ func s135SlotPayload(t *testing.T, subject string) []byte {
 	v := paneltest.Verdict("APPROVE")
 	v.Model, v.ReviewedSHA = "test-model", subject
 	return paneltest.Bytes(t, v)
+}
+
+func TestS135StepPayloadCredential(t *testing.T) {
+	for _, route := range []string{"submit", "tool"} {
+		t.Run(route, func(t *testing.T) {
+			f, gate, id := lensFixture(t)
+			lease := leaseActor(t, f, id, kernel.LeaseDeps{})
+			payload := s135Payload(t, lensRecordFor(t, f, gate, id, lease.SubmissionToken))
+			actorRefusal(t, f, func() error {
+				var err error
+				if route == "tool" {
+					_, err = kernel.StepToolSubmit(f.State(), panel.ToolTarget{Kind: "step", Step: id}, lease.SubmissionToken, payload)
+				} else {
+					_, err = kernel.Submit(f.State(), kernel.SubmitOptions{Step: id, Token: lease.SubmissionToken, Payload: payload})
+				}
+				if err != nil && strings.Contains(err.Error(), lease.SubmissionToken) {
+					t.Fatal("error contains credential bytes")
+				}
+				return err
+			}, "payload must not contain the submission credential")
+		})
+	}
+}
+
+func TestS135KernelPanelRetry(t *testing.T) {
+	for _, changes := range []int{1, 16} {
+		t.Run(fmt.Sprint(changes), func(t *testing.T) {
+			f, id, lease, subject := slotRecordFixture(t)
+			siblingID := strings.TrimSuffix(id, "R1") + "R2"
+			if _, ok := f.State().Records[siblingID]; !ok {
+				f.Create(siblingID, f.Items[0]+".review")
+			}
+			sibling, err := kernel.Lease(f.State(), kernel.LeaseOptions{Step: siblingID}, kernel.LeaseDeps{})
+			f.Must(err)
+			path, err := kernel.SlotVerdictPath(f.State(), id)
+			f.Must(err)
+			dir := filepath.Dir(filepath.Join(f.Root, path))
+			before := kerneltest.Snapshot(t, f)
+			writes, calls := f.Fake.Writes, 0
+			undo := phase.SetAcquireAttemptHookForTest(func() {
+				calls++
+				if calls <= changes {
+					paneltest.Dispatch(t, dir, "R2", siblingID, sibling.Lease.Generation)
+				}
+			})
+			defer undo()
+			_, err = kernel.Submit(f.State(), kernel.SubmitOptions{Step: id, Token: lease.SubmissionToken, Payload: s135SlotPayload(t, subject)})
+			undo()
+			if changes == 1 {
+				f.Must(err)
+				if actorRecord(t, f, id).Status != "closed" || actorReceipt(t, f, id).Generation != lease.Lease.Generation {
+					t.Fatal("retry did not close with a receipt")
+				}
+			} else {
+				if err == nil || !strings.HasSuffix(err.Error(), "recovery: submit the same result again") {
+					t.Fatalf("retry recovery: %v", err)
+				}
+				if f.Fake.Writes != writes || kerneltest.Snapshot(t, f) != before {
+					t.Fatal("failed retries left a partial write")
+				}
+				latest, e := panel.LatestSubmissions(dir, 1)
+				if e != nil || latest["R1"].Seq != 0 {
+					t.Fatal("failed retries published a verdict")
+				}
+				if _, e := os.Stat(filepath.Join(dir, "R1-round-1.json")); !os.IsNotExist(e) {
+					t.Fatal("failed retries left a verdict file")
+				}
+			}
+			if calls != changes+1 && changes == 1 || calls != 16 && changes == 16 {
+				t.Fatalf("wrong retry bound: %d", calls)
+			}
+		})
+	}
+}
+
+func TestS135NoWriteRetryAuthority(t *testing.T) {
+	for _, route := range []string{"submit", "tool"} {
+		t.Run(route, func(t *testing.T) {
+			f, id, lease := s135Actor(t, "implement")
+			commit := actorCommit(t, f, "proof.json", "{}", "bead/"+f.Items[0])
+			_, err := kernel.Submit(f.State(), kernel.SubmitOptions{Step: id, Token: lease.SubmissionToken, Commit: commit})
+			f.Must(err)
+			actorRefusal(t, f, func() error {
+				if route == "tool" {
+					_, err = kernel.StepToolSubmit(f.State(), panel.ToolTarget{Kind: "step", Step: id}, "", s135Payload(t, map[string]string{"step": id, "commit": commit}))
+				} else {
+					_, err = kernel.Submit(f.State(), kernel.SubmitOptions{Step: id, Commit: commit})
+				}
+				return err
+			}, "submission token")
+		})
+	}
 }

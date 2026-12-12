@@ -82,19 +82,6 @@ func seedTestRecords(t *testing.T, dir string, records ...any) {
 			if event.TokenSHA256 == "" {
 				event.TokenSHA256 = fixtureTokenHash()
 			}
-			rows, err := SlotAttempts(dir, event.Round)
-			if err != nil {
-				t.Fatal(err)
-			}
-			duplicate := false
-			for _, prior := range rows[event.Slot] {
-				if prior.Status == event.Status && prior.Attempt == event.Attempt && prior.TokenSHA256 == event.TokenSHA256 {
-					duplicate = true
-				}
-			}
-			if duplicate {
-				continue
-			}
 			r = event
 		}
 		raw, err := json.Marshal(r)
@@ -107,8 +94,7 @@ func seedTestRecords(t *testing.T, dir string, records ...any) {
 	}
 }
 
-// rawAppendSubmitTest deliberately takes no lock. Only the synchronized hook test
-// uses it to alter the ledger before Submit reads attempt state.
+// rawAppendSubmitTest bypasses append validation for stored history and locked race tests.
 func rawAppendSubmitTest(t *testing.T, dir string, r any) {
 	t.Helper()
 	raw, err := json.Marshal(r)
