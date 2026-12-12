@@ -3,6 +3,7 @@ package kernel_test
 import (
 	"encoding/json"
 	"errors"
+	"fmt"
 	"path/filepath"
 	"reflect"
 	"strings"
@@ -454,5 +455,145 @@ func TestS135KernelCheckHoldsPassingRound(t *testing.T) {
 				}
 			})
 		}
+	}
+}
+
+func TestS135KernelCheckMissingResult(t *testing.T) {
+	for _, kind := range []string{"implement", "fix", "verify"} {
+		t.Run(kind, func(t *testing.T) {
+			f, id, commit := s135Completion(t, "note.txt")
+			gate := f.Items[0] + ".review"
+			if kind == "fix" {
+				f.Store.CompletionChecker = func(kernel.State, string, string) (string, error) { return "update the content", nil }
+				_, err := kernel.NextAction(f.State(), true)
+				f.Must(err)
+				id = s135CheckRecord(t, f, id).Fix
+				lease := leaseActor(t, f, id, kernel.LeaseDeps{})
+				commit = actorCommit(t, f, "fixed.txt", "fixed\n", "bead/"+f.Items[0])
+				_, err = kernel.Submit(f.State(), kernel.SubmitOptions{Step: id, Token: lease.SubmissionToken, Commit: commit})
+				f.Must(err)
+			}
+			if _, ok := actorRecord(t, f, id).Metadata[kernel.KeyCompletionCheck]; ok {
+				t.Fatal("fixture already checked")
+			}
+			kerneltest.PassGate(f, gate, commit)
+			if kind == "verify" {
+				finding := kernel.Finding{Slot: "R1", Round: 1, Finding: "ccr[0]", FindingSHA256: strings.Repeat("a", 64), Text: "check the content"}
+				ret := kernel.VerifyReturn{Slot: finding.Slot, Round: 1, Finding: finding.Finding, FindingSHA256: finding.FindingSHA256, Return: "refuted", Evidence: commit}
+				kerneltest.Verify(f, gate, kernel.VerifyRecord{Step: gate + ".r1.verify", Subject: commit, Returns: []kernel.VerifyReturn{ret}}, []kernel.Finding{finding}, map[string]string{})
+				reg := kernel.NewRegistry("verify-apply", "complete-entry")
+				for _, name := range []string{"verify-apply", "complete-entry"} {
+					f.Must(reg.Register(name, kernel.Ordinary, kernel.RuleForTest(name)))
+				}
+				kerneltest.WithRules(t, reg)
+			}
+			out, err := kernel.NextAction(f.State(), false)
+			f.Must(err)
+			if kernel.CheckPassedGate(f.State(), gate) == nil || hasRun(out, "mindspec", "complete", f.Items[0]) {
+				t.Error("missing completion result passed stored gate evidence")
+			}
+			f.Must(f.Store.SetStatusIf(gate, "closed", "open"))
+			f.Must(f.Store.WriteMetadata(gate, kernel.Metadata(kernel.KeyClose, nil)))
+			_, err = kernel.Pass(kernel.Rules(), f.State(), true)
+			f.Must(err)
+			if f.State().Records[gate].Status != "open" {
+				t.Error("tally passed before the completion check")
+			}
+			for _, mismatch := range []string{"commit", "generation"} {
+				check := kernel.CompletionCheck{Status: "PASS", Commit: commit, Generation: actorReceipt(t, f, id).Generation}
+				if mismatch == "commit" {
+					check.Commit = strings.Repeat("f", 40)
+				} else {
+					check.Generation++
+				}
+				f.Must(f.Store.WriteMetadata(id, kernel.Metadata(kernel.KeyCompletionCheck, check)))
+				_, err = kernel.Pass(kernel.Rules(), f.State(), true)
+				f.Must(err)
+				if f.State().Records[gate].Status != "open" || kernel.CheckPassedGate(f.State(), gate) == nil {
+					t.Errorf("PASS with a different %s released the gate", mismatch)
+				}
+			}
+			f.Store.CompletionChecker = func(kernel.State, string, string) (string, error) { return "", nil }
+			out, err = kernel.NextAction(f.State(), true)
+			f.Must(err)
+			if s135CheckRecord(t, f, id).Status != "PASS" || kernel.CheckPassedGate(f.State(), gate) != nil || !hasRun(out, "mindspec", "complete", f.Items[0]) {
+				t.Fatalf("applied check did not release the gate: %+v", out)
+			}
+		})
+	}
+}
+
+func TestS135KernelCheckRawClosedFixRetry(t *testing.T) {
+	f, id, commit := s135Completion(t, "note.txt")
+	gate := f.Items[0] + ".review"
+	kerneltest.PassGate(f, gate, commit)
+	f.Must(f.Store.SetStatusIf(gate, "closed", "open"))
+	f.Must(f.Store.WriteMetadata(gate, kernel.Metadata(kernel.KeyClose, nil)))
+	f.Store.CompletionChecker = func(kernel.State, string, string) (string, error) { return "update the content", nil }
+	_, err := kernel.NextAction(f.State(), true)
+	f.Must(err)
+	check := s135CheckRecord(t, f, id)
+	f.Must(f.Store.SetStatusIf(check.Fix, "open", "closed"))
+	f.Store.CompletionChecker = func(kernel.State, string, string) (string, error) { return "", nil }
+	out, err := kernel.NextAction(f.State(), true)
+	f.Must(err)
+	retry := check.Fix + ".a2"
+	if f.State().Records[gate].Status != "open" || kernel.CheckPassedGate(f.State(), gate) == nil || hasRun(out, "mindspec", "complete", f.Items[0]) || !action(out, retry) {
+		t.Errorf("raw-closed fix released the hold or lost its retry: %+v", out)
+	}
+	lease := leaseActor(t, f, retry, kernel.LeaseDeps{})
+	fixed := actorCommit(t, f, "fixed.txt", "fixed\n", "bead/"+f.Items[0])
+	_, err = kernel.Submit(f.State(), kernel.SubmitOptions{Step: retry, Token: lease.SubmissionToken, Commit: fixed})
+	f.Must(err)
+	out, err = kernel.NextAction(f.State(), true)
+	f.Must(err)
+	round := tallyRound(t, f, gate)
+	if s135CheckRecord(t, f, retry).Status != "PASS" || round.Round != 2 || round.Subject != fixed || !action(out, round.Lens) || hasRun(out, "mindspec", "complete", f.Items[0]) {
+		t.Fatalf("passed retry did not open review on its commit: %+v %+v", round, out)
+	}
+}
+
+func TestS135KernelCheckRegisteredRoundKeepsAsks(t *testing.T) {
+	for _, number := range []int{1, 2, 3} {
+		t.Run(fmt.Sprint(number), func(t *testing.T) {
+			f, id, commit := s135Completion(t, "note.txt")
+			gate := f.Items[0] + ".review"
+			round := tallyRound(t, f, gate)
+			round.Round, round.Slots, round.Lens = number, nil, ""
+			ask := kernel.PriorAsk{Finding: kernel.Finding{Slot: "R1", Round: 1, Finding: "ccr[0]", FindingSHA256: strings.Repeat("a", 64), Text: "round one finding"}}
+			if number > 1 {
+				round.Prior = &kernel.GateRound{Round: 1, Subject: commit, Asks: []kernel.PriorAsk{ask}, Read: map[string]string{"R1": "frozen"}}
+			}
+			prior := round.Prior
+			reg := kernel.RegistrationRecord{Slug: "review", Round: number, Subject: commit}
+			for i := 1; i <= round.SlotCount; i++ {
+				round.Slots = append(round.Slots, fmt.Sprintf("%s.r%d.R%d", gate, number, i))
+				reg.Slots = append(reg.Slots, fmt.Sprintf("R%d", i))
+			}
+			kerneltest.Authorise(f, gate, round)
+			kerneltest.Register(f, gate, reg)
+			f.Store.CompletionChecker = func(kernel.State, string, string) (string, error) { return "update the content", nil }
+			_, err := kernel.NextAction(f.State(), true)
+			f.Must(err)
+			check := s135CheckRecord(t, f, id)
+			lease := leaseActor(t, f, check.Fix, kernel.LeaseDeps{})
+			fixed := actorCommit(t, f, "fixed.txt", "fixed\n", "bead/"+f.Items[0])
+			_, err = kernel.Submit(f.State(), kernel.SubmitOptions{Step: check.Fix, Token: lease.SubmissionToken, Commit: fixed})
+			f.Must(err)
+			f.Store.CompletionChecker = func(kernel.State, string, string) (string, error) { return "", nil }
+			_, err = kernel.NextAction(f.State(), true)
+			f.Must(err)
+			got := tallyRound(t, f, gate)
+			if got.Round != number+1 || got.Subject != fixed || got.Prior == nil || (prior != nil && !reflect.DeepEqual(got.Prior, prior)) {
+				t.Fatalf("replacement lost its frozen prior: round=%+v prior=%+v", got, got.Prior)
+			}
+			if prior != nil {
+				body, err := kernel.ReviewSlotBody(f.State(), gate)
+				f.Must(err)
+				if !strings.Contains(body, ask.Text) {
+					t.Fatal("brief lost the unanswered ask")
+				}
+			}
+		})
 	}
 }

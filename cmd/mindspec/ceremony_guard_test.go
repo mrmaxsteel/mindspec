@@ -196,7 +196,7 @@ func commandSubcommandNameSet(cmd *cobra.Command) map[string]bool {
 // assertion across Beads 1-3's full surface).
 func TestCeremonyNonInflation_BeadSubcommands(t *testing.T) {
 	gotSub := commandSubcommandNameSet(resolveCommand(t, "bead"))
-	wantSub := setOf("spec", "plan", "worktree", "hygiene", "create-from-plan", "ready-check", "clarify")
+	wantSub := setOf("spec", "plan", "worktree", "hygiene", "create-from-plan", "ready-check", "clarify", "override-adr")
 	assertSetEqual(t, "mindspec bead (subcommands)", gotSub, wantSub)
 
 	gotFlags := commandFlagSet(resolveCommand(t, "bead", "ready-check"))
@@ -206,6 +206,8 @@ func TestCeremonyNonInflation_BeadSubcommands(t *testing.T) {
 	gotClarifyFlags := commandFlagSet(resolveCommand(t, "bead", "clarify"))
 	wantClarifyFlags := setOf("--help", "--trace", "--file")
 	assertSetEqual(t, "mindspec bead clarify", gotClarifyFlags, wantClarifyFlags)
+
+	assertSetEqual(t, "mindspec bead override-adr", commandFlagSet(resolveCommand(t, "bead", "override-adr")), setOf("--reason", "--help", "--trace"))
 }
 
 // TestCeremonyNonInflation_NextFlags pins spec 124 Bead 2's AC-9(i)

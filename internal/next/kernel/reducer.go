@@ -166,7 +166,7 @@ func roundOpen(s State) (Changes, error) {
 	for _, gate := range s.Gates {
 		g := s.Records[gate]
 		t, _, _ := g.Tuple()
-		if completionHoldsGate(s, t.WorkItem) || gate != activeGate(s, t.Gate) || g.Status == "closed" || gateDecision(s, t.Gate, false) || openGateJudge(s, t.Gate) {
+		if completionHoldsGate(s, t.WorkItem, true) || gate != activeGate(s, t.Gate) || g.Status == "closed" || gateDecision(s, t.Gate, false) || openGateJudge(s, t.Gate) {
 			continue
 		}
 		round, has, err := Decode[GateRound](g.Metadata, KeyRound)
@@ -177,7 +177,7 @@ func roundOpen(s State) (Changes, error) {
 		for _, step := range s.Steps {
 			r := s.Records[step]
 			st, _, _ := r.Tuple()
-			if !passed(s, r) || !completionChecked(s, r) {
+			if !passed(s, r) || !completionChecked(s, r, true) {
 				continue
 			}
 			if st.Kind == "implement" && st.WorkItem == t.WorkItem && t.WorkItem != "" {
@@ -248,13 +248,16 @@ func roundOpen(s State) (Changes, error) {
 					}
 					if !completionFixAtOrAfterRound(s, t.Gate, wanted) || (registered && reg.Round == prior.Round && reviewed) {
 						prior, err = roundPrior(s, gate, prior)
+						round.Prior = &prior
+					} else if prior.Prior != nil {
+						round.Prior = prior.Prior
 					} else {
 						prior.Prior = nil
+						round.Prior = &prior
 					}
 					if err != nil {
 						return c, err
 					}
-					round.Prior = &prior
 				}
 				for _, step := range s.Steps {
 					r := s.Records[step]
@@ -524,7 +527,7 @@ func completeEntry(s State) (Changes, error) {
 // A close reason alone cannot replace a registered, fully receipted passing panel.
 func gatePassEvidence(s State, gate Record) (string, bool, error) {
 	tuple, _, _ := gate.Tuple()
-	if completionHoldsGate(s, tuple.WorkItem) {
+	if completionHoldsGate(s, tuple.WorkItem, false) {
 		return "", false, nil
 	}
 	round, has, err := Decode[GateRound](gate.Metadata, KeyRound)

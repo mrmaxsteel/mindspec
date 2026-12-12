@@ -121,14 +121,14 @@ func needsCompletionCheck(s State, r Record) bool {
 	return has && (t.Kind == "implement" || t.Kind == "fix") && r.Status == "closed" && ok && err == nil && receipt.Kind == "passed" && receipt.Commit != "" && ValidReceipt(s.Root, receipt, r.Metadata) == nil
 }
 
-func completionChecked(s State, r Record) bool {
+func completionChecked(s State, r Record, allowPending bool) bool {
 	if !needsCompletionCheck(s, r) {
 		return true
 	}
-	// An absent result leaves round authorization unchanged until the action runs.
+	// Only round authorization can proceed before the check action runs.
 	result, ok, err := Decode[CompletionCheck](r.Metadata, KeyCompletionCheck)
 	if !ok {
-		return true
+		return allowPending
 	}
 	receipt, _, _ := Decode[Receipt](r.Metadata, KeyClose)
 	lease, _, _ := Decode[LeaseRecord](r.Metadata, KeyLease)
@@ -230,13 +230,32 @@ func completionFixAtOrAfterRound(s State, gate string, round int) bool {
 		if t.Kind != "fix" || t.Gate != gate || t.Round < round || !passed(s, r) {
 			continue
 		}
-		from, _, _ := Decode[From](r.Metadata, KeyFrom)
-		check, ok, _ := Decode[CompletionCheck](s.Records[string(from)].Metadata, KeyCompletionCheck)
-		if ok && check.Status == "FAIL" && check.Fix == id {
+		if _, ok := completionFixCheck(s, r); ok {
 			return true
 		}
 	}
 	return false
+}
+
+// completionFixCheck follows retry predecessors to the check that opened the fix.
+func completionFixCheck(s State, r Record) (CompletionCheck, bool) {
+	for owned(s, r.Key()) {
+		from, ok, err := Decode[From](r.Metadata, KeyFrom)
+		if err != nil || !ok {
+			break
+		}
+		source := s.Records[string(from)]
+		check, ok, err := Decode[CompletionCheck](source.Metadata, KeyCompletionCheck)
+		if err == nil && ok && source.Status == "closed" && check.Status == "FAIL" && check.Fix == r.Key() {
+			return check, true
+		}
+		next, err := nextAttempt(string(from))
+		if err != nil || next != r.Key() || source.Status != "closed" {
+			break
+		}
+		r = source
+	}
+	return CompletionCheck{}, false
 }
 
 // VerificationText returns the approved work packet's verification section.
@@ -338,8 +357,9 @@ func recordUnverified(s State, cause error) error {
 	return staged.Commit()
 }
 
-// completionHoldsGate holds round authorization and gate pass on failed checks.
-func completionHoldsGate(s State, item string) bool {
+// completionHoldsGate requires passed submissions and their bound check results.
+// Initial authorization alone may proceed while a result is absent.
+func completionHoldsGate(s State, item string, allowPending bool) bool {
 	var settled func(string, map[string]bool) bool
 	settled = func(id string, seen map[string]bool) bool {
 		if seen[id] {
@@ -347,10 +367,20 @@ func completionHoldsGate(s State, item string) bool {
 		}
 		seen[id] = true
 		r := s.Records[id]
-		if !needsCompletionCheck(s, r) {
-			return r.Status == "closed"
+		if next, err := nextAttempt(id); err == nil && owned(s, next) {
+			from, ok, err := Decode[From](s.Records[next].Metadata, KeyFrom)
+			if err != nil || !ok || string(from) != id {
+				return false
+			}
+			return settled(next, seen)
 		}
-		if completionChecked(s, r) {
+		if !passed(s, r) {
+			return false
+		}
+		if !needsCompletionCheck(s, r) {
+			return true
+		}
+		if completionChecked(s, r, allowPending) {
 			return true
 		}
 		check, ok, _ := Decode[CompletionCheck](r.Metadata, KeyCompletionCheck)
