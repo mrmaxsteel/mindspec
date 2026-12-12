@@ -16,19 +16,6 @@ func tokenBinaryIn(t *testing.T, f *kerneltest.Fixture, dir, bin string, args ..
 	args = append([]string{}, args...)
 	input := ""
 	agent := len(args) > 0 && (args[0] == "submit" || (len(args) > 1 && args[0] == "panel" && args[1] == "submit"))
-	repair := false
-	for _, arg := range args {
-		repair = repair || arg == "--repair"
-	}
-	if repair && len(args) > 1 {
-		hasToken := false
-		for _, arg := range args {
-			hasToken = hasToken || arg == "--token"
-		}
-		if !hasToken && fixtureActorTokens[f][args[1]] != "" {
-			args = append(args, "--token", fixtureActorTokens[f][args[1]])
-		}
-	}
 	for _, arg := range args {
 		if arg == "--answer" || arg == "--repair" {
 			agent = false

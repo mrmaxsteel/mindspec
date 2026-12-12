@@ -29,6 +29,7 @@ type SubmitTarget struct {
 	Token       string
 	Step        string
 	Generation  int
+	Repair      bool // kernel evidence repair; the caller checks the closed step
 	Reason      string
 	Warn        func(string)
 	AfterAppend func() error // crash-injection seam, after append and before rename
@@ -335,8 +336,8 @@ func prepareSubmit(target SubmitTarget, data []byte, resolve SubmitResolver, isS
 		if boundAttempt > 0 && boundAttempt < latestAttempt {
 			return submitRefusal(fmt.Sprintf("submission token: attempt %d was superseded by %d", boundAttempt, latestAttempt), recovery)
 		}
-		if !TokenMatches(target.Token, launch.TokenSHA256) || latestAttempt == 0 || boundAttempt != latestAttempt ||
-			(target.Step != "" && (launch.Step != target.Step || launch.Generation != target.Generation)) {
+		if !target.Repair && (!TokenMatches(target.Token, launch.TokenSHA256) || latestAttempt == 0 || boundAttempt != latestAttempt ||
+			(target.Step != "" && (launch.Step != target.Step || launch.Generation != target.Generation))) {
 			return submitRefusal("submission token is invalid or the attempt is no longer current", recovery)
 		}
 		if !sameResult && landed {

@@ -9,6 +9,7 @@ import (
 	"reflect"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/mrmaxsteel/mindspec/internal/next/kernel"
 	"github.com/mrmaxsteel/mindspec/internal/next/kernel/kerneltest"
@@ -113,7 +114,7 @@ func binaryLateRepairRefusal(t *testing.T, bin, producer string) {
 		case "repair.never-leased":
 			delete(r.Metadata, kernel.KeyLease)
 			f.Fake.Records[r.ID] = *r
-			want = "step has no current lease"
+			want = "repair refused: step was never leased"
 		case "repair.receipt":
 			f.Must(f.Store.WriteReceipt(id, kernel.Receipt{Kind: "passed", Generation: 1, RecordSHA256: pin.RecordSHA256}))
 			want = "step already has a valid receipt"
@@ -177,9 +178,6 @@ func binaryLateRepairRefusal(t *testing.T, bin, producer string) {
 	if producer == "late.empty-token" {
 		recovery = "provide one credential line through the selected input"
 	}
-	if producer == "repair.never-leased" {
-		recovery = "mindspec lease " + shellQuoteTarget(id)
-	}
 	switch producer {
 	case "repair.reason":
 		recovery = "add --reason <text> to the submit --repair command, then run it again"
@@ -229,6 +227,63 @@ func TestS134SubmitCmd_RepairRegisteredSlot(t *testing.T) {
 	binaryRepairSlot(t, buildMindspecBinary(t))
 }
 
+func TestS135RepairPrintedSlot(t *testing.T) {
+	binaryRepairSlot(t, buildMindspecBinary(t))
+}
+
+func TestS135RepairPrintedImplement(t *testing.T) {
+	bin := buildMindspecBinary(t)
+	f, id := actorCmdFixture(t)
+	lease, err := leaseFixtureActor(t, f, kernel.LeaseOptions{Step: id}, kernel.LeaseDeps{EnsureWorktree: func(string, string, string) (string, error) { return f.Root, nil }})
+	f.Must(err)
+	head := judgeCmdCommit(t, f, "code.txt", "implementation")
+	actorCmdGit(t, f, "update-ref", "refs/heads/bead/"+f.Items[0], head)
+	lease.Lease.Expires = time.Now().UTC().Add(-time.Hour)
+	f.Must(f.Store.WriteMetadata(id, kernel.Metadata(kernel.KeyLease, lease.Lease)))
+	f.Must(f.Store.SetStatusIf(id, "in_progress", "open"))
+	store := actorCmdStore(t, f)
+	before, err := os.ReadFile(store)
+	f.Must(err)
+	raw, refusal := f.BinaryCommand(bin, "submit", id, "--repair", "--reason", "raw close", "--commit", head)
+	if refusal == nil || !strings.Contains(string(raw), "repair requires a closed step") {
+		t.Fatalf("open repair accepted: %v %s", refusal, raw)
+	}
+	after, err := os.ReadFile(store)
+	f.Must(err)
+	if string(before) != string(after) {
+		t.Fatal("open repair changed the store")
+	}
+	f.Must(f.Store.SetStatusIf(id, "open", "closed"))
+	f.Must(os.MkdirAll(filepath.Join(f.Root, ".beads"), 0755))
+	f.Must(os.WriteFile(filepath.Join(f.Root, ".beads/config.yaml"), []byte("types.custom: gate,step\n"), 0644))
+	store = actorCmdStore(t, f)
+	runPrintedRepair(t, f, bin, id)
+	receipt, _, err := kernel.Decode[kernel.Receipt](actorCmdRead(t, store, id).Metadata, kernel.KeyClose)
+	f.Must(err)
+	if !receipt.Repaired || receipt.Via != "repair" || receipt.Commit != head {
+		t.Fatalf("missing repair evidence: %+v", receipt)
+	}
+}
+
+func runPrintedRepair(t *testing.T, f *kerneltest.Fixture, bin, id string) {
+	t.Helper()
+	raw, err := f.BinaryCommand(bin, "next-action", f.SpecID, "--json")
+	f.Must(err)
+	var out kernel.Output
+	f.Must(json.Unmarshal(raw, &out))
+	for _, run := range out.Run {
+		argv := run.Argv
+		if len(argv) >= 4 && argv[1] == "submit" && argv[2] == id && argv[3] == "--repair" {
+			raw, err := f.BinaryCommand(bin, argv[1:]...)
+			if err != nil {
+				t.Fatalf("printed repair argv %q refused: %v %s", argv, err, raw)
+			}
+			return
+		}
+	}
+	t.Fatalf("no repair run: %+v", out.Run)
+}
+
 func binaryRepairSlot(t *testing.T, bin string) {
 	t.Helper()
 	f, _ := actorCmdFixture(t)
@@ -264,11 +319,10 @@ func binaryRepairSlot(t *testing.T, bin string) {
 	v.Model = "test-model"
 	data := paneltest.Bytes(t, v)
 	f.Must(os.WriteFile(file, data, 0644))
+	lease.Lease.Expires = time.Now().UTC().Add(-time.Hour)
+	f.Must(f.Store.WriteMetadata(id, kernel.Metadata(kernel.KeyLease, lease.Lease)))
 	store = actorCmdStore(t, f)
-	out, code := actorCmdRun(t, f, bin, "submit", id, "--repair", "--reason", "raw close", "--artifact", file)
-	if code != 0 {
-		t.Fatalf("registered slot repair: %d %s", code, out)
-	}
+	runPrintedRepair(t, f, bin, id)
 	r := actorCmdRead(t, store, id)
 	receipt, _, err := kernel.Decode[kernel.Receipt](r.Metadata, kernel.KeyClose)
 	f.Must(err)

@@ -39,12 +39,9 @@ func testLease(t *testing.T, f *kerneltest.Fixture, o kernel.LeaseOptions, d ker
 	return result, nil
 }
 
-// submitActor passes the credential that the fixture's host retained for repair.
+// submitActor uses only the supplied options.
 func submitActor(t *testing.T, f *kerneltest.Fixture, o kernel.SubmitOptions) (kernel.Output, error) {
 	t.Helper()
-	if o.Repair && o.Token == "" {
-		o.Token = fixtureTokens[f][o.Step]
-	}
 	return kernel.Submit(f.State(), o)
 }
 

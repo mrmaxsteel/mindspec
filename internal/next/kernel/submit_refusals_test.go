@@ -515,7 +515,7 @@ func lateRepairRefusal(t *testing.T, producer string) {
 			want = "repair requires a closed step"
 		case "repair.never-leased":
 			changeActorMetadata(t, f, id, "", kernel.KeyLease)
-			want = "step has no current lease"
+			want = "repair refused: step was never leased"
 		case "repair.receipt":
 			f.Must(f.Store.WriteReceipt(id, kernel.Receipt{Kind: "passed", Generation: 1, RecordSHA256: digest(data)}))
 			want = "step already has a valid receipt"

@@ -444,7 +444,7 @@ func TestS134Closes_NeverLeasedVerify(t *testing.T) {
 	actorRefusal(t, f, func() error {
 		_, err := submitActor(t, f, kernel.SubmitOptions{Step: id, Repair: true, Reason: "raw close"})
 		return err
-	}, "step has no current lease")
+	}, "repair refused: step was never leased")
 	out := reduce(t, f, true)
 	if hasRun(out, "mindspec", "submit", id, "--repair", "--reason", "<text>") {
 		t.Fatal("never-leased verify was offered a repair")

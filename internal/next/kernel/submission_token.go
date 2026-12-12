@@ -61,7 +61,11 @@ func prepareSubmission(s State, o SubmitOptions) (SubmitOptions, func(), error) 
 	if err != nil {
 		return o, noop, err
 	}
-	if lease.Generation <= 0 || lease.TokenHash == "" {
+	if o.Repair {
+		if err := repairable(r, lease, validClose(s, r)); err != nil {
+			return o, noop, err
+		}
+	} else if lease.Generation <= 0 || lease.TokenHash == "" {
 		return o, noop, noCurrentLease(r.Key())
 	}
 	// Read a record once. The same bytes feed validation and continuation identity.
@@ -197,6 +201,9 @@ func prepareSubmission(s State, o SubmitOptions) (SubmitOptions, func(), error) 
 		if err != nil {
 			return err
 		}
+		if o.Repair {
+			return repairable(r, lease, validClose(current, r))
+		}
 		if t.Kind != "review-slot" {
 			phase.ObserveOperation("token-check")
 		}
@@ -248,7 +255,7 @@ func prepareSlotPublication(s State, r Record, o SubmitOptions, data []byte) (*p
 	if err != nil {
 		return nil, err
 	}
-	target := panel.SubmitTarget{Dir: reg.Dir, Spec: s.SpecID, Panel: reg.Slug(), Slot: fmt.Sprintf("R%d", t.Slot), Round: t.Round, Token: o.Token, Step: r.Key(), Generation: lease.Generation}
+	target := panel.SubmitTarget{Dir: reg.Dir, Spec: s.SpecID, Panel: reg.Slug(), Slot: fmt.Sprintf("R%d", t.Slot), Round: t.Round, Token: o.Token, Step: r.Key(), Generation: lease.Generation, Repair: o.Repair}
 	if o.Target != nil {
 		a := o.Target
 		if a.Kind != "slot" || !samePanelDirectory(a.Dir, reg.Dir) || a.Panel != target.Panel || a.Slot != target.Slot || a.Round != target.Round || (a.Spec != "" && a.Spec != target.Spec) {
