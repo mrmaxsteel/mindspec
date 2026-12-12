@@ -78,7 +78,7 @@ auto-numbered to <NNN>-<slug> as max(existing spec numbers)+1
 			fmt.Println()
 		}
 
-		if err := emitInstruct(root); err != nil {
+		if err := emitSpecCreateInstruct(root, specID, result.WorktreePath); err != nil {
 			fmt.Fprintf(os.Stderr, "warning: could not emit guidance: %v\n", next.RenderBDError(err))
 		}
 

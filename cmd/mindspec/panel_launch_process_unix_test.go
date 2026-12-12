@@ -410,13 +410,28 @@ func TestPanelLaunch_KilledOrphanCleanup(t *testing.T) {
 	f.runner(t, "touch marker\nsleep 20", 0)
 	cmd := f.external(t)
 	f.stopLauncher(t, cmd)
+	layout := f.layout(t)
+	verdict := filepath.Join(layout.AttemptDir(1), "verdict.json")
+	slotWrite(t, verdict, string(paneltest.Bytes(t, f.v)))
+	before := slotRead(t, verdict)
 	resetPanelCreateFlags(t)
 	out, e := runPanelCmd("create", "run", "--gate", "adhoc", "--target", "main", "--round", "2")
 	if e != nil {
 		t.Fatalf("orphan cleanup: %v %s", e, out)
 	}
-	if _, e := os.Stat(f.layout(t).Dir); !os.IsNotExist(e) {
-		t.Fatal("prior-round scratch remains")
+	for _, path := range []string{layout.Tree, layout.Metadata} {
+		if _, e := os.Stat(path); !os.IsNotExist(e) {
+			t.Fatalf("prior-round checkout remains: %s: %v", path, e)
+		}
+	}
+	if out := slotTestGit(t, f.root, "worktree", "list", "--porcelain"); strings.Contains(out, layout.Tree) {
+		t.Fatal("prior-round worktree registration remains")
+	}
+	if !bytes.Equal(before, slotRead(t, verdict)) {
+		t.Fatal("prior-round verdict changed")
+	}
+	if held, err := panel.ProbeSlotLock(filepath.Join(layout.AttemptDir(1), "run.lock")); err != nil || held {
+		t.Fatalf("orphan run lock held: %v %v", held, err)
 	}
 	events, e := panel.SlotAttempts(f.dir, 1)
 	if e != nil || len(events["R1"]) != 2 || events["R1"][1].Status != "launch_failed" {

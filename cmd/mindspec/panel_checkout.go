@@ -78,16 +78,29 @@ func checkCheckoutPath(root, path string) error {
 	return nil
 }
 
+func createIsolationRoot(root, isolation string) error {
+	path := filepath.Join(root, isolation)
+	if err := checkCheckoutPath(root, path); err != nil {
+		return checkoutFailure(err.Error(), "use a real directory within the main checkout for panel.isolation_root")
+	}
+	return os.MkdirAll(path, 0o700)
+}
+
+func isolationIgnoreRecovery(root, isolation string) string {
+	entry := "/" + strings.Trim(filepath.ToSlash(isolation), "/") + "/"
+	return fmt.Sprintf("add %q to %s", entry, shellQuoteTarget(filepath.Join(root, ".gitignore")))
+}
+
 func checkoutIsolation(root string) (string, error) {
 	isolation, err := config.IsolationRootFor(root)
 	if err != nil {
 		return "", err
 	}
-	if err := checkCheckoutPath(root, filepath.Join(root, isolation)); err != nil {
-		return "", checkoutFailure(err.Error(), "use a real, ignored directory for panel.isolation_root, then run mindspec init")
+	if err := createIsolationRoot(root, isolation); err != nil {
+		return "", err
 	}
 	if err := newExecutor(root).CheckSlotIgnore(root, isolation); err != nil {
-		return "", checkoutFailure("panel isolation root is not ignored or cannot be checked", "mindspec init")
+		return "", checkoutFailure("panel isolation root is not ignored or cannot be checked", isolationIgnoreRecovery(root, isolation))
 	}
 	return isolation, nil
 }
@@ -546,12 +559,40 @@ func cleanupPanelCheckouts(root string, reg panel.Registration, isolation string
 			release()
 			return nil, err
 		}
-		if err := os.RemoveAll(entry.Dir); err != nil {
+		if err := pruneSlotCheckout(entry); err != nil {
 			release()
 			return nil, err
 		}
 	}
 	return release, nil
+}
+
+// pruneSlotCheckout retains attempt records, verdicts and other slot evidence.
+func pruneSlotCheckout(entry panel.SlotLayout) error {
+	info, err := os.Lstat(entry.Dir)
+	if os.IsNotExist(err) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	if info.Mode()&os.ModeSymlink != 0 {
+		return os.Remove(entry.Dir)
+	}
+	if err := os.RemoveAll(entry.Tree); err != nil {
+		return err
+	}
+	if err := os.Remove(entry.Metadata); err != nil && !os.IsNotExist(err) {
+		return err
+	}
+	files, err := os.ReadDir(entry.Dir)
+	if err != nil {
+		return err
+	}
+	if len(files) == 0 {
+		return os.Remove(entry.Dir)
+	}
+	return nil
 }
 
 func cleanupPriorRound(root, dir string, round int, ignored bool) (func(), error) {

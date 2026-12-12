@@ -1,6 +1,7 @@
 package workspace
 
 import (
+	"os"
 	"path/filepath"
 
 	"github.com/mrmaxsteel/mindspec/internal/config"
@@ -150,4 +151,15 @@ func FinalizeWorktreePath(root string, cfg *config.Config, specID string) (strin
 		return "", err
 	}
 	return filepath.Join(WorktreesDir(root, cfg), name), nil
+}
+
+// Config selection uses workspace roots while config remains independent of workspace.
+func init() {
+	config.SetRootResolver(func(root string) (string, string) {
+		main := MainWorktreeRoot(root)
+		if cwd, err := os.Getwd(); err == nil {
+			root = ConfigRoot(root, cwd)
+		}
+		return root, main
+	})
 }

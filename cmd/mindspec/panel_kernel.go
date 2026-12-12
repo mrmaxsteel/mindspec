@@ -452,6 +452,9 @@ func tryKernelPanelCreate(cmd *cobra.Command, slug, spec, kind string) (bool, er
 		if e != nil {
 			return e
 		}
+		if e := createIsolationRoot(s.Root, isolation); e != nil {
+			return e
+		}
 		ignored := newExecutor(s.Root).CheckSlotIgnore(s.Root, isolation) == nil
 		e = phase.WithPhaseLock(s.Root, func() error {
 			if err := s.Store.CheckUnchanged(gate); err != nil {

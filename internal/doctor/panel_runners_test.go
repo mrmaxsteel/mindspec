@@ -454,3 +454,67 @@ func TestDoctor_StaleCheckoutsLiteralRecovery(t *testing.T) {
 		}
 	}
 }
+
+func TestS135DoctorConfigRoot(t *testing.T) {
+	for _, mainHasFields := range []bool{true, false} {
+		t.Run(fmt.Sprint(mainHasFields), func(t *testing.T) {
+			main := doctorRunnerRoot(t, "")
+			tree := filepath.Join(t.TempDir(), "spec-tree")
+			gitdir := filepath.Join(main, ".git", "worktrees", "spec-tree")
+			writeFile(t, filepath.Join(tree, ".git"), "gitdir: "+gitdir+"\n")
+			writeFile(t, filepath.Join(gitdir, "commondir"), "../..\n")
+			writeFile(t, filepath.Join(gitdir, "HEAD"), "ref: refs/heads/spec/001-x\n")
+			mainText, treeText := doctorConfigBase, "# empty config\n"
+			if !mainHasFields {
+				mainText, treeText = treeText, mainText
+			}
+			mainText += "panel: {isolation_root: project-docs/scratch}\n"
+			treeText += "panel: {isolation_root: other-scratch}\n"
+			writeFile(t, filepath.Join(main, "project-docs", "scratch", "ghost.md"), "[bad](missing.md)\n")
+			writeConfig(t, main, mainText)
+			writeConfig(t, tree, treeText)
+			old, err := os.Getwd()
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := os.Chdir(tree); err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() { _ = os.Chdir(old) })
+			// Prime the cwd-selected cache before the doctor load.
+			if _, err := config.Load(main); err != nil {
+				t.Fatal(err)
+			}
+			files, err := enumerateWorkspaceFilesChecked(main)
+			if err != nil || strings.Contains(strings.Join(files, "\n"), "ghost.md") {
+				t.Fatalf("main isolation root was scanned: %v, %v", files, err)
+			}
+			links, err := CheckMovedTreeLinks(main)
+			if err != nil || len(links) != 0 {
+				t.Fatalf("main isolation links were scanned: %v, %v", links, err)
+			}
+			r := doctorConfigReport(main, Options{SkipLocalEnv: true})
+			want := Warn
+			if mainHasFields {
+				want = OK
+			}
+			for _, key := range []string{"source_globs", "models", "commands"} {
+				requireDoctorCheck(t, r, ".mindspec/config.yaml "+key, want, "")
+			}
+			r.Fix()
+			for _, check := range r.Checks {
+				if check.FixFunc != nil && check.Status != Fixed {
+					t.Fatalf("fix failed: %+v", check)
+				}
+			}
+			data, err := os.ReadFile(filepath.Join(tree, ".mindspec", "config.yaml"))
+			if err != nil || string(data) != treeText {
+				t.Fatalf("doctor changed the worktree config: %q, %v", data, err)
+			}
+			data, err = os.ReadFile(filepath.Join(main, ".mindspec", "config.yaml"))
+			if err != nil || (mainHasFields && string(data) != mainText) || (!mainHasFields && !strings.Contains(string(data), "source_globs:")) {
+				t.Fatalf("wrong main config after fix: %q, %v", data, err)
+			}
+		})
+	}
+}
