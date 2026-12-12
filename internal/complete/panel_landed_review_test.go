@@ -34,6 +34,11 @@ func (e *landedReviewRecorder) SetLandedReview(sha, panel string) {
 	e.calls = append(e.calls, fmt.Sprintf("SetLandedReview(%s, %s)", sha, panel))
 }
 
+// These audit fixtures isolate the terminal merge and cleanup from gate reads.
+func (e *landedReviewRecorder) MergeBead(string, string, string, bool, executor.MergeBeadOptions) error {
+	return nil
+}
+
 func (e *landedReviewRecorder) CompleteBead(_, _, _, _ string, _ bool) error {
 	e.calls = append(e.calls, "CompleteBead")
 	if e.failCompleteOnce {
@@ -221,6 +226,8 @@ func TestComplete_LandedReviewResume(t *testing.T) {
 				store.data[beadID] = map[string]interface{}{stageMarkerAttestationKey: tip}
 				want = []string{"CompleteBead"}
 			}
+			// Exercise the legacy stage-marker route, which predates stored completion gates.
+			delete(store.data[beadID], completeGatesKey)
 			retry := &landedReviewRecorder{Executor: executor.NewMindspecExecutor(root)}
 			result, err := Run(root, beadID, specID, "", retry, CompleteOpts{ResolveMerge: true})
 			if err != nil || result == nil || !result.BeadClosed {

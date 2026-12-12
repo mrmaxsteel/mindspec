@@ -1,0 +1,268 @@
+package kernel_test
+
+import (
+	"encoding/json"
+	"errors"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/mrmaxsteel/mindspec/internal/next/kernel"
+	"github.com/mrmaxsteel/mindspec/internal/next/kernel/kerneltest"
+	"github.com/mrmaxsteel/mindspec/internal/phase"
+)
+
+func s135Completion(t *testing.T, path string) (*kerneltest.Fixture, string, string) {
+	t.Helper()
+	f, id, deps := actorFixture(t)
+	s135Write(t, filepath.Join(f.Root, ".beads/config.yaml"), "types.custom: gate,step\n")
+	s135Write(t, filepath.Join(f.SpecDir, "spec.md"), "# Spec\n\n## Impacted Domains\n- core\n")
+	s135Write(t, filepath.Join(f.SpecDir, "plan.md"), "---\nstatus: Approved\nadr_citations: []\n---\n# Plan\n")
+	s135Write(t, filepath.Join(f.Root, ".mindspec/domains/core/OWNERSHIP.yaml"), "paths:\n  - internal/core/**\n  - feature.txt\n")
+	s135Write(t, filepath.Join(f.Root, ".mindspec/domains/core/architecture.md"), "Core.\n")
+	base := s135Commit(t, f)
+	actorCommand(t, f, "update-ref", "refs/heads/spec/"+f.SpecID, base)
+	actorCommand(t, f, "update-ref", "refs/heads/bead/"+f.Items[0], base)
+	lease := leaseActor(t, f, id, deps)
+	commit := actorCommit(t, f, path, "package core\n", "bead/"+f.Items[0])
+	_, err := kernel.Submit(f.State(), kernel.SubmitOptions{Step: id, Token: lease.SubmissionToken, Commit: commit})
+	f.Must(err)
+	if actorRecord(t, f, id).Status != "closed" {
+		t.Fatal("submission did not close implement")
+	}
+	return f, id, commit
+}
+func s135CheckRecord(t *testing.T, f *kerneltest.Fixture, id string) kernel.CompletionCheck {
+	t.Helper()
+	check, ok, err := kernel.Decode[kernel.CompletionCheck](actorRecord(t, f, id).Metadata, kernel.KeyCompletionCheck)
+	f.Must(err)
+	if !ok {
+		t.Fatal("no completion check recorded")
+	}
+	return check
+}
+func TestS135KernelCheckOpensFix(t *testing.T) {
+	f, id, _ := s135Completion(t, "internal/core/change.go")
+	_, err := kernel.NextAction(f.State(), true)
+	f.Must(err)
+	check := s135CheckRecord(t, f, id)
+	if check.Status != "FAIL" || check.Fix == "" || !strings.Contains(check.Output, "doc-sync") {
+		t.Fatalf("wrong result: %+v", check)
+	}
+	r := actorRecord(t, f, check.Fix)
+	if r.Status != "open" {
+		t.Fatal("no open fix")
+	}
+	body, err := kernel.Brief(f.State(), check.Fix)
+	f.Must(err)
+	if !strings.Contains(body, check.Output) {
+		t.Fatal("fix brief lost the gate output")
+	}
+	// A fix is checked as well, under its own lease and submitted commit.
+	lease, err := kernel.Lease(f.State(), kernel.LeaseOptions{Step: check.Fix}, kernel.LeaseDeps{})
+	f.Must(err)
+	commit := actorCommit(t, f, ".mindspec/domains/core/interfaces.md", "Updated interfaces.\n", "bead/"+f.Items[0])
+	_, err = kernel.Submit(f.State(), kernel.SubmitOptions{Step: check.Fix, Token: lease.SubmissionToken, Commit: commit})
+	f.Must(err)
+	_, err = kernel.NextAction(f.State(), true)
+	f.Must(err)
+	if got := s135CheckRecord(t, f, check.Fix); got.Status != "FAIL" || got.Fix == check.Fix {
+		t.Fatalf("fix did not run its check: %+v", got)
+	}
+	failedFix := s135CheckRecord(t, f, check.Fix)
+	f.Must(kernel.OverrideADR(f.State(), f.Items[0], "intentional architecture change"))
+	lease, err = kernel.Lease(f.State(), kernel.LeaseOptions{Step: failedFix.Fix}, kernel.LeaseDeps{})
+	f.Must(err)
+	commit = actorCommit(t, f, ".mindspec/domains/core/interfaces.md", "Updated interfaces and behavior.\n", "bead/"+f.Items[0])
+	_, err = kernel.Submit(f.State(), kernel.SubmitOptions{Step: failedFix.Fix, Token: lease.SubmissionToken, Commit: commit})
+	f.Must(err)
+	_, err = kernel.NextAction(f.State(), true)
+	f.Must(err)
+	if got := s135CheckRecord(t, f, failedFix.Fix); got.Status != "PASS" {
+		t.Fatalf("repaired work did not pass: %+v", got)
+	}
+	round, ok, err := kernel.Decode[kernel.GateRound](f.State().Records[f.Items[0]+".review"].Metadata, kernel.KeyRound)
+	f.Must(err)
+	if !ok || round.Subject != commit {
+		t.Fatalf("passing fix did not release review: %+v", round)
+	}
+
+}
+func TestS135KernelCheckUnverified(t *testing.T) {
+	for _, kind := range []string{"tool", "store"} {
+		t.Run(kind, func(t *testing.T) {
+			f, id, _ := s135Completion(t, "note.txt")
+			calls := 0
+			f.Store.CompletionChecker = func(s kernel.State, item, commit string) (string, error) {
+				calls++
+				phase.ObserveOperation("gate")
+				if kind == "tool" && calls == 1 {
+					return "", errors.New("store read failed")
+				}
+				return "", nil
+			}
+			if kind == "store" {
+				f.Fake.FailWrite = f.Fake.Writes + 1
+			}
+			_, err := kernel.NextAction(f.State(), true)
+			if kind == "store" && err == nil {
+				t.Fatal("write fault did not fail")
+			}
+			if kind == "tool" {
+				f.Must(err)
+			}
+			if got := s135CheckRecord(t, f, id); got.Status != "UNVERIFIED" || got.Fix != "" {
+				t.Fatalf("infrastructure classified as failure: %+v", got)
+			}
+			f.Fake.FailWrite = 0
+			_, err = kernel.NextAction(f.State(), true)
+			f.Must(err)
+			if calls != 2 || s135CheckRecord(t, f, id).Status != "PASS" {
+				t.Fatal("unverified check was not retried")
+			}
+		})
+	}
+	t.Run("store-after-create", func(t *testing.T) {
+		f, id, _ := s135Completion(t, "internal/core/change.go")
+		f.Fake.FailWrite = f.Fake.Writes + 2
+		_, err := kernel.NextAction(f.State(), true)
+		if err == nil {
+			t.Fatal("write fault did not fire after fix creation")
+		}
+		failed := s135CheckRecord(t, f, id)
+		if failed.Status != "UNVERIFIED" || failed.Fix == "" {
+			t.Fatalf("partial write was not recorded: %+v", failed)
+		}
+		f.Fake.FailWrite = 0
+		_, err = kernel.NextAction(f.State(), true)
+		f.Must(err)
+		retried := s135CheckRecord(t, f, id)
+		if retried.Status != "FAIL" || retried.Fix != failed.Fix {
+			t.Fatalf("retry created a different fix: %+v", retried)
+		}
+	})
+
+}
+func TestS135KernelCheckOverride(t *testing.T) {
+	f, id, _ := s135Completion(t, "feature.txt")
+	s := f.State()
+	output, err := kernel.CheckCompletion(s, f.Items[0], actorReceipt(t, f, id).Commit)
+	f.Must(err)
+	if !strings.Contains(output, "adr-divergence-uncovered") {
+		t.Fatalf("negative control needs an uncovered domain: %s", output)
+	}
+	f.Must(kernel.OverrideADR(s, f.Items[0], "intentional change"))
+	_, err = kernel.NextAction(f.State(), true)
+	f.Must(err)
+	if got := s135CheckRecord(t, f, id); got.Status != "PASS" {
+		t.Fatalf("stored override ignored: %+v", got)
+	}
+}
+func TestS135KernelCheckLockScope(t *testing.T) {
+	f, id, _ := s135Completion(t, "internal/core/change.go")
+	seen := map[string]int{}
+	writes := 0
+	restore := phase.SetOperationHookForTest(func(event string, held bool) {
+		seen[event]++
+		if held && event != "bd:key-read" && event != "bd:show" && event != "bd:create" && event != "bd:update" && event != "bd:dep" && event != "token-check" {
+			t.Errorf("%s ran with phase lock held", event)
+		}
+		if event == "bd:create" || event == "bd:update" || event == "bd:dep" {
+			writes++
+			if !held {
+				t.Errorf("write outside phase lock: %s", event)
+			}
+		}
+	})
+	defer restore()
+	_, err := kernel.NextAction(f.State(), true)
+	f.Must(err)
+	if s135CheckRecord(t, f, id).Status != "FAIL" {
+		t.Fatal("check did not run")
+	}
+	for _, event := range []string{"gate", "git", "bd:show"} {
+		if seen[event] == 0 {
+			t.Fatalf("missing %s event: %v", event, seen)
+		}
+	}
+	if writes == 0 {
+		t.Fatal("no writes")
+	}
+}
+func TestS135BriefNoCompleteCheck(t *testing.T) {
+	f, id, _ := s135Completion(t, "internal/core/change.go")
+	r := f.Fake.Records[f.Items[0]]
+	r.Description = "**Steps**\nBuild.\n\n**Verification**\n- [ ] `go test ./internal/core/ -run TestWorks -v`\n\n**Acceptance Criteria**\nWorks."
+	f.Fake.Records[r.ID] = r
+	s135Write(t, filepath.Join(f.SpecDir, "plan.md"), r.Description)
+	for _, step := range []string{id, f.Items[0] + ".review.r1.fix", f.Epic + ".final.r2.fix"} {
+		if step != id {
+			parent := f.Items[0] + ".review"
+			if strings.HasPrefix(step, f.Epic+".final") {
+				parent = f.Epic + ".final"
+			}
+			f.Create(step, parent)
+			f.Must(f.Store.WriteMetadata(step, kernel.Metadata(kernel.KeyReproduced, []kernel.Finding{{Finding: "gate", Text: "fix it"}})))
+		}
+		body, err := kernel.Brief(f.State(), step)
+		f.Must(err)
+		if (strings.Contains(body, "\nmindspec complete") || strings.Contains(body, "`mindspec complete")) || !strings.Contains(body, "go test ./internal/core/ -run TestWorks -v") || !strings.Contains(body, "make your commit") {
+			t.Fatalf("wrong brief: %s", body)
+		}
+	}
+}
+func TestS135ClosedBeadNoComplete(t *testing.T) {
+	for _, route := range []string{"override", "resolve"} {
+		t.Run(route, func(t *testing.T) {
+			f := kerneltest.Enrolled(t, kerneltest.WithFake(true))
+			item := f.Items[0]
+			head := actorCommand(t, f, "rev-parse", "HEAD")
+			actorCommand(t, f, "branch", "spec/"+f.SpecID)
+			actorCommand(t, f, "branch", "bead/"+item)
+			kerneltest.PassGate(f, item+".review", head)
+			f.Must(f.Store.SetStatusIf(item, "open", "closed"))
+			if route == "override" {
+				f.Must(f.Store.WriteMetadata(item, kernel.Metadata(kernel.KeyADROverride, "reason")))
+			}
+			// Deliberately omit KeyCompletion: merged+closed must suppress the verb
+			// even if the final receipt write was interrupted.
+			out, err := kernel.NextAction(f.State(), false)
+			f.Must(err)
+			raw, _ := json.Marshal(out.Run)
+			if strings.Contains(string(raw), `"complete","`+item+`"`) {
+				t.Fatalf("closed bead still lists complete: %s", raw)
+			}
+		})
+	}
+}
+
+func TestS135KernelCheckFinalFix(t *testing.T) {
+	f, _, _ := actorFixture(t)
+	s135Write(t, filepath.Join(f.Root, ".beads/config.yaml"), "types.custom: gate,step\n")
+	for _, item := range f.Items {
+		f.Must(f.Store.SetStatusIf(item, "open", "closed"))
+	}
+	base := actorCommand(t, f, "rev-parse", "HEAD")
+	f.Must(f.Store.WriteMetadata(f.Epic, map[string]any{"mindspec_fork_sha": base}))
+	gate := f.Epic + ".final"
+	id := gate + ".r2.fix"
+	f.Create(id, gate)
+	kerneltest.Authorise(f, gate, kernel.GateRound{Round: 1, Subject: base, Slots: []string{gate + ".r1.R1", gate + ".r1.R2"}, SlotCount: 2})
+	kerneltest.Register(f, gate, kernel.RegistrationRecord{Slug: "final-review", Round: 1, Subject: base, Slots: []string{"R1", "R2"}})
+	finding := kernel.Finding{Slot: "R1", Round: 1, Finding: "ccr[0]", FindingSHA256: strings.Repeat("a", 64), Text: "fix the final finding"}
+	verify := gate + ".r1.verify"
+	kerneltest.Verify(f, gate, kernel.VerifyRecord{Step: verify, Subject: base, Returns: []kernel.VerifyReturn{{Slot: finding.Slot, Round: 1, Finding: finding.Finding, FindingSHA256: finding.FindingSHA256, Return: "reproduced"}}}, []kernel.Finding{finding}, map[string]string{})
+	f.Must(f.Store.WriteMetadata(id, map[string]any{kernel.KeySubject: kernel.Subject{Commit: base}, kernel.KeyFrom: kernel.From(verify)}))
+	_, err := kernel.Pass(kernel.Rules(), f.State(), true)
+	f.Must(err)
+	lease := leaseActor(t, f, id, kernel.LeaseDeps{})
+	commit := actorCommit(t, f, "internal/core/final.go", "package core\n", "spec/"+f.SpecID)
+	_, err = kernel.Submit(f.State(), kernel.SubmitOptions{Step: id, Token: lease.SubmissionToken, Commit: commit})
+	f.Must(err)
+	_, err = kernel.NextAction(f.State(), true)
+	f.Must(err)
+	check := s135CheckRecord(t, f, id)
+	if check.Status != "FAIL" || check.Fix != gate+".r3.fix" || !strings.Contains(check.Output, "doc-sync") {
+		t.Fatalf("final fix escaped the check: %+v", check)
+	}
+}

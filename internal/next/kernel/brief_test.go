@@ -61,7 +61,7 @@ func TestS134Brief_ActorsAndArgv(t *testing.T) {
 	if strings.Contains(body, "Finding: R2") || strings.Contains(body, "Finding: R3") {
 		t.Fatal("fix brief includes refuted findings")
 	}
-	if !strings.Contains(body, "mindspec complete '"+f.Items[0]+"' --check\n") {
+	if !strings.Contains(body, "run the plan verification commands") && !strings.Contains(body, "Run the plan verification commands") {
 		t.Fatalf("fix lacks final check: %s", body)
 	}
 	out := reduce(t, f, false)
@@ -130,6 +130,10 @@ func TestS134Brief_FrozenPrior(t *testing.T) {
 	commit := actorCommit(t, f, "fixed.txt", "fixed", "bead/"+f.Items[0])
 	_, err = submitActor(t, f, kernel.SubmitOptions{Step: fix, Token: fl.SubmissionToken, Commit: commit})
 	f.Must(err)
+	// The next apply owns the completion check before it opens a review round.
+	// This fixture's git branches are independent; the gate result is local evidence.
+	f.Store.CompletionChecker = func(kernel.State, string, string) (string, error) { return "", nil }
+	reduce(t, f, true)
 	body, err := kernel.ReviewSlotBody(f.State(), gate)
 	f.Must(err)
 	briefContains(t, body, "late requirement: retain full text", long, "finding-2", "finding-3", "Return: reproduced", "Return: refuted", "Evidence: https://example.invalid/evidence", "Paths changed since the prior round subject", "fixed.txt", "Do not raise a refuted or deferred finding again without new evidence")

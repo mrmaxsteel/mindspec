@@ -518,7 +518,7 @@ func (g *MindspecExecutor) CompleteBead(beadID, specBranch, msg, overrideReason 
 			}
 		}
 	}
-	if g.completeMode == "merge-only" || g.completeMode == "closed-merge" {
+	if g.completeMode == "merge-only" || g.completeMode == "closed-merge" || g.completeMode == "preclose-merge" {
 		return nil
 	}
 
@@ -2857,7 +2857,10 @@ func (g *MindspecExecutor) CompletionState(workdir, base, head string) (Completi
 
 // MergeBead retains every existing merge guard and leaves cleanup to the caller.
 func (g *MindspecExecutor) MergeBead(beadID, specBranch, overrideReason string, resolveMerge bool, opts MergeBeadOptions) error {
-	g.completeMode = "merge-only"
+	g.completeMode = "preclose-merge"
+	if opts.MergeOnly {
+		g.completeMode = "merge-only"
+	}
 	if opts.Closed {
 		g.completeMode = "closed-merge"
 	}

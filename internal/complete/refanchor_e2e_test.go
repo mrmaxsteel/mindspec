@@ -22,6 +22,11 @@ type readStubMergeExecutor struct {
 	completeCalled bool
 }
 
+// The ref-anchored gate fixture has no merge workspace.
+func (e *readStubMergeExecutor) MergeBead(string, string, string, bool, executor.MergeBeadOptions) error {
+	return nil
+}
+
 func (e *readStubMergeExecutor) CompleteBead(beadID, specBranch, msg, overrideReason string, resolveMerge bool) error {
 	e.completeCalled = true
 	return nil

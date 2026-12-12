@@ -66,20 +66,21 @@ func (r Record) Key() string {
 func (r Record) Tuple() (Tuple, bool, error) { return Decode[Tuple](r.Metadata, KeyTuple) }
 
 type Store struct {
-	Root        string
-	Epic        string
-	Run         Runner
-	NativeIDs   bool
-	Spec        string
-	index       []Record
-	loaded      bool
-	keyed       map[string]*Record
-	stage       *writeStage
-	metadataDir string
-	submitCheck func() error
-	submitStore func() error
-	submitKeys  []string
-	submitView  *panel.PreparedSubmission
+	CompletionChecker CompletionCheckRunner
+	Root              string
+	Epic              string
+	Run               Runner
+	NativeIDs         bool
+	Spec              string
+	index             []Record
+	loaded            bool
+	keyed             map[string]*Record
+	stage             *writeStage
+	metadataDir       string
+	submitCheck       func() error
+	submitStore       func() error
+	submitKeys        []string
+	submitView        *panel.PreparedSubmission
 }
 
 func NewStore(root, epic string, run Runner) *Store {

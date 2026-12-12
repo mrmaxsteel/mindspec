@@ -99,6 +99,8 @@ func runDeferredMaterializationRetry(t *testing.T, change string) {
 	if _, err := Run(root, beadID, specID, "", first, CompleteOpts{}); err == nil || !strings.Contains(err.Error(), "injected completion failure") {
 		t.Fatalf("expected failure after materialization; got %v calls=%v", err, first.calls)
 	}
+	// Keep this fixture on the legacy materialization-resume route.
+	delete(store.data[beadID], completeGatesKey)
 	if _, stage, present := readMarker(t, root, beadID); !present || stage != stageArtifactSync {
 		t.Fatalf("no resume marker stage=%s present=%v", stage, present)
 	}
@@ -344,6 +346,8 @@ func TestComplete_ResumeTrimsRefutedSlotMembers(t *testing.T) {
 			if _, err := Run(root, beadID, specID, "", first, CompleteOpts{}); err == nil || !strings.Contains(err.Error(), "injected completion failure") {
 				t.Fatalf("expected failure after materialization; got %v calls=%v", err, first.calls)
 			}
+			// Keep this fixture on the legacy materialization-resume route.
+			delete(store.data[beadID], completeGatesKey)
 			if _, stage, present := readMarker(t, root, beadID); !present || stage != stageArtifactSync {
 				t.Fatalf("no resume marker stage=%s present=%v", stage, present)
 			}

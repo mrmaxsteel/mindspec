@@ -3,14 +3,15 @@ package complete
 import (
 	"errors"
 	"fmt"
-	"github.com/mrmaxsteel/mindspec/internal/phase"
 	"io"
 	"strings"
 
 	"github.com/mrmaxsteel/mindspec/internal/executor"
 	"github.com/mrmaxsteel/mindspec/internal/guard"
 	"github.com/mrmaxsteel/mindspec/internal/idvalidate/idrender"
+	"github.com/mrmaxsteel/mindspec/internal/next/kernel"
 	"github.com/mrmaxsteel/mindspec/internal/panel"
+	"github.com/mrmaxsteel/mindspec/internal/phase"
 	"github.com/mrmaxsteel/mindspec/internal/termsafe"
 	"github.com/mrmaxsteel/mindspec/internal/validate"
 	"github.com/mrmaxsteel/mindspec/internal/workspace"
@@ -27,7 +28,7 @@ func runCheck(root, beadID, specID string, exec executor.Executor, opts Complete
 		name string
 		set  bool
 	}{
-		{"--merge-only", opts.MergeOnly}, {"--resolve-merge", opts.ResolveMerge}, {"--override-adr", opts.OverrideADR != ""}, {"--supersede-adr", opts.SupersedeADR != ""}, {"--allow-net-deletion", opts.AllowNetDeletion != ""},
+		{"--merge-only", opts.MergeOnly}, {"--resolve-merge", opts.ResolveMerge}, {"--supersede-adr", opts.SupersedeADR != ""}, {"--allow-net-deletion", opts.AllowNetDeletion != ""},
 	} {
 		if flag.set {
 			return refuse("--check cannot be used with " + flag.name)
@@ -52,6 +53,9 @@ func runCheck(root, beadID, specID string, exec executor.Executor, opts Complete
 	meta, err := completeGetMetadataFn(beadID)
 	if err != nil {
 		return nil, completionFailure(beadID, opts, "reading merge-only metadata", err)
+	}
+	if opts.OverrideADR == "" {
+		opts.OverrideADR, _ = meta[kernel.KeyADROverride].(string)
 	}
 	if meta[mergeOnlyPendingKey] == "pending" {
 		return refuse("a merge-only run is pending")

@@ -55,13 +55,13 @@ uncovered signals and the release/re-claim recovery.`,
 
 		report, err := readyCheckEvaluateFn(root, beadID)
 		if err != nil {
-			return err
+			return fmt.Errorf("UNVERIFIED: readiness tools failed: %w", err)
 		}
 
 		inspectRecovery := fmt.Sprintf("bd show %s --json", idrender.Bead(beadID))
 		marker, validity, err := readyCheckReadMarkerFn(beadID)
 		if err != nil {
-			return guard.NewFailure(fmt.Sprintf("could not read readiness override metadata for %s: %s", idrender.Bead(beadID), termsafe.Escape(err.Error())),
+			return guard.NewFailure(fmt.Sprintf("UNVERIFIED: could not read readiness override metadata for %s: %s", idrender.Bead(beadID), termsafe.Escape(err.Error())),
 				inspectRecovery)
 		}
 		coverage := readiness.ApplyOverride(report, marker, validity)
@@ -72,11 +72,11 @@ uncovered signals and the release/re-claim recovery.`,
 		msg := coverage.Message + "\nuncovered: " + strings.Join(coverage.Uncovered, ",")
 		commands := report.RecoveryCommands()
 		if indeterminate := next.IndeterminateReadiness(report); len(indeterminate) > 0 {
-			return guard.NewFailure(msg+"\n"+strings.Join(indeterminate, "\n"), commands...)
+			return guard.NewFailure("UNVERIFIED: readiness could not be checked\n"+msg+"\n"+strings.Join(indeterminate, "\n"), commands...)
 		}
 		info, err := readyCheckBeadFn(beadID)
 		if err != nil {
-			return guard.NewFailure(fmt.Sprintf("could not read claim status for %s: %s", idrender.Bead(beadID), termsafe.Escape(err.Error())), inspectRecovery)
+			return guard.NewFailure(fmt.Sprintf("UNVERIFIED: could not read claim status for %s: %s", idrender.Bead(beadID), termsafe.Escape(err.Error())), inspectRecovery)
 		}
 		if strings.EqualFold(info.Status, "in_progress") {
 			commands = append(commands, fmt.Sprintf("mindspec release %s", idrender.Bead(beadID)))

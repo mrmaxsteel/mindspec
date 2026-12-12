@@ -247,6 +247,7 @@ func TestS134Lease_RefusalTable(t *testing.T) {
 }
 func TestS134Lease_AtomicCASAndForeignIsolation(t *testing.T) {
 	f, id, deps := actorFixture(t)
+	put(t, filepath.Join(f.Root, ".beads/config.yaml"), "types.custom: gate,step\n")
 	// Isolate actor CAS from the first implementation phase transition.
 	// The command tests cover that transition and its cache-failure recovery.
 	f.Must(f.Store.WriteMetadata(f.Epic, map[string]any{"mindspec_phase": "implement"}))
@@ -309,6 +310,10 @@ func TestS134Lease_AtomicCASAndForeignIsolation(t *testing.T) {
 	gateBefore := actorRecord(t, f, gateID)
 	submitRow := actorRecord(t, f, id)
 	_, err = submitActor(t, f, kernel.SubmitOptions{Step: id, Token: lease.SubmissionToken, Commit: commit})
+	f.Must(err)
+	// Submit closes only its actor. The next apply checks it and opens review.
+	assertOnlyActorChanged(beforeSubmit, submitRow)
+	_, err = kernel.NextAction(f.State(), true)
 	f.Must(err)
 	// The close authorises a review round. Check that write in full before
 	// checking that all other rows, links and git state stay the same.
@@ -377,12 +382,15 @@ func TestS134Submit_ImplementReceiptGoldenAndRetry(t *testing.T) {
 	normal.Commit = "commit"
 	normal.Blob = "blob"
 	golden(t, "receipt-implement", normal) // R1-F2: real producer, not a hand-built receipt
+	put(t, filepath.Join(f.Root, ".beads/config.yaml"), "types.custom: gate,step\n")
+	_, err = kernel.NextAction(f.State(), true)
+	f.Must(err)
 	// Register the authorised round before testing retries as the branch moves.
 	gate := f.Items[0] + ".review"
 	round, ok, err := kernel.Decode[kernel.GateRound](actorRecord(t, f, gate).Metadata, kernel.KeyRound)
 	f.Must(err)
 	if !ok || round.Round != 1 || round.Subject != commit || round.SlotCount < 1 {
-		t.Fatalf("submit did not authorise its review: %+v", round)
+		t.Fatalf("apply did not authorise its review: %+v", round)
 	}
 	slots := []string{}
 	for i := 1; i <= round.SlotCount; i++ {

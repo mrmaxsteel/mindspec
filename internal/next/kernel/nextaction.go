@@ -17,6 +17,7 @@ func NextAction(state State, apply bool) (Output, error) {
 		return Output{}, fmt.Errorf("the plan is not approved\nrecovery: mindspec plan approve %s", termsafe.Escape(state.SpecID))
 	}
 	var out Output
+	var checkFlags []Flag
 	run := func() error {
 		if apply {
 			fresh, err := ReadState(state.Store, state.SpecID, state.SpecDir)
@@ -31,6 +32,17 @@ func NextAction(state State, apply bool) (Output, error) {
 		}
 		if apply {
 			if err := RequireStepType(state.Root); err != nil {
+				return err
+			}
+		}
+		if apply {
+			var err error
+			checkFlags, err = runCompletionChecks(state)
+			if err != nil {
+				return err
+			}
+			state, err = ReadState(state.Store, state.SpecID, state.SpecDir)
+			if err != nil {
 				return err
 			}
 		}
@@ -52,6 +64,7 @@ func NextAction(state State, apply bool) (Output, error) {
 				state = fresh
 			}
 			out = OutputForPass(result, state, apply)
+			out.Flags = append(out.Flags, checkFlags...)
 			if !apply || len(result.Writes) == 0 || passes >= maxApplyPasses || !idle(out) {
 				return nil
 			}
@@ -75,6 +88,19 @@ func NextAction(state State, apply bool) (Output, error) {
 		state.Store = staged
 		if err = run(); err == nil {
 			err = staged.Commit()
+			if err != nil {
+				fresh, readErr := ReadState(staged.stage.source, state.SpecID, state.SpecDir)
+				if readErr == nil {
+					for _, id := range state.Steps {
+						r := fresh.Records[id]
+						if check, ok := state.Records[id].Metadata[KeyCompletionCheck]; ok {
+							r.Metadata = mergedMetadata(r.Metadata, Metadata(KeyCompletionCheck, check))
+							fresh.Records[id] = r
+						}
+					}
+					_ = recordUnverified(fresh, err)
+				}
+			}
 			if err == nil {
 				fresh, e := ReadState(staged.stage.source, state.SpecID, state.SpecDir)
 				err = e

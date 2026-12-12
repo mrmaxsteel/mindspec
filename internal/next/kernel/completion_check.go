@@ -1,0 +1,322 @@
+package kernel
+
+import (
+	"fmt"
+	"os"
+	"path/filepath"
+	"strings"
+
+	"github.com/mrmaxsteel/mindspec/internal/config"
+	"github.com/mrmaxsteel/mindspec/internal/executor"
+	"github.com/mrmaxsteel/mindspec/internal/guard"
+	"github.com/mrmaxsteel/mindspec/internal/lifecycle"
+	"github.com/mrmaxsteel/mindspec/internal/phase"
+	"github.com/mrmaxsteel/mindspec/internal/termsafe"
+	"github.com/mrmaxsteel/mindspec/internal/validate"
+	"github.com/mrmaxsteel/mindspec/internal/workspace"
+)
+
+const KeyADROverride = "mindspec_adr_override"
+const KeyCompletionCheck = "mindspec_completion_check"
+
+// CompletionCheck binds a result to the submitted commit and lease generation.
+type CompletionCheck struct {
+	Status     string `json:"status"`
+	Commit     string `json:"commit"`
+	Generation int    `json:"generation"`
+	Output     string `json:"output,omitempty"`
+	Fix        string `json:"fix,omitempty"`
+}
+
+// CompletionCheckRunner returns gate findings separately from tool failures.
+type CompletionCheckRunner func(State, string, string) (string, error)
+
+// CheckCompletion runs the same content gates as completion over committed work.
+// Store inputs, including an override, come from the command's scoped snapshot.
+func CheckCompletion(s State, item, commit string) (string, error) {
+	phase.ObserveOperation("gate")
+	phase.ObserveOperation("git")
+	exec := executor.NewMindspecExecutor(s.Root)
+	specBranch, err := workspace.SpecBranch(s.SpecID)
+	if err != nil {
+		return "", err
+	}
+	base, err := exec.MergeBase(specBranch, commit)
+	if err != nil {
+		return "", err
+	}
+	cfg, err := config.Load(s.Root)
+	if err != nil {
+		return "", err
+	}
+	wt, err := workspace.SpecWorktreePath(s.Root, cfg, s.SpecID)
+	if err != nil {
+		return "", err
+	}
+	if _, err := os.Stat(wt); os.IsNotExist(err) {
+		wt = s.Root
+	} else if err != nil {
+		return "", err
+	}
+	owner := commit
+	var conflicts []string
+	if item == "" {
+		base, err = briefBase(s, "", commit)
+	} else {
+		owner, conflicts, err = exec.LandingTree(wt, base, specBranch, commit)
+	}
+	if err != nil {
+		return "", err
+	}
+	if len(conflicts) != 0 {
+		for _, path := range conflicts {
+			if filepath.Base(path) == "OWNERSHIP.yaml" {
+				return "ownership manifest has a merge conflict: " + path, nil
+			}
+		}
+	}
+	docs := validate.ValidateDocsRange(s.Root, base, commit, owner, exec)
+	adrs, _ := validate.CheckADRDivergence(s.Root, base, exec, s.SpecDir, item, commit, owner)
+	override, _ := s.Records[item].Metadata[KeyADROverride].(string)
+	var findings []string
+	for _, r := range []*validate.Result{docs, adrs} {
+		for _, issue := range r.Issues {
+			if issue.Severity != validate.SevError {
+				continue
+			}
+			// A failed read cannot prove that the submitted work is wrong.
+			if issue.Name == "git-diff" || issue.Name == "adr-divergence-load" || issue.Name == "adr-divergence-diff" || issue.Name == "adr-divergence-attribute" {
+				return "", fmt.Errorf("%s: %s", issue.Name, issue.Message)
+			}
+			if r == adrs && strings.TrimSpace(override) != "" {
+				continue
+			}
+			findings = append(findings, issue.Name+": "+issue.Message)
+		}
+	}
+	if item == "" {
+		return strings.Join(findings, "\n"), nil
+	}
+	outcome, _, err := lifecycle.EvaluateWorkDestruction(s.Root, commit, specBranch)
+	if err != nil {
+		return "", err
+	}
+	switch outcome {
+	case guard.DestructionAncestor, guard.DestructionClean:
+	case guard.DestructionSuperseded, guard.DestructionStaleDeletion:
+		findings = append(findings, "work-destruction: submitted content would replace landed work ("+outcome.String()+")")
+	default:
+		return "", fmt.Errorf("cannot verify work-destruction outcome: %s", outcome)
+	}
+	return strings.Join(findings, "\n"), nil
+}
+
+func needsCompletionCheck(s State, r Record) bool {
+	t, has, _ := r.Tuple()
+	receipt, ok, err := Decode[Receipt](r.Metadata, KeyClose)
+	return has && (t.Kind == "implement" || t.Kind == "fix") && r.Status == "closed" && ok && err == nil && receipt.Kind == "passed" && receipt.Commit != "" && ValidReceipt(s.Root, receipt, r.Metadata) == nil
+}
+
+func completionChecked(s State, r Record) bool {
+	if !needsCompletionCheck(s, r) {
+		return true
+	}
+	result, ok, _ := Decode[CompletionCheck](r.Metadata, KeyCompletionCheck)
+	receipt, _, _ := Decode[Receipt](r.Metadata, KeyClose)
+	lease, _, _ := Decode[LeaseRecord](r.Metadata, KeyLease)
+	return ok && result.Status == "PASS" && result.Commit == receipt.Commit && result.Generation == lease.Generation
+}
+
+// runCompletionChecks runs before reduction. All writes remain in the write plan.
+func runCompletionChecks(s State) ([]Flag, error) {
+	var flags []Flag
+	if s.Halted() {
+		return flags, nil
+	}
+	for _, id := range s.Steps {
+		r := s.Records[id]
+		if !needsCompletionCheck(s, r) || completionChecked(s, r) {
+			continue
+		}
+		t, _, _ := r.Tuple()
+		prior, ok, err := Decode[CompletionCheck](r.Metadata, KeyCompletionCheck)
+		if err != nil {
+			return nil, err
+		}
+		receipt, _, _ := Decode[Receipt](r.Metadata, KeyClose)
+		lease, _, err := Decode[LeaseRecord](r.Metadata, KeyLease)
+		if err != nil {
+			return nil, err
+		}
+		if ok && prior.Status == "FAIL" && prior.Commit == receipt.Commit && prior.Generation == lease.Generation {
+			continue
+		}
+
+		check := CompletionCheck{Status: "PASS", Commit: receipt.Commit, Generation: lease.Generation}
+		runner := s.Store.CompletionChecker
+		if runner == nil {
+			runner = CheckCompletion
+		}
+		output, checkErr := runner(s, t.WorkItem, receipt.Commit)
+		if checkErr != nil {
+			check.Status, check.Output = "UNVERIFIED", termsafe.Escape(checkErr.Error())
+			flags = append(flags, Flag{Code: "UNVERIFIED", Step: id, Message: check.Output, Repair: []string{"mindspec next-action --apply --spec " + s.SpecID}})
+		} else if output != "" {
+			check.Status, check.Output = "FAIL", termsafe.Escape(output)
+			gateBase := t.Gate
+			if t.Kind == "implement" {
+				gateBase = t.WorkItem + ".review"
+			}
+			gate := activeGate(s, gateBase)
+			round := max(1, t.Round+1)
+			for {
+				check.Fix = fmt.Sprintf("%s.r%d.fix", gateBase, round)
+				existing, exists := s.Records[check.Fix]
+				from, _, _ := Decode[From](existing.Metadata, KeyFrom)
+				if !exists || string(from) == id {
+					break
+				}
+				round++
+			}
+			writes := fixWrite(s, gate, round, receipt.Commit)
+			for _, w := range writes {
+				w.Create.Metadata[KeyReproduced] = []Finding{{Finding: "completion-check", FindingSHA256: recordDigest([]byte(output)), Text: check.Output}}
+				w.Create.Metadata[KeyFrom] = From(id)
+				if err := applyWrite(s.Store, w); err != nil {
+					return nil, err
+				}
+			}
+		}
+		if err := s.Store.WriteMetadata(id, Metadata(KeyCompletionCheck, check)); err != nil {
+			return nil, err
+		}
+	}
+	return flags, nil
+}
+
+// VerificationText returns the approved work packet's verification section.
+func VerificationText(description string) string {
+	lines := strings.Split(description, "\n")
+	var found bool
+	var out []string
+	for _, line := range lines {
+		trimmed := strings.TrimSpace(line)
+		if trimmed == "**Verification**" || strings.HasPrefix(trimmed, "### Verification") || trimmed == "## Verification" {
+			found = true
+			continue
+		}
+		if !found {
+			continue
+		}
+		if strings.HasPrefix(trimmed, "**") || strings.HasPrefix(trimmed, "## ") || strings.HasPrefix(trimmed, "### ") {
+			found = false
+			continue
+		}
+		out = append(out, line)
+	}
+	text := strings.TrimSpace(strings.Join(out, "\n"))
+	if text == "" {
+		return "Run the verification commands in the approved plan."
+	}
+	return text
+}
+func renderVerification(b *strings.Builder, s State, item string) error {
+	description := s.Records[item].Description
+	if item == "" {
+		data, err := os.ReadFile(filepath.Join(s.SpecDir, "plan.md"))
+		if err != nil {
+			return fmt.Errorf("cannot read plan verification commands: %w", err)
+		}
+		description = string(data)
+	}
+	b.WriteString("\nRun the plan verification commands, then make your commit:\n")
+	b.WriteString(VerificationText(description))
+	b.WriteByte('\n')
+	return nil
+}
+
+// OverrideADR records a reason once. Identical retries do not write again.
+func OverrideADR(s State, item, reason string) error {
+	reason = strings.TrimSpace(reason)
+	if reason == "" {
+		return termsafe.NewFailure("an override needs a non-empty reason", "mindspec bead override-adr <bead-id> --reason <text>")
+	}
+	r, ok := s.Records[item]
+	workItem := false
+	for _, id := range s.Items {
+		workItem = workItem || id == item
+	}
+	if !s.Enrolled {
+		workItem = recordParent(r) == s.Epic && r.Type != "epic" && r.Type != "step" && r.Type != "decision"
+	}
+	if !ok || !workItem {
+		return termsafe.NewFailure("select a work item in this spec", "mindspec state show --spec "+s.SpecID)
+	}
+	if prior, ok := r.Metadata[KeyADROverride].(string); ok && prior != "" {
+		if prior == reason {
+			return nil
+		}
+		return termsafe.NewFailure("this work item already has an override reason", "use its stored reason when you retry the check")
+	}
+	return WithWritePlan(s, func(fresh State) error { return fresh.Store.WriteMetadata(item, Metadata(KeyADROverride, reason)) })
+}
+
+// recordUnverified keeps a failed store commit retryable. A store which rejects
+// every write cannot retain the marker; the original error still reaches the caller.
+func recordUnverified(s State, cause error) error {
+	staged, err := s.Store.Stage()
+	if err != nil {
+		return err
+	}
+	changed := false
+	for _, id := range s.Steps {
+		r := s.Records[id]
+		if !needsCompletionCheck(s, r) {
+			continue
+		}
+		check, ok, err := Decode[CompletionCheck](r.Metadata, KeyCompletionCheck)
+		if err != nil {
+			return err
+		}
+		if !ok {
+			continue
+		}
+		check.Status, check.Output = "UNVERIFIED", termsafe.Escape(cause.Error())
+		if err := staged.WriteMetadata(id, Metadata(KeyCompletionCheck, check)); err != nil {
+			return err
+		}
+		changed = true
+	}
+	if !changed {
+		return nil
+	}
+	return staged.Commit()
+}
+
+// completionHoldsGate keeps review behind all submitted content checks.
+func completionHoldsGate(s State, item string) bool {
+	var settled func(string, map[string]bool) bool
+	settled = func(id string, seen map[string]bool) bool {
+		if seen[id] {
+			return false
+		}
+		seen[id] = true
+		r := s.Records[id]
+		if !needsCompletionCheck(s, r) {
+			return r.Status == "closed"
+		}
+		if completionChecked(s, r) {
+			return true
+		}
+		check, ok, _ := Decode[CompletionCheck](r.Metadata, KeyCompletionCheck)
+		return ok && check.Status == "FAIL" && check.Fix != "" && settled(check.Fix, seen)
+	}
+	for _, id := range s.Steps {
+		r := s.Records[id]
+		t, _, _ := r.Tuple()
+		if t.WorkItem == item && needsCompletionCheck(s, r) && !settled(id, map[string]bool{}) {
+			return true
+		}
+	}
+	return false
+}

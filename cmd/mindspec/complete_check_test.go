@@ -127,7 +127,7 @@ func TestS133CompleteCheck_CLIReadOnly(t *testing.T) {
 func TestS133CompleteCheck_CLIRefusedFlags(t *testing.T) {
 	bin := buildMindspecBinary(t)
 	for _, policy := range []string{"warn", "enforce"} {
-		for _, flags := range [][]string{{"--merge-only"}, {"--resolve-merge"}, {"--override-adr", "reason"}, {"--supersede-adr", "ADR-9002"}, {"--allow-net-deletion", "reason"}} {
+		for _, flags := range [][]string{{"--merge-only"}, {"--resolve-merge"}, {"--supersede-adr", "ADR-9002"}, {"--allow-net-deletion", "reason"}} {
 			t.Run(policy+"/"+flags[0], func(t *testing.T) {
 				root := s133CLIFixture(t, policy, "pass")
 				before := s133CLIGit(t, root, "status", "--porcelain") + s133CLIGit(t, root, "rev-parse", "HEAD")

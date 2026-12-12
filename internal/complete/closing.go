@@ -90,7 +90,7 @@ func runMergedCompletion(root, beadID, specID, epicID, beadHead, wtPath string, 
 		return nil, err
 	}
 	roots := panelGateRoots(root, wtPath, specID)
-	if closed && !mergeOnly && cfg.Enforcement.PanelGate && !panelSkipEnvFn() {
+	if closed && !mergeOnly && opts.kernelState == nil && cfg.Enforcement.PanelGate && !panelSkipEnvFn() {
 		layout, err := workspace.DetectLayout(root)
 		if err != nil {
 			return nil, completionFailure(beadID, opts, "reading workspace layout", err)
@@ -110,15 +110,19 @@ func runMergedCompletion(root, beadID, specID, epicID, beadHead, wtPath string, 
 		presence = &beadPanelPresence{policy: cfg.Enforcement.PanelPresence, specID: specID, closed: closed}
 	}
 	presence.records = kernel.PanelRecordSource(opts.kernelState)
-	decisions, err := panelGateWithPresence(beadID, roots, wtPath, cfg.Enforcement.PanelGate, out, presence)
-	if err != nil {
-		return nil, err
-	}
-	if err := checkAndRecordPanelDeferrals(beadID, decisions, cfg.Enforcement.PanelGate); err != nil {
-		return nil, err
-	}
-	if err := checkPanelCore3(decisions, cfg.Enforcement.PanelGate, out); err != nil {
-		return nil, err
+	var decisions []PanelGateResult
+	if opts.kernelState == nil {
+		var err error
+		decisions, err = panelGateWithPresence(beadID, roots, wtPath, cfg.Enforcement.PanelGate, out, presence)
+		if err != nil {
+			return nil, err
+		}
+		if err := checkAndRecordPanelDeferrals(beadID, decisions, cfg.Enforcement.PanelGate); err != nil {
+			return nil, err
+		}
+		if err := checkPanelCore3(decisions, cfg.Enforcement.PanelGate, out); err != nil {
+			return nil, err
+		}
 	}
 	if err := runRangeGateWithOwner(root, beadID, row.SHA, specDir, row.Parents[0], row.SHA, exec, opts, warnWriter); err != nil {
 		return nil, mergedRangeFailure(root, beadID, specBranch, specWT, row, exec, opts, err)
