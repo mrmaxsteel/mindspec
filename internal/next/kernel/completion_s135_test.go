@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 
@@ -143,6 +144,76 @@ func TestS135KernelCheckUnverified(t *testing.T) {
 	})
 
 }
+
+func TestS135KernelCheckDraftPrior(t *testing.T) {
+	f, gate, _ := tallyJudgeFixture(t, true)
+	reproduceVerify(t, f, gate)
+	fix := gate + ".r2.fix"
+	lease := leaseActor(t, f, fix, kernel.LeaseDeps{})
+	commit := judgeCommit(t, f, "fix.txt", "fix")
+	_, err := submitActor(t, f, kernel.SubmitOptions{Step: fix, Token: lease.SubmissionToken, Commit: commit})
+	f.Must(err)
+	prior := tallyRound(t, f, gate).Prior
+	if prior == nil || prior.Verify != gate+".r1.verify" {
+		t.Fatal("fix lost the verified prior")
+	}
+	f.Store.CompletionChecker = func(kernel.State, string, string) (string, error) {
+		return "update the content", nil
+	}
+	_, err = kernel.NextAction(f.State(), true)
+	f.Must(err)
+	check := s135CheckRecord(t, f, fix)
+	if check.Status != "FAIL" || check.Fix == "" {
+		t.Fatalf("content check did not open a fix: %+v", check)
+	}
+	lease = leaseActor(t, f, check.Fix, kernel.LeaseDeps{})
+	commit = judgeCommit(t, f, "fix.txt", "updated")
+	_, err = submitActor(t, f, kernel.SubmitOptions{Step: check.Fix, Token: lease.SubmissionToken, Commit: commit})
+	f.Must(err)
+	f.Store.CompletionChecker = func(kernel.State, string, string) (string, error) { return "", nil }
+	out, err := kernel.NextAction(f.State(), true)
+	f.Must(err)
+	round := tallyRound(t, f, gate)
+	if s135CheckRecord(t, f, check.Fix).Status != "PASS" || round.Subject != commit || !reflect.DeepEqual(round.Prior, prior) || !action(out, round.Lens) {
+		t.Fatalf("content fix lost the prior or lens: %+v %+v", round, out)
+	}
+}
+
+func TestS135KernelCheckLease(t *testing.T) {
+	for _, route := range []string{"current", "absent", "zero", "unrelated", "superseded"} {
+		t.Run(route, func(t *testing.T) {
+			f, id, _ := s135Completion(t, "note.txt")
+			r := actorRecord(t, f, id)
+			lease, _, err := kernel.Decode[kernel.LeaseRecord](r.Metadata, kernel.KeyLease)
+			f.Must(err)
+			receipt := actorReceipt(t, f, id)
+			switch route {
+			case "absent":
+				delete(f.Fake.Records[r.ID].Metadata, kernel.KeyLease)
+			case "zero":
+				lease.Generation = 0
+			case "unrelated", "superseded":
+				lease.Generation++
+				if route == "superseded" {
+					receipt.SupersededGeneration = lease.Generation
+				}
+			}
+			if route != "absent" {
+				f.Must(f.Store.WriteMetadata(id, map[string]any{kernel.KeyLease: lease, kernel.KeyClose: receipt}))
+			}
+			calls := 0
+			f.Store.CompletionChecker = func(kernel.State, string, string) (string, error) { calls++; return "", nil }
+			_, err = kernel.NextAction(f.State(), true)
+			f.Must(err)
+			_, checked := actorRecord(t, f, id).Metadata[kernel.KeyCompletionCheck]
+			want := route == "current" || route == "superseded"
+			if checked != want || (calls == 1) != want || calls > 1 {
+				t.Fatalf("wrong check scope: calls=%d checked=%t", calls, checked)
+			}
+		})
+	}
+}
+
 func TestS135KernelCheckOverride(t *testing.T) {
 	f, id, _ := s135Completion(t, "feature.txt")
 	s := f.State()

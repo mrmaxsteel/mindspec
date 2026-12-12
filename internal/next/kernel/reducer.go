@@ -224,7 +224,6 @@ func roundOpen(s State) (Changes, error) {
 		}
 		if !has || wanted != round.Round {
 			prior := round
-			prior.Prior = nil
 			kind := "bead"
 			if t.WorkItem == "" {
 				kind = "final_review"
@@ -235,11 +234,16 @@ func roundOpen(s State) (Changes, error) {
 			}
 			round = GateRound{Round: wanted, Subject: head, SlotCount: n, Slots: []string{}}
 			if has {
-				prior, err = roundPrior(s, gate, prior)
-				if err != nil {
-					return c, err
+				if (!registered || reg.Round != prior.Round) && completionFixForRound(s, t.Gate, wanted) {
+					// A content-check fix can replace a draft before its panel opens.
+					round.Prior = prior.Prior
+				} else {
+					prior, err = roundPrior(s, gate, prior)
+					if err != nil {
+						return c, err
+					}
+					round.Prior = &prior
 				}
-				round.Prior = &prior
 				for _, step := range s.Steps {
 					r := s.Records[step]
 					st, _, _ := r.Tuple()

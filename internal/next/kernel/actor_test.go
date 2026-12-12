@@ -311,10 +311,6 @@ func TestS134Lease_AtomicCASAndForeignIsolation(t *testing.T) {
 	submitRow := actorRecord(t, f, id)
 	_, err = submitActor(t, f, kernel.SubmitOptions{Step: id, Token: lease.SubmissionToken, Commit: commit})
 	f.Must(err)
-	// Submit closes only its actor. The next apply checks it and opens review.
-	assertOnlyActorChanged(beforeSubmit, submitRow)
-	_, err = kernel.NextAction(f.State(), true)
-	f.Must(err)
 	// The close authorises a review round. Check that write in full before
 	// checking that all other rows, links and git state stay the same.
 	n, err := config.DefaultConfig().PanelGateExpectedReviewers("bead")
@@ -364,6 +360,16 @@ func TestS134Lease_AtomicCASAndForeignIsolation(t *testing.T) {
 		if r.ID != f.ID(id) && r.ID != gateBefore.ID && !reflect.DeepEqual(r, after[i]) {
 			t.Fatalf("foreign or other record changed: %s", r.ID)
 		}
+	}
+	f.Fake.Records[lensRow.ID] = *lensRow
+	beforeCheck := kerneltest.Snapshot(t, f)
+	checkRow := actorRecord(t, f, id)
+	_, err = kernel.NextAction(f.State(), true)
+	f.Must(err)
+	// The check adds its result to the closed actor and leaves other records intact.
+	assertOnlyActorChanged(beforeCheck, checkRow)
+	if got := s135CheckRecord(t, f, id); got.Status != "PASS" || got.Commit != commit || got.Generation != lease.Lease.Generation {
+		t.Fatalf("check did not bind its result to the submission: %+v", got)
 	}
 }
 

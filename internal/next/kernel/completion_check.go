@@ -114,6 +114,10 @@ func CheckCompletion(s State, item, commit string) (string, error) {
 func needsCompletionCheck(s State, r Record) bool {
 	t, has, _ := r.Tuple()
 	receipt, ok, err := Decode[Receipt](r.Metadata, KeyClose)
+	lease, leased, leaseErr := Decode[LeaseRecord](r.Metadata, KeyLease)
+	if !leased || leaseErr != nil || lease.Generation <= 0 || (receipt.Generation != lease.Generation && receipt.SupersededGeneration != lease.Generation) {
+		return false
+	}
 	return has && (t.Kind == "implement" || t.Kind == "fix") && r.Status == "closed" && ok && err == nil && receipt.Kind == "passed" && receipt.Commit != "" && ValidReceipt(s.Root, receipt, r.Metadata) == nil
 }
 
@@ -121,10 +125,14 @@ func completionChecked(s State, r Record) bool {
 	if !needsCompletionCheck(s, r) {
 		return true
 	}
-	result, ok, _ := Decode[CompletionCheck](r.Metadata, KeyCompletionCheck)
+	// An absent result leaves round authorization unchanged until the action runs.
+	result, ok, err := Decode[CompletionCheck](r.Metadata, KeyCompletionCheck)
+	if !ok {
+		return true
+	}
 	receipt, _, _ := Decode[Receipt](r.Metadata, KeyClose)
 	lease, _, _ := Decode[LeaseRecord](r.Metadata, KeyLease)
-	return ok && result.Status == "PASS" && result.Commit == receipt.Commit && result.Generation == lease.Generation
+	return err == nil && result.Status == "PASS" && result.Commit == receipt.Commit && result.Generation == lease.Generation
 }
 
 // runCompletionChecks runs before reduction. All writes remain in the write plan.
@@ -135,7 +143,7 @@ func runCompletionChecks(s State) ([]Flag, error) {
 	}
 	for _, id := range s.Steps {
 		r := s.Records[id]
-		if !needsCompletionCheck(s, r) || completionChecked(s, r) {
+		if !needsCompletionCheck(s, r) {
 			continue
 		}
 		t, _, _ := r.Tuple()
@@ -148,7 +156,7 @@ func runCompletionChecks(s State) ([]Flag, error) {
 		if err != nil {
 			return nil, err
 		}
-		if ok && prior.Status == "FAIL" && prior.Commit == receipt.Commit && prior.Generation == lease.Generation {
+		if ok && (prior.Status == "PASS" || prior.Status == "FAIL") && prior.Commit == receipt.Commit && prior.Generation == lease.Generation {
 			continue
 		}
 
@@ -192,6 +200,22 @@ func runCompletionChecks(s State) ([]Flag, error) {
 		}
 	}
 	return flags, nil
+}
+
+func completionFixForRound(s State, gate string, round int) bool {
+	for _, id := range s.Steps {
+		r := s.Records[id]
+		t, _, _ := r.Tuple()
+		if t.Kind != "fix" || t.Gate != gate || t.Round != round || !passed(s, r) {
+			continue
+		}
+		from, _, _ := Decode[From](r.Metadata, KeyFrom)
+		check, ok, _ := Decode[CompletionCheck](s.Records[string(from)].Metadata, KeyCompletionCheck)
+		if ok && check.Status == "FAIL" && check.Fix == id {
+			return true
+		}
+	}
+	return false
 }
 
 // VerificationText returns the approved work packet's verification section.
