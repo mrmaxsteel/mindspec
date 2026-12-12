@@ -597,3 +597,125 @@ func TestS135KernelCheckRegisteredRoundKeepsAsks(t *testing.T) {
 		})
 	}
 }
+
+func TestS135KernelCheckStoreFailureKeepsPass(t *testing.T) {
+	f, id, commit := s135Completion(t, "note.txt")
+	calls := 0
+	f.Store.CompletionChecker = func(kernel.State, string, string) (string, error) { calls++; return "", nil }
+	_, err := kernel.NextAction(f.State(), true)
+	f.Must(err)
+	before := s135CheckRecord(t, f, id)
+	gate := f.Items[0] + ".review"
+	kerneltest.PassGate(f, gate, commit)
+	f.Must(kernel.CheckPassedGate(f.State(), gate))
+	other := f.Items[1] + ".impl.a1"
+	f.Create(other, f.Items[1])
+	f.Must(f.Store.SetStatusIf(other, "open", "closed"))
+	f.Store.CompletionChecker = func(kernel.State, string, string) (string, error) { calls++; return "new finding", nil }
+	f.Fake.FailWrite = f.Fake.Writes + 1
+	_, err = kernel.NextAction(f.State(), true)
+	if err == nil || calls != 1 {
+		t.Fatalf("fault did not fire without a check: err=%v calls=%d", err, calls)
+	}
+	if got := s135CheckRecord(t, f, id); got != before {
+		t.Errorf("stored PASS changed: before=%+v after=%+v", before, got)
+	}
+	f.Must(kernel.CheckPassedGate(f.State(), gate))
+	f.Fake.FailWrite = 0
+	_, err = kernel.NextAction(f.State(), true)
+	f.Must(err)
+	if calls != 1 || s135CheckRecord(t, f, id) != before {
+		t.Fatal("later apply ran an accepted check again")
+	}
+	f.Must(kernel.CheckPassedGate(f.State(), gate))
+}
+
+func TestS135KernelCheckStoreFailureKeepsFix(t *testing.T) {
+	for _, rawClosed := range []bool{false, true} {
+		t.Run(fmt.Sprint(rawClosed), func(t *testing.T) {
+			f, id, commit := s135Completion(t, "note.txt")
+			gate := f.Items[0] + ".review"
+			kerneltest.PassGate(f, gate, commit)
+			f.Must(f.Store.SetStatusIf(gate, "closed", "open"))
+			f.Must(f.Store.WriteMetadata(gate, kernel.Metadata(kernel.KeyClose, nil)))
+			calls := 0
+			f.Store.CompletionChecker = func(kernel.State, string, string) (string, error) { calls++; return "update the content", nil }
+			_, err := kernel.NextAction(f.State(), true)
+			f.Must(err)
+			before := s135CheckRecord(t, f, id)
+			fix := before.Fix
+			if before.Status != "FAIL" || fix == "" {
+				t.Fatalf("no completion fix: %+v", before)
+			}
+			other := f.Items[1] + ".impl.a1"
+			f.Create(other, f.Items[1])
+			f.Must(f.Store.SetStatusIf(other, "open", "closed"))
+			if rawClosed {
+				f.Must(f.Store.SetStatusIf(fix, "open", "closed"))
+				fix += ".a2"
+			}
+			f.Store.CompletionChecker = func(kernel.State, string, string) (string, error) { calls++; return "", nil }
+			f.Fake.FailWrite = f.Fake.Writes + 1
+			_, err = kernel.NextAction(f.State(), true)
+			if err == nil || calls != 1 {
+				t.Fatalf("fault did not fire without a check: err=%v calls=%d", err, calls)
+			}
+			if got := s135CheckRecord(t, f, id); got != before {
+				t.Errorf("stored FAIL or fix link changed: before=%+v after=%+v", before, got)
+			}
+			f.Fake.FailWrite = 0
+			out, err := kernel.NextAction(f.State(), true)
+			f.Must(err)
+			if !action(out, fix) || hasRun(out, "mindspec", "complete", f.Items[0]) || kernel.CheckPassedGate(f.State(), gate) == nil {
+				t.Errorf("fix lost its action or gate hold: %+v", out)
+			}
+			lease := leaseActor(t, f, fix, kernel.LeaseDeps{})
+			fixed := actorCommit(t, f, "fixed.txt", "fixed\n", "bead/"+f.Items[0])
+			_, err = kernel.Submit(f.State(), kernel.SubmitOptions{Step: fix, Token: lease.SubmissionToken, Commit: fixed})
+			f.Must(err)
+			out, err = kernel.NextAction(f.State(), true)
+			f.Must(err)
+			if calls != 2 || s135CheckRecord(t, f, fix).Status != "PASS" || tallyRound(t, f, gate).Subject != fixed || hasRun(out, "mindspec", "complete", f.Items[0]) {
+				t.Fatal("passed fix did not open review on its commit")
+			}
+			kerneltest.PassGate(f, gate, fixed)
+			f.Must(kernel.CheckPassedGate(f.State(), gate))
+			out, err = kernel.NextAction(f.State(), true)
+			f.Must(err)
+			if !hasRun(out, "mindspec", "complete", f.Items[0]) {
+				t.Fatal("settled fix did not release completion")
+			}
+		})
+	}
+}
+
+func TestS135KernelCheckStoreFailureMarksOnlyRun(t *testing.T) {
+	f, id, _ := s135Completion(t, "note.txt")
+	calls := 0
+	f.Store.CompletionChecker = func(kernel.State, string, string) (string, error) { calls++; return "update the content", nil }
+	_, err := kernel.NextAction(f.State(), true)
+	f.Must(err)
+	before := s135CheckRecord(t, f, id)
+	lease := leaseActor(t, f, before.Fix, kernel.LeaseDeps{})
+	commit := actorCommit(t, f, "fixed.txt", "still needs work\n", "bead/"+f.Items[0])
+	_, err = kernel.Submit(f.State(), kernel.SubmitOptions{Step: before.Fix, Token: lease.SubmissionToken, Commit: commit})
+	f.Must(err)
+	f.Fake.FailWrite = f.Fake.Writes + 2
+	_, err = kernel.NextAction(f.State(), true)
+	if err == nil || calls != 2 {
+		t.Fatalf("fault did not follow the new check: err=%v calls=%d", err, calls)
+	}
+	check := s135CheckRecord(t, f, before.Fix)
+	if check.Status != "UNVERIFIED" || check.Commit != commit || check.Generation != actorReceipt(t, f, before.Fix).Generation || check.Fix == "" {
+		t.Fatalf("new result lost its retry marker or binding: %+v", check)
+	}
+	if got := s135CheckRecord(t, f, id); got != before {
+		t.Errorf("unchecked result changed: before=%+v after=%+v", before, got)
+	}
+	f.Fake.FailWrite = 0
+	_, err = kernel.NextAction(f.State(), true)
+	f.Must(err)
+	if got := s135CheckRecord(t, f, before.Fix); calls != 3 || got.Status != "FAIL" || got.Commit != check.Commit || got.Generation != check.Generation || got.Fix != check.Fix {
+		t.Fatalf("new check did not retry with its binding and fix: calls=%d result=%+v", calls, got)
+	}
+}

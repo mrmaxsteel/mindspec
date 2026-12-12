@@ -136,10 +136,11 @@ func completionChecked(s State, r Record, allowPending bool) bool {
 }
 
 // runCompletionChecks runs before reduction. All writes remain in the write plan.
-func runCompletionChecks(s State) ([]Flag, error) {
+func runCompletionChecks(s State) ([]Flag, map[string]CompletionCheck, error) {
 	var flags []Flag
+	checks := map[string]CompletionCheck{}
 	if s.Halted() {
-		return flags, nil
+		return flags, checks, nil
 	}
 	for _, id := range s.Steps {
 		r := s.Records[id]
@@ -149,13 +150,14 @@ func runCompletionChecks(s State) ([]Flag, error) {
 		t, _, _ := r.Tuple()
 		prior, ok, err := Decode[CompletionCheck](r.Metadata, KeyCompletionCheck)
 		if err != nil {
-			return nil, err
+			return flags, checks, err
 		}
 		receipt, _, _ := Decode[Receipt](r.Metadata, KeyClose)
 		lease, _, err := Decode[LeaseRecord](r.Metadata, KeyLease)
 		if err != nil {
-			return nil, err
+			return flags, checks, err
 		}
+		// Keep a bound PASS or FAIL until the binding changes.
 		if ok && (prior.Status == "PASS" || prior.Status == "FAIL") && prior.Commit == receipt.Commit && prior.Generation == lease.Generation {
 			continue
 		}
@@ -171,6 +173,9 @@ func runCompletionChecks(s State) ([]Flag, error) {
 			flags = append(flags, Flag{Code: "UNVERIFIED", Step: id, Message: check.Output, Repair: []string{"mindspec next-action --apply --spec " + s.SpecID}})
 		} else if output != "" {
 			check.Status, check.Output = "FAIL", termsafe.Escape(output)
+		}
+		checks[id] = check
+		if check.Status == "FAIL" {
 			gateBase := t.Gate
 			if t.Kind == "implement" {
 				gateBase = t.WorkItem + ".review"
@@ -178,7 +183,7 @@ func runCompletionChecks(s State) ([]Flag, error) {
 			gate := activeGate(s, gateBase)
 			started, err := completionStartedRound(s, gate)
 			if err != nil {
-				return nil, err
+				return flags, checks, err
 			}
 			round := max(1, t.Round+1, started+1)
 			for {
@@ -190,20 +195,21 @@ func runCompletionChecks(s State) ([]Flag, error) {
 				}
 				round++
 			}
+			checks[id] = check
 			writes := fixWrite(s, gate, round, receipt.Commit)
 			for _, w := range writes {
 				w.Create.Metadata[KeyReproduced] = []Finding{{Finding: "completion-check", FindingSHA256: recordDigest([]byte(output)), Text: check.Output}}
 				w.Create.Metadata[KeyFrom] = From(id)
 				if err := applyWrite(s.Store, w); err != nil {
-					return nil, err
+					return flags, checks, err
 				}
 			}
 		}
 		if err := s.Store.WriteMetadata(id, Metadata(KeyCompletionCheck, check)); err != nil {
-			return nil, err
+			return flags, checks, err
 		}
 	}
-	return flags, nil
+	return flags, checks, nil
 }
 
 // completionStartedRound counts registrations and existing reviewer slots.
@@ -325,34 +331,21 @@ func OverrideADR(s State, item, reason string) error {
 	return WithWritePlan(s, func(fresh State) error { return fresh.Store.WriteMetadata(item, Metadata(KeyADROverride, reason)) })
 }
 
-// recordUnverified keeps a failed store commit retryable. A store which rejects
-// every write cannot retain the marker; the original error still reaches the caller.
-func recordUnverified(s State, cause error) error {
+// recordUnverified marks only checks run by the apply whose commit failed.
+// A store which rejects every write cannot retain the marker.
+func recordUnverified(s State, checks map[string]CompletionCheck, cause error) error {
+	if len(checks) == 0 {
+		return nil
+	}
 	staged, err := s.Store.Stage()
 	if err != nil {
 		return err
 	}
-	changed := false
-	for _, id := range s.Steps {
-		r := s.Records[id]
-		if !needsCompletionCheck(s, r) {
-			continue
-		}
-		check, ok, err := Decode[CompletionCheck](r.Metadata, KeyCompletionCheck)
-		if err != nil {
-			return err
-		}
-		if !ok {
-			continue
-		}
+	for id, check := range checks {
 		check.Status, check.Output = "UNVERIFIED", termsafe.Escape(cause.Error())
 		if err := staged.WriteMetadata(id, Metadata(KeyCompletionCheck, check)); err != nil {
 			return err
 		}
-		changed = true
-	}
-	if !changed {
-		return nil
 	}
 	return staged.Commit()
 }
