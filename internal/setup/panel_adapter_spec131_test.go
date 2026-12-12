@@ -7,16 +7,23 @@ import (
 	"regexp"
 	"strings"
 	"testing"
+
+	"github.com/mrmaxsteel/mindspec/internal/testroot"
 )
 
 var adapterSkillNames = []string{"ms-panel-run", "ms-panel-tally", "ms-bead-fix", "ms-bead-cycle", "ms-spec-final-review", "ms-bead-impl"}
 
 func eachAdapterCopy(t *testing.T, check func(*testing.T, string, string)) {
 	t.Helper()
+	installed := s135InstalledSkills(t)
 	for _, base := range []string{"plugins/mindspec/skills", ".claude/skills"} {
 		for _, name := range adapterSkillNames {
 			t.Run(base+"/"+name, func(t *testing.T) {
-				raw, err := os.ReadFile(filepath.Join(repoRoot(t), base, name, "SKILL.md"))
+				path := filepath.Join(testroot.Root(t), base, name, "SKILL.md")
+				if base == ".claude/skills" {
+					path = filepath.Join(installed, name, "SKILL.md")
+				}
+				raw, err := os.ReadFile(path)
 				if err != nil {
 					t.Fatal(err)
 				}
@@ -63,15 +70,16 @@ func TestPanelSkills_RunAndFinalReviewText(t *testing.T) {
 type adapterActions struct{ process, harness string }
 
 var statusActions = map[string]adapterActions{
-	"missing":       {"`panel launch` in the background", "redispatch"},
+	"missing":       {"`panel launch`", "redispatch"},
 	"running":       {"wait", "if the agent returned and the slot is still running, redispatch once, then report"},
 	"draft":         {"`panel launch` once more, then report", "redispatch once, then report"},
 	"unsubmitted":   {"`panel launch` once more, then report", "redispatch once, then report"},
 	"void":          {"`panel launch` once more, then report", "redispatch once, then report"},
+	"no_result":     {"`panel launch` once more, then report", "redispatch once, then report"},
 	"launch_failed": {"`panel launch` once more, then report", "redispatch once, then report"},
 	"malformed":     {"`panel launch` once more, then report", "redispatch once, then report"},
 	"quota_wall":    {"report", "with `handoff_pending`: redispatch; else report"},
-	"damaged":       {"`panel recover`, then report", "report"},
+	"damaged":       {"report", "report"},
 }
 
 func adapterStatusProblems(body string) []string {

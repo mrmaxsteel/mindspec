@@ -25,14 +25,19 @@ When the user starts this skill for a panel, run `mindspec panel tally <panel-sl
 
 1. Run `mindspec next-action --apply <spec-slug> --json`.
    If it refuses, run the commands that the refusal and `mindspec instruct` print.
-2. For each entry in `actions`, run its `claim` argv (`mindspec lease <step>`) and keep the token.
-   Run its `brief` argv. Start a fresh agent with that output as its prompt.
+2. For each entry in `actions`, run its `claim` argv (`mindspec lease <step>`).
+   If it has a `launch` argv, run it next. A review-slot claim prints no submission token.
+   A harness slot gets its submission token from `launch`; a process slot runs its agent there and has no `brief` or `submit` argv.
+   For other harness steps, keep the submission token that `claim` prints.
+   Run the `brief` argv when present. Start a fresh agent with its output and the submission token only in its prompt.
    If the `brief` argv exits non-zero, start no agent and follow the `mindspec instruct` rules.
-   Renew a long lease with `mindspec lease <step> --renew <token>`.
-3. When the agent returns, run the action's `submit` argv with the token and the evidence:
-   `--commit <oid>` for an implement or fix step; `--record <path>` for a lens, verify or
-   change-judge step, at the record path that its brief names; `--artifact <path>` for a review slot.
-   If `submit` refuses, run its recovery line.
+   Renew a long lease with `mindspec lease <step> --renew --lease -` and the lease token on stdin.
+3. After the agent returns, run `mindspec next-action`. Do not
+   run `submit` for the agent, and never give `--lease` to `submit` for an agent step. The agent submits its own result with its
+   submission token, through its tool call or `submit <step> --token -`. If the step is closed, go to the next action. If it is not closed, do the retry for the action. For an implement, fix or record step, send the agent
+   back with the same submission token while the lease is current. After the lease ends, run the action's `claim` again and give the agent the new token. For a review-slot action, run the action's `claim` if the lease ended,
+   then run its `launch` argv. For a harness slot, give the agent the token that `launch` printed. For a process slot, `launch` runs the agent again, and there is no token to pass. For a decision step, run the
+   `submit --answer` argv that `next-action` prints.
 4. Run each `run` entry's `argv` as printed.
 5. For each entry in `decisions`, follow the `mindspec instruct` rules.
 6. Read `status`:
