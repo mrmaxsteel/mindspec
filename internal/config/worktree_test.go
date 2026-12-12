@@ -192,3 +192,51 @@ func TestS135WorktreeConfigScope(t *testing.T) {
 		})
 	}
 }
+
+func TestS135WorktreeConfigLocalOverride(t *testing.T) {
+	main := t.TempDir()
+	tree := filepath.Join(main, "spec-tree")
+	if err := os.MkdirAll(filepath.Join(main, ".mindspec"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	s135WriteConfig(t, main, "models: {authoring: tracked-model}\n")
+	if err := os.WriteFile(filepath.Join(main, ".gitignore"), []byte(".mindspec/config.local.yaml\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	s135Git(t, main, "init", "-q", "-b", "main")
+	s135Git(t, main, "add", ".mindspec/config.yaml", ".gitignore")
+	s135Git(t, main, "commit", "-qm", "fixture")
+	s135Git(t, main, "worktree", "add", "-qb", "spec/001-x", tree)
+	if err := os.WriteFile(filepath.Join(main, ".mindspec", "config.local.yaml"), []byte("models: {authoring: local-model}\npanel: {runners: [{family: local, kind: harness}]}\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	old, err := os.Getwd()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chdir(tree); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chdir(old) })
+	config.ResetCache()
+	t.Cleanup(config.ResetCache)
+	config.SetIsolationTrackedChecker(func(root, path string) (bool, error) {
+		want, err := filepath.EvalSymlinks(main)
+		got, rootErr := filepath.EvalSymlinks(root)
+		if err != nil || rootErr != nil || got != want {
+			t.Errorf("isolation check root = %q, want main %q: %v", root, want, err)
+		}
+		return false, nil
+	})
+	t.Cleanup(func() { config.SetIsolationTrackedChecker(nil) })
+	cfg, err := config.Load(main)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.Models["authoring"] != "local-model" {
+		t.Errorf("local model lost: %v", cfg.Models)
+	}
+	if _, ok := cfg.RunnerFor("local"); !ok {
+		t.Error("local runner lost")
+	}
+}

@@ -367,7 +367,7 @@ type cachedConfig struct {
 
 var (
 	configCacheMu sync.Mutex
-	configCache             = map[string]cachedConfig{}
+	configCache             = map[[2]string]cachedConfig{}
 	warningWriter io.Writer = os.Stderr
 )
 
@@ -383,7 +383,8 @@ func SetRootResolver(resolve func(string) (string, string)) {
 var configRoots = func(root string) (string, string) { return root, root }
 
 // Load reads .mindspec/config.yaml from the selected workspace root.
-// Results are cached per resolved root path for the lifetime of the process so
+// Local overrides and repository checks use the main checkout root.
+// Results are cached per pair of resolved root paths for the lifetime of the process so
 // repeated calls within a single CLI invocation do not re-read or re-parse the
 // file. Callers must not mutate the returned *Config — it is shared across all
 // callers under the same root. Use ResetCache to invalidate (tests, future
@@ -392,18 +393,36 @@ var configRoots = func(root string) (string, string) { return root, root }
 // Returns DefaultConfig if the file does not exist.
 func Load(root string) (*Config, error) {
 	root, mainRoot := configRoots(root)
+	return load(root, mainRoot)
+}
+
+// LoadFromRoot reads config from root without the cwd redirect.
+// Use it when checks and fixes target that root's config file.
+func LoadFromRoot(root string) (*Config, error) {
+	return load(root, root)
+}
+
+func load(root, mainRoot string) (*Config, error) {
 	key, absErr := filepath.Abs(root)
 	if absErr != nil {
 		// Fall back to uncached load if Abs fails — we cannot safely key the cache.
-		return loadUncached(root)
+		return loadUncached(root, mainRoot)
 	}
 
 	if resolved, err := filepath.EvalSymlinks(key); err == nil {
 		key = resolved
 	}
+	mainKey, err := filepath.Abs(mainRoot)
+	if err != nil {
+		return loadUncached(root, mainRoot)
+	}
+	if resolved, err := filepath.EvalSymlinks(mainKey); err == nil {
+		mainKey = resolved
+	}
+	cacheKey := [2]string{key, mainKey}
 	configCacheMu.Lock()
 	defer configCacheMu.Unlock()
-	if entry, ok := configCache[key]; ok {
+	if entry, ok := configCache[cacheKey]; ok {
 		return entry.cfg, entry.err
 	}
 
@@ -416,9 +435,9 @@ func Load(root string) (*Config, error) {
 			fmt.Fprintf(os.Stderr, "warning: config files differ; using %s instead of %s\n", termsafe.Escape(localPath), termsafe.Escape(mainPath))
 		}
 	}
-	cfg, loadErr := loadUncached(root)
+	cfg, loadErr := loadUncached(root, mainRoot)
 
-	configCache[key] = cachedConfig{cfg: cfg, err: loadErr}
+	configCache[cacheKey] = cachedConfig{cfg: cfg, err: loadErr}
 
 	return cfg, loadErr
 }
@@ -429,11 +448,11 @@ func Load(root string) (*Config, error) {
 func ResetCache() {
 	configCacheMu.Lock()
 	defer configCacheMu.Unlock()
-	configCache = map[string]cachedConfig{}
+	configCache = map[[2]string]cachedConfig{}
 }
 
 // loadUncached is the actual reader/parser. Not cached; prefer Load.
-func loadUncached(root string) (*Config, error) {
+func loadUncached(root, mainRoot string) (*Config, error) {
 	path := filepath.Join(root, ".mindspec", "config.yaml")
 	data, err := os.ReadFile(path)
 	if err != nil {
@@ -462,7 +481,7 @@ func loadUncached(root string) (*Config, error) {
 	if cfg.Enforcement.PanelPresence != "warn" && cfg.Enforcement.PanelPresence != "enforce" {
 		return nil, termsafe.NewFailure("enforcement.panel_presence must be warn or enforce", "set enforcement.panel_presence to warn or enforce")
 	}
-	if err := loadPanelLayers(root, data, cfg); err != nil {
+	if err := loadPanelLayers(mainRoot, data, cfg); err != nil {
 		return nil, err
 	}
 
@@ -518,7 +537,7 @@ func loadUncached(root string) (*Config, error) {
 		return nil, err
 	}
 	if isolationTracked != nil {
-		tracked, err := isolationTracked(root, cfg.Panel.IsolationRoot)
+		tracked, err := isolationTracked(mainRoot, cfg.Panel.IsolationRoot)
 		if err != nil {
 			return nil, termsafe.NewWrappedFailure(err, fmt.Sprintf("checking panel.isolation_root: %v", err), "check the repository index")
 		}
