@@ -38,10 +38,15 @@ func commandWithTimeout(t testing.TB, root string, limit time.Duration, combined
 }
 func commandIn(t testing.TB, root, dir string, limit time.Duration, combined bool, name string, args ...string) ([]byte, error) {
 	t.Helper()
+	return commandInputIn(t, root, dir, limit, combined, "", name, args...)
+}
+func commandInputIn(t testing.TB, root, dir string, limit time.Duration, combined bool, input, name string, args ...string) ([]byte, error) {
+	t.Helper()
 	ctx, cancel := commandContext(t, limit)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, name, args...)
 	cmd.Dir = dir
+	cmd.Stdin = strings.NewReader(input)
 	for _, e := range os.Environ() {
 		key, _, _ := strings.Cut(e, "=")
 		if key != "HOME" && !strings.HasPrefix(key, "XDG_") && !strings.HasPrefix(key, "BEADS_") && !strings.HasPrefix(key, "BD_") && !strings.HasPrefix(key, "DOLT_") && !strings.HasPrefix(key, "GIT_") && !strings.HasPrefix(key, "OTEL_") && key != "CLAUDE_CODE_ENABLE_TELEMETRY" {
@@ -198,4 +203,9 @@ func (f *Fixture) BinaryCommand(name string, args ...string) ([]byte, error) {
 // BinaryCommandIn retains the store and home while selecting a live worktree.
 func (f *Fixture) BinaryCommandIn(dir, name string, args ...string) ([]byte, error) {
 	return commandIn(f.t, f.Root, dir, 0, true, name, args...)
+}
+
+// BinaryCommandInputIn sends a credential on stdin with the fixture's isolated environment.
+func (f *Fixture) BinaryCommandInputIn(dir, input, name string, args ...string) ([]byte, error) {
+	return commandInputIn(f.t, f.Root, dir, 0, true, input, name, args...)
 }

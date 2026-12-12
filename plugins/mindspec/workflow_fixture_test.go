@@ -10,6 +10,7 @@ import (
 	"testing"
 
 	"github.com/mrmaxsteel/mindspec/internal/panel"
+	"github.com/mrmaxsteel/mindspec/internal/panel/paneltest"
 )
 
 func workflowGit(t *testing.T, root, input string, args ...string) string {
@@ -75,7 +76,7 @@ func runWorkflowFixture(t *testing.T, silent, quota bool, source, wantFailure st
 		t.Fatal(err)
 	}
 	raw, _ := json.Marshal(map[string]interface{}{"schema": 2, "slot": "R2", "round": 1, "reviewed_sha": sha, "status": "final", "verdict": "APPROVE", "model": "m", "rationale": "fixture", "concrete_changes_required": []interface{}{}, "commands_run": []interface{}{}})
-	if _, e := panel.Submit(panel.SubmitTarget{Dir: dir, Panel: "p", Slot: "R2", Round: 1}, raw, func(panel.Panel, panel.RosterSlot) (panel.SubmitResolution, error) {
+	if _, e := panel.Submit(panel.SubmitTarget{Dir: dir, Panel: "p", Slot: "R2", Round: 1, Token: paneltest.Dispatch(t, dir, "R2", "", 0)}, raw, func(panel.Panel, panel.RosterSlot) (panel.SubmitResolution, error) {
 		return panel.SubmitResolution{Family: "harness", Model: "m", RunnerKind: "harness", RunnerSource: "default"}, nil
 	}); e != nil {
 		t.Fatal(e)

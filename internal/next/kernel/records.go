@@ -72,12 +72,14 @@ type Policy struct {
 var DefaultPolicy = Policy{RoundLimit: 5, LeaseTTL: "2h", Rules: "kernel-1"}
 
 type LeaseRecord struct {
-	Generation int        `json:"generation"`
-	Expires    time.Time  `json:"expires"`
-	TokenHash  string     `json:"token_hash"`
-	ClaimBase  string     `json:"claim_base"`
-	Ended      string     `json:"ended,omitempty"`
-	PausedAt   *time.Time `json:"paused_at,omitempty"`
+	Generation       int        `json:"generation"`
+	SubmissionSHA256 string     `json:"submission_sha256,omitempty"`
+	ToolBinding      string     `json:"tool_binding,omitempty"`
+	Expires          time.Time  `json:"expires"`
+	TokenHash        string     `json:"token_hash"`
+	ClaimBase        string     `json:"claim_base"`
+	Ended            string     `json:"ended,omitempty"`
+	PausedAt         *time.Time `json:"paused_at,omitempty"`
 }
 type GateRound struct {
 	Round     int               `json:"round"`

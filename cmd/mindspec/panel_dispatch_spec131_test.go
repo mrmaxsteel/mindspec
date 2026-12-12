@@ -44,7 +44,7 @@ func newDispatchFixture(t *testing.T) slotFixture {
 	v.Slot, v.Model, v.ReviewedSHA = "R2", reg.Panel.Roster[1].Model, reg.Panel.ReviewedHeadSHA
 	file := filepath.Join(root, "other-slot.json")
 	slotWrite(t, file, string(paneltest.Bytes(t, v)))
-	if out, err := runPanelCmd("submit", "p", "--slot", "R2", "--round", "1", "--file", file); err != nil {
+	if out, err := s135RunInput(t, panelSubmitCmd, paneltest.Dispatch(t, reg.Dir, "R2", "", 0)+"\n", "p", "--slot", "R2", "--round", "1", "--token", "-", "--file", file); err != nil {
 		t.Fatalf("other slot submit: %v %s", err, out)
 	}
 	resetV2Flags(t)
@@ -63,7 +63,7 @@ func dispatchVerdictFile(t *testing.T, f slotFixture, attempt int) string {
 func dispatchSubmit(t *testing.T, file string) (string, error) {
 	t.Helper()
 	resetV2Flags(t)
-	return runPanelCmd("submit", "--file", file)
+	return s135RunInput(t, panelSubmitCmd, dispatchedToken(t, file)+"\n", "--token", "-", "--file", file)
 }
 func dispatchVerify(t *testing.T, f slotFixture, want string) {
 	t.Helper()
@@ -177,7 +177,7 @@ func TestPanelDispatch_StaleFileRefused(t *testing.T) {
 	}
 	dispatchVerify(t, f, "final")
 	records, err := panel.LatestSubmissions(f.dir, 1)
-	if err != nil || records["R1"].Seq != 1 {
+	if err != nil || records["R1"].Seq != 2 {
 		t.Fatalf("same-bytes replacement added a verdict: %+v %v", records, err)
 	}
 	assertDispatchRecords(t, f, []string{"dispatched", "submitted", "dispatched", "submitted"})

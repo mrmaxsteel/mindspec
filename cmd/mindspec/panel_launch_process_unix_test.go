@@ -350,7 +350,7 @@ func TestPanelLaunch_LiveVerification(t *testing.T) {
 	v := f.v
 	v.Slot = "R2"
 	v.Rationale = "second"
-	if _, e := panel.Submit(panel.SubmitTarget{Dir: f.dir, Panel: "run", Slot: "R2", Round: 1}, paneltest.Bytes(t, v), paneltest.Resolve); e != nil {
+	if _, e := panel.Submit(panel.SubmitTarget{Dir: f.dir, Panel: "run", Slot: "R2", Round: 1, Token: paneltest.Dispatch(t, f.dir, "R2", "", 0)}, paneltest.Bytes(t, v), paneltest.Resolve); e != nil {
 		t.Fatal(e)
 	}
 	f.stopLauncher(t, cmd)

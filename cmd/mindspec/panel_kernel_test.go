@@ -107,7 +107,7 @@ func kernelPanelAuthorise(f *kerneltest.Fixture, gate, head string, n, size int)
 	f.Must(err)
 	file, err := f.RecordFile([]byte(data))
 	f.Must(err)
-	_, err = kernel.Submit(f.State(), kernel.SubmitOptions{Step: round.Lens, Lease: claimed.Token, Record: file})
+	_, err = kernel.Submit(f.State(), kernel.SubmitOptions{Step: round.Lens, Token: claimed.SubmissionToken, Record: file})
 	f.Must(err)
 }
 
@@ -158,7 +158,7 @@ func kernelPanelDraftLens(t *testing.T, f *kerneltest.Fixture, gate string) {
 	f.Must(err)
 	file, err := f.RecordFile(data)
 	f.Must(err)
-	_, err = kernel.Submit(f.State(), kernel.SubmitOptions{Step: round.Lens, Lease: claimed.Token, Record: file})
+	_, err = kernel.Submit(f.State(), kernel.SubmitOptions{Step: round.Lens, Token: claimed.SubmissionToken, Record: file})
 	f.Must(err)
 }
 func kernelPanelRun(t *testing.T, cmd *cobra.Command, args ...string) (string, error) {
@@ -175,6 +175,14 @@ func kernelPanelRun(t *testing.T, cmd *cobra.Command, args ...string) (string, e
 	}
 	reset()
 	defer reset()
+	args = append([]string(nil), args...)
+	for i := 0; i+1 < len(args); i++ {
+		if args[i] == "--token" && args[i+1] != "-" {
+			cmd.SetIn(strings.NewReader(args[i+1] + "\n"))
+			defer cmd.SetIn(nil)
+			args[i+1] = "-"
+		}
+	}
 	var out bytes.Buffer
 	cmd.SetOut(&out)
 	cmd.SetErr(&out)
@@ -566,7 +574,7 @@ func kernelPanelVerdict(t *testing.T, f *kerneltest.Fixture, gate, head, slug, s
 	data := paneltest.Bytes(t, v)
 	name := filepath.Join(dir, fmt.Sprintf("%s-round-%d.json", slot, n))
 	f.Must(os.WriteFile(name, data, 0644))
-	_, e := panel.Submit(panel.SubmitTarget{Dir: dir, Spec: f.SpecID, Panel: slug, Slot: slot, Round: n}, data, func(panel.Panel, panel.RosterSlot) (panel.SubmitResolution, error) {
+	_, e := panel.Submit(panel.SubmitTarget{Token: paneltest.Dispatch(t, dir, slot, "", 0), Dir: dir, Spec: f.SpecID, Panel: slug, Slot: slot, Round: n}, data, func(panel.Panel, panel.RosterSlot) (panel.SubmitResolution, error) {
 		return panel.SubmitResolution{Family: "harness", Model: "test-model", RunnerKind: "harness", RunnerSource: "default"}, nil
 	})
 	f.Must(e)
@@ -730,7 +738,11 @@ func TestS134PanelSubmit_StdinNamesPromptCommand(t *testing.T) {
 	args := []string{"1", "--spec", f.SpecID, "--slot", "R1", "--round", "1", "--file", "-"}
 	for _, extra := range [][]string{nil, {"--lease", lease.Token}} {
 		out, e = kernelPanelRun(t, panelSubmitCmd, append(append([]string{}, args...), extra...)...)
-		kernelPanelLastRecovery(t, out, e, want)
+		expected := want
+		if len(extra) > 0 {
+			expected = "recovery: " + kernel.SubmissionRecovery(f.State(), id)
+		}
+		kernelPanelLastRecovery(t, out, e, expected)
 		if r := kernelPanelRecord(t, f, id); r.Status == "closed" {
 			t.Fatal("stdin submit closed the slot")
 		}
@@ -751,13 +763,18 @@ func TestS134PanelSubmit_StdinNamesPromptCommand(t *testing.T) {
 
 func TestS134PanelSubmit_LeaseReceiptAndForeignSnapshot(t *testing.T) {
 	f, gate, head := kernelPanelFixture(t)
+	rebindWrite(t, f.Root, ".gitignore", ".mindspec/phase.lock\n.mindspec-scratch/\n")
+	f.Must(os.MkdirAll(filepath.Join(f.Root, ".mindspec-scratch"), 0700))
+	oldCheckout := checkoutReadMetadataFn
+	checkoutReadMetadataFn = func(string) (map[string]interface{}, error) { return map[string]interface{}{}, nil }
+	t.Cleanup(func() { checkoutReadMetadataFn = oldCheckout })
 	kernelPanelAuthorise(f, gate, head, 1, 2)
 	foreign := kernelPanelForeign(t, f)
 	out, e := kernelPanelCreate(t, f, "1")
 	kernelPanelRequire(t, out, e)
 	kernelPanelCheckForeign(t, f, foreign)
 	id := gate + ".r1.R1"
-	lease, e := kernel.Lease(f.State(), kernel.LeaseOptions{Step: id}, kernel.LeaseDeps{})
+	_, e = kernel.Lease(f.State(), kernel.LeaseOptions{Step: id}, kernel.LeaseDeps{})
 	f.Must(e)
 	v := paneltest.Verdict("APPROVE")
 	v.Slot = "R1"
@@ -769,10 +786,16 @@ func TestS134PanelSubmit_LeaseReceiptAndForeignSnapshot(t *testing.T) {
 	foreign = kernelPanelProtect(t, f)
 	args := []string{"1", "--spec", f.SpecID, "--slot", "R1", "--round", "1", "--file", file}
 	out, e = kernelPanelRun(t, panelSubmitCmd, args...)
-	want := "recovery: mindspec panel submit '1' --file " + shellQuoteTarget(file) + " --slot 'R1' --round 1 --spec " + shellQuoteTarget(f.SpecID) + " --lease <token> (the token that mindspec lease " + shellQuoteTarget(id) + " printed)"
-	argv := kernelPanelLastRecovery(t, out, e, want)
+	want := "recovery: " + kernel.SubmissionRecovery(f.State(), id)
+	kernelPanelLastRecovery(t, out, e, want)
 	kernelPanelAssertUnpublished(t, f, id, filepath.Dir(file))
-	out, e = kernelPanelRunPrinted(t, argv, lease.Token)
+	dispatch, e := kernelPanelRun(t, panelCheckoutCmd, "1", "--spec", f.SpecID, "--slot", "R1", "--dispatch")
+	kernelPanelRequire(t, dispatch, e)
+	lines := strings.Split(strings.TrimSpace(dispatch), "\n")
+	if len(lines) != 2 {
+		t.Fatal("dispatch did not print token")
+	}
+	out, e = s135RunInput(t, panelSubmitCmd, lines[1]+"\n", append(args, "--token", "-")...)
 	kernelPanelRequire(t, out, e)
 	r := kernelPanelRecord(t, f, id)
 	receipt, ok, e := kernel.Decode[kernel.Receipt](r.Metadata, kernel.KeyClose)

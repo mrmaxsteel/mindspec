@@ -6,7 +6,7 @@ import (
 )
 
 func TestCoverageManifestUsesSubmittedModel(t *testing.T) {
-	target, data, _ := submitFixture(t)
+	target, data, _ := authorisedSubmitFixture(t)
 	var v VerdictV2
 	if err := json.Unmarshal(data, &v); err != nil {
 		t.Fatal(err)

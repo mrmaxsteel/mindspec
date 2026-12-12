@@ -1,6 +1,7 @@
 package kernel
 
 import (
+	"bytes"
 	"fmt"
 	"io"
 	"os"
@@ -327,7 +328,11 @@ func slotLineage(s State, root string) []Record {
 // file with no record counts as before; one that differs from its record,
 // or whose record fails its receipt hash, does not count.
 func TallyPanel(s State, p panel.Registration) (*panel.Result, error) {
-	return panel.TallyRecords(p.Dir, SlotRecords(s, p))
+	records := SlotRecords(s, p)
+	if view := preparedPanelView(s, p); view != nil {
+		return panel.TallyPrepared(p.Dir, records, view)
+	}
+	return panel.TallyRecords(p.Dir, records)
 }
 
 // PanelRecords returns the stored slot verdicts of the panel directory dir.
@@ -360,4 +365,19 @@ func PanelTally(s *State, dir string) (*panel.Result, error) {
 // same records as PanelTally.
 func PanelFindingVerdict(s *State, dir, slot string, round int) (panel.FindingVerdict, error) {
 	return panel.ReadSubmittedFindingVerdictRecords(dir, slot, round, PanelRecords(s, dir))
+}
+
+func preparedPanelView(s State, p panel.Registration) *panel.PreparedSubmission {
+	if s.Store == nil || s.Store.submitView == nil {
+		return nil
+	}
+	view := s.Store.submitView
+	if !samePanelDirectory(view.Dir, p.Dir) {
+		return nil
+	}
+	name := fmt.Sprintf("%s-round-%d.json", view.Slot, view.Round)
+	if !bytes.Equal(SlotRecords(s, p)[name], view.Data) {
+		return nil
+	}
+	return view
 }

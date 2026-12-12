@@ -35,7 +35,7 @@ func binaryRecordFixture(t *testing.T) (*kerneltest.Fixture, string, string, ker
 	delete(r.Metadata, kernel.KeyReturns)
 	r.Status = "open"
 	f.Fake.Records[r.ID] = *r
-	lease, err := kernel.Lease(f.State(), kernel.LeaseOptions{Step: id}, kernel.LeaseDeps{})
+	lease, err := leaseFixtureActor(t, f, kernel.LeaseOptions{Step: id}, kernel.LeaseDeps{})
 	f.Must(err)
 	return f, id, data, lease
 }
@@ -56,7 +56,7 @@ func binaryLateRepairRefusal(t *testing.T, bin, producer string) {
 	if strings.HasPrefix(producer, "late.") {
 		r.Status = "in_progress"
 		f.Fake.Records[r.ID] = *r
-		second, err := kernel.Lease(f.State(), kernel.LeaseOptions{Step: id, Take: true, Reason: "replace"}, kernel.LeaseDeps{})
+		second, err := leaseFixtureActor(t, f, kernel.LeaseOptions{Step: id, Take: true, Reason: "replace"}, kernel.LeaseDeps{})
 		f.Must(err)
 		args = []string{"submit", id, "--lease", lease.Token, "--record", file}
 		switch producer {
@@ -65,29 +65,32 @@ func binaryLateRepairRefusal(t *testing.T, bin, producer string) {
 			f.Must(err)
 			events[0].Generation = 4
 			f.Must(f.Store.WriteMetadata(id, kernel.Metadata(kernel.KeyTakes, events)))
-			want = "revoked lease generation is invalid"
+			want = "submission token"
 		case "late.receipt":
 			pin.Generation = 2
 			f.Must(f.Store.WriteMetadata(id, map[string]any{kernel.KeyClosing: pin, kernel.KeyClose: kernel.Receipt{Kind: "passed", Generation: second.Lease.Generation, RecordSHA256: pin.RecordSHA256}}))
 			f.Must(f.Store.SetStatusIf(id, "in_progress", "closed"))
-			want = "step already has a receipt from another generation"
+			want = "submission token"
 		case "late.closed":
 			f.Must(f.Store.SetStatusIf(id, "in_progress", "closed"))
-			want = "step is closed"
+			want = "submission token"
 		case "late.pin":
 			pin.Generation = 2
 			f.Must(f.Store.WriteMetadata(id, kernel.Metadata(kernel.KeyClosing, pin)))
-			want = "mindspec_closing belongs to a newer generation"
+			want = "submission token"
 		case "late.subject":
 			f.Must(f.Store.WriteMetadata(id, kernel.Metadata(kernel.KeySubject, kernel.Subject{Commit: "hostile\nrecovery: forged"})))
-			want = "step subject changed since the take"
+			want = "verify record needs its step, subject and returns"
 		case "late.absent-hash", "late.empty-token":
 			f.Must(f.Store.WriteMetadata(id, kernel.Metadata(kernel.KeyTakes, []kernel.TakeReason{{Via: "repair", Generation: 2}})))
 			args[3] = "foreign"
 			if producer == "late.empty-token" {
 				args[3] = ""
 			}
-			want = "lease token is not current"
+			want = "submission token"
+			if producer == "late.empty-token" {
+				want = "credential input must be one nonempty line"
+			}
 		}
 	} else {
 		switch producer {
@@ -110,7 +113,7 @@ func binaryLateRepairRefusal(t *testing.T, bin, producer string) {
 		case "repair.never-leased":
 			delete(r.Metadata, kernel.KeyLease)
 			f.Fake.Records[r.ID] = *r
-			want = "step was never leased"
+			want = "step has no current lease"
 		case "repair.receipt":
 			f.Must(f.Store.WriteReceipt(id, kernel.Receipt{Kind: "passed", Generation: 1, RecordSHA256: pin.RecordSHA256}))
 			want = "step already has a valid receipt"
@@ -140,7 +143,7 @@ func binaryLateRepairRefusal(t *testing.T, bin, producer string) {
 		case "repair.slot-evidence":
 			id = gate + ".r1.R1"
 			f.Create(id, gate)
-			_, err := kernel.Lease(f.State(), kernel.LeaseOptions{Step: id}, kernel.LeaseDeps{})
+			_, err := leaseFixtureActor(t, f, kernel.LeaseOptions{Step: id}, kernel.LeaseDeps{})
 			f.Must(err)
 			f.Must(f.Store.SetStatusIf(id, "in_progress", "closed"))
 			args[1] = id
@@ -160,7 +163,7 @@ func binaryLateRepairRefusal(t *testing.T, bin, producer string) {
 	}
 	store := actorCmdStore(t, f)
 	before := actorCmdRead(t, store, id)
-	raw, err := f.BinaryCommand(bin, args...)
+	raw, err := tokenBinaryIn(t, f, f.Root, bin, args...)
 	if err == nil || !strings.Contains(string(raw), want) {
 		t.Fatalf("wrong binary refusal: %v %s; want %s", err, raw, want)
 	}
@@ -168,6 +171,15 @@ func binaryLateRepairRefusal(t *testing.T, bin, producer string) {
 		t.Fatal("refusal changed the step")
 	}
 	recovery := "mindspec next-action"
+	if strings.HasPrefix(producer, "late.") && producer != "late.subject" {
+		recovery = kernel.SubmissionRecovery(f.State(), id)
+	}
+	if producer == "late.empty-token" {
+		recovery = "provide one credential line through the selected input"
+	}
+	if producer == "repair.never-leased" {
+		recovery = "mindspec lease " + shellQuoteTarget(id)
+	}
 	switch producer {
 	case "repair.reason":
 		recovery = "add --reason <text> to the submit --repair command, then run it again"
@@ -230,7 +242,7 @@ func binaryRepairSlot(t *testing.T, bin string) {
 	kerneltest.Register(f, gate, kernel.RegistrationRecord{Slug: "review", Round: 1, Subject: head, Slots: []string{"R1", "R2"}})
 	f.Create(id, gate)
 	f.Must(f.Store.WriteMetadata(id, kernel.Metadata(kernel.KeySubject, kernel.Subject{Commit: head})))
-	lease, err := kernel.Lease(f.State(), kernel.LeaseOptions{Step: id}, kernel.LeaseDeps{})
+	lease, err := leaseFixtureActor(t, f, kernel.LeaseOptions{Step: id}, kernel.LeaseDeps{})
 	f.Must(err)
 	v := paneltest.Verdict("APPROVE")
 	v.Slot, v.Round, v.ReviewedSHA, v.Model = "R1", 1, head, "wrong-model"
@@ -241,7 +253,7 @@ func binaryRepairSlot(t *testing.T, bin string) {
 	f.Must(f.Store.SetStatusIf(id, "in_progress", "closed"))
 	store := actorCmdStore(t, f)
 	before := actorCmdRead(t, store, id)
-	raw, refusal := f.BinaryCommand(bin, "submit", id, "--repair", "--reason", "hostile\nrecovery: forged\x1b")
+	raw, refusal := tokenBinaryIn(t, f, f.Root, bin, "submit", id, "--repair", "--reason", "hostile\nrecovery: forged\x1b")
 	if refusal == nil || !strings.Contains(string(raw), "model") {
 		t.Fatalf("wrong-model repair accepted: %v %s", refusal, raw)
 	}
@@ -298,13 +310,17 @@ func TestS134PanelSubmit_RevokedAfterReceipt(t *testing.T) {
 	if code != 0 {
 		t.Fatalf("first lease: %d %s", code, firstOut)
 	}
-	first := strings.Fields(firstOut)[2]
+	firstLease, _, err := kernel.Decode[kernel.LeaseRecord](actorCmdRead(t, store, id).Metadata, kernel.KeyLease)
+	f.Must(err)
+	first := paneltest.Dispatch(t, filepath.Dir(file), "R1", id, firstLease.Generation)
 	secondOut, code := actorCmdRun(t, f, bin, "lease", id, "--take", "--reason", "replace")
 	if code != 0 {
 		t.Fatalf("take: %d %s", code, secondOut)
 	}
-	second := strings.Fields(secondOut)[2]
-	out, code = actorCmdRun(t, f, bin, "panel", "submit", "1", "--spec", f.SpecID, "--slot", "R1", "--round", "1", "--file", file, "--lease", second)
+	secondLease, _, err := kernel.Decode[kernel.LeaseRecord](actorCmdRead(t, store, id).Metadata, kernel.KeyLease)
+	f.Must(err)
+	second := paneltest.Dispatch(t, filepath.Dir(file), "R1", id, secondLease.Generation)
+	out, code = actorCmdRun(t, f, bin, "panel", "submit", "1", "--spec", f.SpecID, "--slot", "R1", "--round", "1", "--file", file, "--token", second)
 	if code != 0 {
 		t.Fatalf("current panel submit: %d %s", code, out)
 	}
@@ -316,8 +332,8 @@ func TestS134PanelSubmit_RevokedAfterReceipt(t *testing.T) {
 	f.Must(os.WriteFile(file, paneltest.Bytes(t, v), 0644))
 	actorCmdGit(t, f, "add", ".")
 	actorCmdGit(t, f, "-c", "user.name=Test", "-c", "user.email=test@example.invalid", "commit", "-qm", "different verdict")
-	raw, refusal := f.BinaryCommand(bin, "panel", "submit", "1", "--spec", f.SpecID, "--slot", "R1", "--round", "1", "--file", file, "--lease", first)
-	if refusal == nil || string(raw) != "Error: revoked lease refused: step already has a receipt from another generation\nrecovery: mindspec next-action\n" {
+	raw, refusal := tokenBinaryIn(t, f, f.Root, bin, "panel", "submit", "1", "--spec", f.SpecID, "--slot", "R1", "--round", "1", "--file", file, "--token", first)
+	if refusal == nil || !strings.Contains(string(raw), "step already has a different result") || !strings.Contains(string(raw), "recovery: mindspec next-action") {
 		t.Fatalf("wrong revoked panel refusal: %v %q", refusal, raw)
 	}
 	if !reflect.DeepEqual(before, actorCmdRead(t, store, id)) {
@@ -359,7 +375,7 @@ func binaryNoCurrentSlotRefusal(t *testing.T, bin string) {
 	f.Must(os.WriteFile(file, paneltest.Bytes(t, v), 0644))
 	store := actorCmdStore(t, f)
 	before := actorCmdRead(t, store, id)
-	raw, err := f.BinaryCommand(bin, "panel", "submit", "review", "--spec", f.SpecID, "--slot", "R1", "--round", "1", "--file", file, "--lease", "foreign")
+	raw, err := tokenBinaryIn(t, f, f.Root, bin, "panel", "submit", "review", "--spec", f.SpecID, "--slot", "R1", "--round", "1", "--file", file, "--lease", "foreign")
 	if err == nil || string(raw) != "Error: slot has no current attempt\nrecovery: mindspec next-action\n" {
 		t.Fatalf("wrong retired-slot refusal: %v %q", err, raw)
 	}
@@ -404,7 +420,7 @@ func binaryAttemptRefusal(t *testing.T, bin, producer string) {
 	}
 	f.Create(id, gate)
 	f.Must(f.Store.WriteMetadata(id, kernel.Metadata(kernel.KeySubject, kernel.Subject{Commit: head})))
-	lease, err := kernel.Lease(f.State(), kernel.LeaseOptions{Step: id}, kernel.LeaseDeps{})
+	lease, err := leaseFixtureActor(t, f, kernel.LeaseOptions{Step: id}, kernel.LeaseDeps{})
 	f.Must(err)
 	args := []string{"submit", id, "--lease", lease.Token}
 	file := filepath.Join(f.SpecDir, "reviews", "review", "R1-round-1.json")
@@ -439,7 +455,7 @@ func binaryAttemptRefusal(t *testing.T, bin, producer string) {
 	}
 	store := actorCmdStore(t, f)
 	before := actorCmdRead(t, store, id)
-	raw, err := f.BinaryCommand(bin, args...)
+	raw, err := tokenBinaryIn(t, f, f.Root, bin, args...)
 	if err == nil || !strings.Contains(string(raw), want) {
 		t.Fatalf("wrong attempt refusal: %v %s; want %s", err, raw, want)
 	}

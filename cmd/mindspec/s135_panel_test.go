@@ -152,11 +152,12 @@ func TestS135SubmitStoredGrowth(t *testing.T) {
 			dir := filepath.Join(f.SpecDir, "reviews", "1")
 			file := filepath.Join(dir, "incoming.json")
 			f.Must(os.WriteFile(file, raw, 0600))
-			target := panel.SubmitTarget{Dir: dir, Slot: "R1", Round: 1}
+			target := panel.SubmitTarget{Dir: dir, Slot: "R1", Round: 1, Token: paneltest.Dispatch(t, dir, "R1", id, lease.Lease.Generation)}
 			old := v
 			old.Rationale += "old publication"
 			_, err = panel.Submit(target, paneltest.Bytes(t, old), paneltest.Resolve)
 			f.Must(err)
+			target.Token = paneltest.Dispatch(t, dir, "R1", id, lease.Lease.Generation)
 			target.AfterAppend = func() error { return errors.New("injected append failure") }
 			_, err = panel.Submit(target, raw, paneltest.Resolve)
 			if err == nil || !strings.Contains(err.Error(), "injected append failure") {
@@ -169,9 +170,9 @@ func TestS135SubmitStoredGrowth(t *testing.T) {
 				old := submitCommandStateFn
 				submitCommandStateFn = func(_, _ string) (kernel.State, error) { return f.State(), nil }
 				t.Cleanup(func() { submitCommandStateFn = old })
-				out, err = kernelPanelRun(t, submitCmd, id, "--artifact", file, "--lease", lease.Token)
+				out, err = s135RunInput(t, submitCmd, target.Token+"\n", id, "--artifact", file, "--token", "-")
 			} else {
-				out, err = kernelPanelRun(t, panelSubmitCmd, "1", "--spec", f.SpecID, "--slot", "R1", "--round", "1", "--file", file, "--lease", lease.Token)
+				out, err = s135RunInput(t, panelSubmitCmd, target.Token+"\n", "1", "--spec", f.SpecID, "--slot", "R1", "--round", "1", "--file", file, "--token", "-")
 			}
 			kernelPanelRequire(t, out, err)
 			row := f.State().Records[id]

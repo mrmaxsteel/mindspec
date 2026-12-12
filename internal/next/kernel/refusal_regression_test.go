@@ -38,7 +38,7 @@ func TestS134Submit_DeferralRecovery(t *testing.T) {
 			f.Must(os.WriteFile(filepath.Join(dir, "bd"), []byte("#!/bin/sh\ncat <<'RECORD'\n"+string(body)+"\nRECORD\n"), 0700))
 			t.Setenv("PATH", dir+string(os.PathListSeparator)+os.Getenv("PATH"))
 			before := actorRecord(t, f, id)
-			_, err = kernel.Submit(f.State(), kernel.SubmitOptions{Step: id, Lease: lease.Token, Record: recordFile(t, string(raw))})
+			_, err = submitActor(t, f, kernel.SubmitOptions{Step: id, Token: lease.SubmissionToken, Record: recordFile(t, string(raw))})
 			var requirements *bead.DeferralRequirementsError
 			if !errors.As(err, &requirements) || !errors.Is(err, requirements) {
 				t.Fatalf("deferral cause lost: %v", err)
@@ -69,7 +69,7 @@ func TestS134Submit_OtherRecordProjectionBound(t *testing.T) {
 		return []kernel.Write{{Kind: "metadata", ID: other, Metadata: map[string]any{"more": strings.Repeat("x", 9<<20)}}}, nil
 	}))
 	before, otherBefore := actorRecord(t, f, id), actorRecord(t, f, other)
-	_, err := kernel.Submit(f.State(), kernel.SubmitOptions{Step: id, Lease: lease.Token, Record: recordFile(t, data)})
+	_, err := submitActor(t, f, kernel.SubmitOptions{Step: id, Token: lease.SubmissionToken, Record: recordFile(t, data)})
 	if err == nil || !strings.Contains(err.Error(), "metadata-too-large") || !strings.Contains(err.Error(), "step "+other) {
 		t.Fatalf("other-record oversized hook write not refused: %v", err)
 	}

@@ -65,7 +65,7 @@ func TestPanelCreateReviewerOverrides(t *testing.T) {
 				v.Slot = s.Slot
 				v.Model = s.Model
 				v.ReviewedSHA = res.Panel.ReviewedHeadSHA
-				target := panel.SubmitTarget{Dir: dir, Slot: s.Slot, Round: 1}
+				target := panel.SubmitTarget{Dir: dir, Slot: s.Slot, Round: 1, Token: paneltest.Dispatch(t, dir, s.Slot, "", 0)}
 				if s.Slot == "R1" {
 					wrong := v
 					wrong.Model = defaults[0].Model

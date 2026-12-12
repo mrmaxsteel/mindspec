@@ -69,7 +69,7 @@ func actorCmdRead(t *testing.T, path string, id string) kernel.Record {
 }
 func actorCmdRun(t *testing.T, f *kerneltest.Fixture, bin string, args ...string) (string, int) {
 	t.Helper()
-	out, err := f.BinaryCommand(bin, args...)
+	out, err := tokenBinaryIn(t, f, f.Root, bin, args...)
 	if err == nil {
 		return string(out), 0
 	}
@@ -153,7 +153,7 @@ func TestS134SubmitCmd_ImplementAndHalt(t *testing.T) {
 		commit := actorCmdGit(t, f, "rev-parse", "HEAD")
 		actorCmdGit(t, f, "update-ref", "refs/heads/bead/"+f.Items[0], commit)
 		store := actorCmdStore(t, f)
-		out, code := actorCmdRun(t, f, bin, "submit", id, "--lease", lease.Token, "--commit", commit)
+		out, code := actorCmdRun(t, f, bin, "submit", id, "--token", lease.SubmissionToken, "--commit", commit)
 		if code != 0 {
 			t.Fatalf("submit: %d %s", code, out)
 		}
@@ -165,7 +165,7 @@ func TestS134SubmitCmd_ImplementAndHalt(t *testing.T) {
 		}
 		before, err := os.ReadFile(store)
 		f.Must(err)
-		out, code = actorCmdRun(t, f, bin, "submit", id, "--lease", lease.Token, "--commit", commit)
+		out, code = actorCmdRun(t, f, bin, "submit", id, "--token", lease.SubmissionToken, "--commit", commit)
 		after, err := os.ReadFile(store)
 		f.Must(err)
 		if code != 0 || string(before) != string(after) {

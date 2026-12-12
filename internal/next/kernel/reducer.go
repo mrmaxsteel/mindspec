@@ -368,7 +368,7 @@ func implement(s State) (Changes, error) {
 			target = id
 		}
 		brief := []string{"mindspec", "next", target, "--emit-only"}
-		if t.Kind == "lens" || t.Kind == "verify" || t.Kind == "fix" || t.Kind == "change-judge" {
+		if t.Kind == "implement" || t.Kind == "lens" || t.Kind == "verify" || t.Kind == "fix" || t.Kind == "change-judge" {
 			brief = []string{"mindspec", "brief", id}
 		}
 		if t.Kind == "review-slot" {
@@ -386,7 +386,31 @@ func implement(s State) (Changes, error) {
 		if t.Kind == "implement" || t.Kind == "fix" {
 			flag, placeholder = "--commit", "<commit>"
 		}
-		c.Actions = append(c.Actions, Action{Step: id, Kind: t.Kind, Round: t.Round, Subject: Subject{Commit: sub}, Claim: []string{"mindspec", "lease", id}, Brief: brief, Submit: []string{"mindspec", "submit", id, "--lease", "<token>", flag, placeholder}})
+		c.Actions = append(c.Actions, Action{Step: id, Kind: t.Kind, Round: t.Round, Subject: Subject{Commit: sub}, Claim: []string{"mindspec", "lease", id}, Brief: brief, Submit: []string{"mindspec", "submit", id, "--token", "-", flag, placeholder}})
+		action := &c.Actions[len(c.Actions)-1]
+		lease, _, err = CurrentLease(s, r)
+		if err != nil {
+			return c, err
+		}
+		if lease.ToolBinding != "" {
+			action.Submit = nil
+		}
+		if t.Kind == "review-slot" {
+			registration, _, err := Decode[RegistrationRecord](s.Records[activeGate(s, t.Gate)].Metadata, KeyRegistration)
+			if err != nil {
+				return c, err
+			}
+			kind, err := slotRunnerKind(s, registration.Slug, fmt.Sprintf("R%d", t.Slot))
+			if err != nil {
+				return c, err
+			}
+			if kind == "process" {
+				action.Launch = []string{"mindspec", "panel", "launch", registration.Slug, fmt.Sprintf("R%d", t.Slot), "--spec", s.SpecID}
+				action.Brief, action.Submit = nil, nil
+			} else {
+				action.Launch = []string{"mindspec", "panel", "checkout", registration.Slug, "--slot", fmt.Sprintf("R%d", t.Slot), "--dispatch", "--spec", s.SpecID}
+			}
+		}
 	}
 	for _, r := range s.OpenDecisions() {
 		d, _, err := Decode[DecisionRecord](r.Metadata, KeyDecision)
@@ -510,7 +534,7 @@ func gatePassEvidence(s State, gate Record) (string, bool, error) {
 			continue
 		}
 		var result *panel.Result
-		if gate.Status == "closed" {
+		if gate.Status == "closed" && preparedPanelView(s, candidate) == nil {
 			matchingRound := false
 			for _, line := range s.Ledgers[dir] {
 				var event panel.RoundRecord

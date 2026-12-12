@@ -25,7 +25,17 @@ func attemptVerdict(t *testing.T, f *kerneltest.Fixture, slot, data string) stri
 	f.Must(err)
 	layout, err := panel.NewSlotLayout(f.Root, iso, f.SpecID, "panel", 1, slot)
 	f.Must(err)
-	file := filepath.Join(layout.Dir, "attempt-1", "verdict.json")
+	attempt := 1
+	if path, err := kernel.SlotVerdictPath(f.State(), f.Items[0]+".review.r1."+slot); err == nil {
+		events, err := panel.SlotAttempts(filepath.Dir(filepath.Join(f.Root, path)), 1)
+		f.Must(err)
+		for _, event := range events[slot] {
+			if event.Attempt > attempt {
+				attempt = event.Attempt
+			}
+		}
+	}
+	file := filepath.Join(layout.Dir, fmt.Sprintf("attempt-%d", attempt), "verdict.json")
 	f.Must(os.MkdirAll(filepath.Dir(file), 0755))
 	f.Must(os.WriteFile(file, []byte(data), 0644))
 	return file
@@ -48,6 +58,7 @@ func gitObjects(t *testing.T, f *kerneltest.Fixture) string {
 func slotRecordFixture(t *testing.T) (*kerneltest.Fixture, string, kernel.LeaseResult, string) {
 	t.Helper()
 	f, _, _ := actorFixture(t)
+	put(t, filepath.Join(f.Root, ".mindspec/config.yaml"), "panel:\n  reviewers:\n    - family: harness\n      model: test-model\n      count: 2\n")
 	gate := f.Items[0] + ".review"
 	id := gate + ".r1.R1"
 	subject := actorCommand(t, f, "rev-parse", "HEAD")
@@ -81,7 +92,7 @@ func TestS134Submit_SlotVerdictStoredAsRecord(t *testing.T) {
 	data := verdictBytes(subject, "R1")
 	file := attemptVerdict(t, f, "R1", data)
 	before := gitObjects(t, f)
-	if _, err := kernel.Submit(f.State(), kernel.SubmitOptions{Step: id, Lease: lease.Token, Artifact: file}); err != nil {
+	if _, err := submitActor(t, f, kernel.SubmitOptions{Step: id, Token: lease.SubmissionToken, Artifact: file}); err != nil {
 		t.Fatalf("the printed slot submit was refused: %v", err)
 	}
 	row := actorRecord(t, f, id)
@@ -112,7 +123,7 @@ func TestS134Submit_SlotReceiptBytesComeFromRecord(t *testing.T) {
 	f, id, lease, subject := slotRecordFixture(t)
 	data := verdictBytes(subject, "R1")
 	file := attemptVerdict(t, f, "R1", data)
-	if _, err := kernel.Submit(f.State(), kernel.SubmitOptions{Step: id, Lease: lease.Token, Artifact: file}); err != nil {
+	if _, err := submitActor(t, f, kernel.SubmitOptions{Step: id, Token: lease.SubmissionToken, Artifact: file}); err != nil {
 		t.Fatal(err)
 	}
 	f.Must(os.Remove(file))
@@ -137,7 +148,7 @@ func actorHashObject(t *testing.T, f *kerneltest.Fixture, data string) string {
 func TestS134Submit_SlotReceiptHashCheckedAgainstRecord(t *testing.T) {
 	f, id, lease, subject := slotRecordFixture(t)
 	data := verdictBytes(subject, "R1")
-	if _, err := kernel.Submit(f.State(), kernel.SubmitOptions{Step: id, Lease: lease.Token, Artifact: attemptVerdict(t, f, "R1", data)}); err != nil {
+	if _, err := submitActor(t, f, kernel.SubmitOptions{Step: id, Token: lease.SubmissionToken, Artifact: attemptVerdict(t, f, "R1", data)}); err != nil {
 		t.Fatal(err)
 	}
 	receipt := actorReceipt(t, f, id)
@@ -161,19 +172,19 @@ func TestS134Submit_SlotRecordRetryIsIdempotent(t *testing.T) {
 	f, id, lease, subject := slotRecordFixture(t)
 	data := verdictBytes(subject, "R1")
 	file := attemptVerdict(t, f, "R1", data)
-	if _, err := kernel.Submit(f.State(), kernel.SubmitOptions{Step: id, Lease: lease.Token, Artifact: file}); err != nil {
+	if _, err := submitActor(t, f, kernel.SubmitOptions{Step: id, Token: lease.SubmissionToken, Artifact: file}); err != nil {
 		t.Fatal(err)
 	}
 	first := actorReceipt(t, f, id)
 	before := kerneltest.Snapshot(t, f)
-	if _, err := kernel.Submit(f.State(), kernel.SubmitOptions{Step: id, Lease: lease.Token, Artifact: file}); err != nil {
+	if _, err := submitActor(t, f, kernel.SubmitOptions{Step: id, Token: lease.SubmissionToken, Artifact: file}); err != nil {
 		t.Fatalf("retry with the same bytes was refused: %v", err)
 	}
 	if after := kerneltest.Snapshot(t, f); after != before || !reflect.DeepEqual(actorReceipt(t, f, id), first) {
 		t.Fatal("retry with the same bytes changed the store")
 	}
 	file = attemptVerdict(t, f, "R1", strings.Replace(data, `"reviewed"`, `"reviewed again"`, 1))
-	_, err := kernel.Submit(f.State(), kernel.SubmitOptions{Step: id, Lease: lease.Token, Artifact: file})
+	_, err := submitActor(t, f, kernel.SubmitOptions{Step: id, Token: lease.SubmissionToken, Artifact: file})
 	assertSubmitRefusal(t, err, "step already has a different result", "mindspec next-action")
 }
 
@@ -189,7 +200,7 @@ func TestS134Submit_RefusedSlotVerdictWritesNothing(t *testing.T) {
 			case "draft":
 				file, want = attemptVerdict(t, f, "R1", strings.Replace(data, `"final"`, `"draft"`, 1)), "verdict"
 			case "wrong-reviewed-sha":
-				file, want = attemptVerdict(t, f, "R1", verdictBytes(strings.Repeat("0", 40), "R1")), "does not match the step"
+				file, want = attemptVerdict(t, f, "R1", verdictBytes(strings.Repeat("0", 40), "R1")), "differs from the current reviewed head"
 			case "other-slot-attempt":
 				file, want = attemptVerdict(t, f, "R2", data), "verdict must be the slot attempt verdict or a file in its registered panel directory"
 			case "outside-panel":
@@ -198,7 +209,7 @@ func TestS134Submit_RefusedSlotVerdictWritesNothing(t *testing.T) {
 				want = "verdict must be the slot attempt verdict or a file in its registered panel directory"
 			}
 			before, objects := kerneltest.Snapshot(t, f), gitObjects(t, f)
-			_, err := kernel.Submit(f.State(), kernel.SubmitOptions{Step: id, Lease: lease.Token, Artifact: file})
+			_, err := submitActor(t, f, kernel.SubmitOptions{Step: id, Token: lease.SubmissionToken, Artifact: file})
 			if err == nil || !strings.Contains(err.Error(), want) {
 				t.Fatalf("want refusal %q, got %v", want, err)
 			}
@@ -222,7 +233,7 @@ func TestS134Submit_SlotVerdictInRegisteredPanelDirectory(t *testing.T) {
 	f.Must(os.MkdirAll(filepath.Dir(file), 0755))
 	data := verdictBytes(subject, "R1")
 	f.Must(os.WriteFile(file, []byte(data), 0644))
-	if _, err := kernel.Submit(f.State(), kernel.SubmitOptions{Step: id, Lease: lease.Token, Artifact: file}); err != nil {
+	if _, err := submitActor(t, f, kernel.SubmitOptions{Step: id, Token: lease.SubmissionToken, Artifact: file}); err != nil {
 		t.Fatalf("registered verdict file was refused: %v", err)
 	}
 	if actorReceipt(t, f, id).RecordSHA256 != digestOf(data) {
@@ -237,7 +248,7 @@ func TestS134Submit_SlotVerdictSizeBound(t *testing.T) {
 	data := strings.Replace(verdictBytes(subject, "R1"), `"reviewed"`, `"`+strings.Repeat("x", panel.MaxVerdictBytes)+`"`, 1)
 	file := attemptVerdict(t, f, "R1", data)
 	before := kerneltest.Snapshot(t, f)
-	_, err := kernel.Submit(f.State(), kernel.SubmitOptions{Step: id, Lease: lease.Token, Artifact: file})
+	_, err := submitActor(t, f, kernel.SubmitOptions{Step: id, Token: lease.SubmissionToken, Artifact: file})
 	assertSubmitRefusal(t, err, fmt.Sprintf("verdict file is larger than %d bytes", panel.MaxVerdictBytes), fmt.Sprintf("make the verdict shorter than %d bytes (put long evidence in a file and name its path), then run the same submit command again", panel.MaxVerdictBytes))
 	if kerneltest.Snapshot(t, f) != before {
 		t.Fatal("an oversized verdict wrote state")
@@ -282,7 +293,10 @@ func failAfterSlotRecord(t *testing.T, f *kerneltest.Fixture, id string, lease k
 		}
 		return nil
 	}
-	_, err := kernel.Submit(f.State(), kernel.SubmitOptions{Step: id, Lease: lease.Token, Artifact: artifact})
+	if artifact == "verdict.json" {
+		artifact = attemptVerdict(t, f, "R1", readFixtureFile(t, filepath.Join(f.Root, artifact)))
+	}
+	_, err := submitActor(t, f, kernel.SubmitOptions{Step: id, Token: lease.SubmissionToken, Artifact: artifact})
 	f.Fake.Hook = nil
 	if err == nil || !strings.Contains(err.Error(), "killed after the record write") {
 		t.Fatalf("injected failure did not stop the submit: %v", err)
@@ -331,7 +345,7 @@ func TestS134Submit_SlotRepairUsesStoredRecord(t *testing.T) {
 				o.Artifact = attemptVerdict(t, f, "R1", strings.Replace(data, `"round":1`, `"round":2`, 1))
 			}
 			before := kerneltest.Snapshot(t, f)
-			_, err := kernel.Submit(f.State(), o)
+			_, err := submitActor(t, f, o)
 			switch name {
 			case "other-record":
 				assertSubmitRefusal(t, err, "repair --record differs from mindspec_record", "mindspec next-action")
@@ -342,7 +356,7 @@ func TestS134Submit_SlotRepairUsesStoredRecord(t *testing.T) {
 			case "no-record-record":
 				assertSubmitRefusal(t, err, "slot has no mindspec_record", "mindspec next-action")
 			case "no-record-wrong-round":
-				assertSubmitRefusal(t, err, "verdict slot, round or subject does not match the step", "mindspec next-action")
+				assertSubmitRefusal(t, err, "/round: differs from the target round", "correct the verdict and submit it again")
 			default:
 				if err != nil {
 					t.Fatalf("repair from the stored record was refused: %v", err)
@@ -399,18 +413,12 @@ func slotTally(t *testing.T, f *kerneltest.Fixture, slot string) string {
 func TestS134Submit_TallyReadsStoredSlotRecord(t *testing.T) {
 	f, id, lease, subject := slotRecordFixture(t)
 	data := verdictBytes(subject, "R1")
-	if _, err := kernel.Submit(f.State(), kernel.SubmitOptions{Step: id, Lease: lease.Token, Artifact: attemptVerdict(t, f, "R1", data)}); err != nil {
+	if _, err := submitActor(t, f, kernel.SubmitOptions{Step: id, Token: lease.SubmissionToken, Artifact: attemptVerdict(t, f, "R1", data)}); err != nil {
 		t.Fatal(err)
 	}
 	path, err := kernel.SlotVerdictPath(f.State(), id)
 	f.Must(err)
 	path = filepath.Join(f.Root, path)
-	// The publication hook of the binary records the submission in the ledger.
-	f.Must(os.WriteFile(path, []byte(data), 0644))
-	_, err = panel.Submit(panel.SubmitTarget{Dir: filepath.Dir(path), Spec: f.SpecID, Panel: "panel", Slot: "R1", Round: 1}, []byte(data), func(panel.Panel, panel.RosterSlot) (panel.SubmitResolution, error) {
-		return panel.SubmitResolution{Family: "harness", Model: "test", RunnerKind: "harness", RunnerSource: "default"}, nil
-	})
-	f.Must(err)
 	if got := slotTally(t, f, "R1"); got != "APPROVE" {
 		t.Fatalf("tally with the verdict file: %q, want APPROVE", got)
 	}

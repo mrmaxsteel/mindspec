@@ -107,7 +107,7 @@ func TestS134PanelPrompt_RetalliedPrior(t *testing.T) {
 			prior.ConcreteChangesRequired = []panel.ChangeRequired{{Text: "missing test", Basis: "traced"}, {Text: "second missing check", Basis: "traced"}}
 			data := paneltest.Bytes(t, prior)
 			f.Must(os.WriteFile(filepath.Join(dir, "R5-round-1.json"), data, 0600))
-			_, err := panel.Submit(panel.SubmitTarget{Dir: dir, Spec: f.SpecID, Panel: "review", Slot: "R5", Round: 1}, data, func(panel.Panel, panel.RosterSlot) (panel.SubmitResolution, error) {
+			_, err := panel.Submit(panel.SubmitTarget{Dir: dir, Spec: f.SpecID, Panel: "review", Slot: "R5", Round: 1, Token: paneltest.Dispatch(t, dir, "R5", "", 0)}, data, func(panel.Panel, panel.RosterSlot) (panel.SubmitResolution, error) {
 				return panel.SubmitResolution{Family: "harness", Model: "test-model", RunnerKind: "harness", RunnerSource: "default"}, nil
 			})
 			f.Must(err)
@@ -184,7 +184,7 @@ func TestS134BriefCmd_ActorRecords(t *testing.T) {
 	actorCmdStore(t, f)
 	raw, err = f.BinaryCommand(bin, "brief", gate+".r2.fix")
 	f.Must(err)
-	if strings.Contains(string(raw), "Finding: R2") || !strings.HasSuffix(string(raw), "mindspec complete '"+f.Items[0]+"' --check\n") {
+	if strings.Contains(string(raw), "Finding: R2") || !strings.Contains(string(raw), "mindspec complete '"+f.Items[0]+"' --check\n") || !strings.Contains(string(raw), "--token -") || strings.Contains(string(raw), "--lease") {
 		t.Fatalf("wrong fix brief: %s", raw)
 	}
 }

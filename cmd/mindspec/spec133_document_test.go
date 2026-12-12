@@ -80,7 +80,7 @@ func TestS133DocGate_ApproveThenVerify(t *testing.T) {
 						v.Verdict = panel.VerdictRequestChanges
 						v.ConcreteChangesRequired = []panel.ChangeRequired{{Text: "add evidence", Basis: "traced", ArtifactPath: "evidence/missing.txt"}, {Text: "add a plan test", Basis: "traced"}}
 					}
-					if _, err := panel.Submit(panel.SubmitTarget{Dir: reg.Dir, Slot: slot.Slot, Round: 1}, paneltest.Bytes(t, v), paneltest.Resolve); err != nil {
+					if _, err := panel.Submit(panel.SubmitTarget{Dir: reg.Dir, Slot: slot.Slot, Round: 1, Token: paneltest.Dispatch(t, reg.Dir, slot.Slot, "", 0)}, paneltest.Bytes(t, v), paneltest.Resolve); err != nil {
 						t.Fatal(err)
 					}
 				}

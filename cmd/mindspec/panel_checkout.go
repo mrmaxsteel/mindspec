@@ -214,8 +214,16 @@ func checkoutDispatchResolution(root string, reg panel.Registration, slot panel.
 	return runner, model, cfg.RunnerSource(family), nil
 }
 
-func dispatchSlot(root string, reg panel.Registration, layout panel.SlotLayout, slot panel.RosterSlot, replace bool) error {
+func dispatchSlot(root string, reg panel.Registration, layout panel.SlotLayout, slot panel.RosterSlot, replace bool, output ...func(string)) error {
 	runner, model, source, err := checkoutDispatchResolution(root, reg, slot, replace)
+	if err != nil {
+		return err
+	}
+	step, generation, locked, err := slotDispatchLease(root, reg, slot.Slot)
+	if err != nil {
+		return err
+	}
+	token, hash, err := panel.MintToken()
 	if err != nil {
 		return err
 	}
@@ -252,33 +260,39 @@ func dispatchSlot(root string, reg panel.Registration, layout panel.SlotLayout, 
 		}
 		records = append(records, raw)
 	}
-	event := panel.LaunchRecord{Record: panel.RecordLaunch, Spec: panelRecordSpec(reg.Panel), Panel: reg.Slug(), Slot: slot.Slot, Round: reg.Panel.Round, Attempt: k, Family: runner.Family, Model: model, Status: "dispatched", RunnerKind: runner.Kind, RunnerSource: source, CreatedAt: time.Now().UTC().Format(time.RFC3339Nano)}
+	event := panel.LaunchRecord{Step: step, Generation: generation, TokenSHA256: hash, Record: panel.RecordLaunch, Spec: panelRecordSpec(reg.Panel), Panel: reg.Slug(), Slot: slot.Slot, Round: reg.Panel.Round, Attempt: k, Family: runner.Family, Model: model, Status: "dispatched", RunnerKind: runner.Kind, RunnerSource: source, CreatedAt: time.Now().UTC().Format(time.RFC3339Nano)}
 	raw, err := json.Marshal(event)
 	if err != nil {
 		return err
 	}
 	records = append(records, raw)
-	return panel.AppendRecordsWithCheck(reg.Dir, func() error {
-		current, err := checkoutRegistration(reg.Dir)
-		if err != nil {
-			return err
-		}
-		if current.Panel.Round != reg.Panel.Round {
-			return checkoutFailure("panel round changed during checkout", "repeat panel checkout for the current round")
-		}
-		if _, _, _, err := checkoutDispatchResolution(root, current, slot, replace); err != nil {
-			return err
-		}
-		after, err := panel.ReadLedger(reg.Dir)
-		if err != nil {
-			return err
-		}
-		if !bytes.Equal(bytes.Join(before, []byte{'\n'}), bytes.Join(after, []byte{'\n'})) {
-			return checkoutFailure("panel changed during dispatch", "repeat panel checkout --dispatch")
-		}
-		// Exclusive mkdir also reserves attempts left by an interrupted dispatch.
-		return os.Mkdir(layout.AttemptDir(k), 0o700)
-	}, records...)
+	returnErr := locked(func() error {
+		return panel.AppendRecordsWithCheck(reg.Dir, func() error {
+			current, err := checkoutRegistration(reg.Dir)
+			if err != nil {
+				return err
+			}
+			if current.Panel.Round != reg.Panel.Round {
+				return checkoutFailure("panel round changed during checkout", "repeat panel checkout for the current round")
+			}
+			if _, _, _, err := checkoutDispatchResolution(root, current, slot, replace); err != nil {
+				return err
+			}
+			after, err := panel.ReadLedger(reg.Dir)
+			if err != nil {
+				return err
+			}
+			if !bytes.Equal(bytes.Join(before, []byte{'\n'}), bytes.Join(after, []byte{'\n'})) {
+				return checkoutFailure("panel changed during dispatch", "repeat panel checkout --dispatch")
+			}
+			// Exclusive mkdir also reserves attempts left by an interrupted dispatch.
+			return os.Mkdir(layout.AttemptDir(k), 0o700)
+		}, records...)
+	})
+	if returnErr == nil && len(output) > 0 {
+		output[0](token)
+	}
+	return returnErr
 }
 
 var panelCheckoutCmd = &cobra.Command{
@@ -361,6 +375,7 @@ var panelCheckoutCmd = &cobra.Command{
 			if err != nil {
 				return err
 			}
+			var dispatchToken string
 			err = func() error {
 				defer lock.Release()
 				current, err := checkoutRegistration(reg.Dir)
@@ -385,7 +400,7 @@ var panelCheckoutCmd = &cobra.Command{
 					return err
 				}
 				if dispatch {
-					return dispatchSlot(root, reg, layout, slot, replace)
+					return dispatchSlot(root, reg, layout, slot, replace, func(token string) { dispatchToken = token })
 				}
 				return nil
 			}()
@@ -393,6 +408,9 @@ var panelCheckoutCmd = &cobra.Command{
 				return err
 			}
 			fmt.Fprintln(cmd.OutOrStdout(), layout.Dir)
+			if dispatchToken != "" {
+				fmt.Fprintln(cmd.OutOrStdout(), dispatchToken)
+			}
 		}
 		return nil
 	},

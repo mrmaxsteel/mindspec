@@ -195,7 +195,7 @@ func (e *kernelE2E) run(args ...string) (string, int) {
 	if _, err := os.Stat(cwd); err != nil {
 		cwd = e.f.Root
 	}
-	out, err := e.f.BinaryCommandIn(cwd, e.bin, args...)
+	out, err := tokenBinaryIn(e.t, e.f, cwd, e.bin, args...)
 	if err == nil {
 		if before != "" {
 			e.seen[key] = true
@@ -241,10 +241,24 @@ func (e *kernelE2E) lease(id string, extra ...string) string {
 	e.t.Helper()
 	raw := e.ok(append([]string{"lease", id}, extra...)...)
 	parts := strings.Fields(raw)
-	if len(parts) != 3 {
-		e.t.Fatalf("lease output: %s", raw)
+	if len(parts) == 4 {
+		return parts[3]
 	}
-	return parts[2]
+	if len(parts) != 3 {
+		e.t.Fatal("invalid review-slot lease response")
+	}
+	row := e.row(id)
+	tuple, _, _ := row.Tuple()
+	for _, reg := range e.f.State().Panels {
+		if reg.Panel.KernelGate == tuple.Gate {
+			return paneltest.Dispatch(e.t, reg.Dir, fmt.Sprintf("R%d", tuple.Slot), id, func() int {
+				lease, _, _ := kernel.Decode[kernel.LeaseRecord](row.Metadata, kernel.KeyLease)
+				return lease.Generation
+			}())
+		}
+	}
+	e.t.Fatal("review-slot lease has no registered panel")
+	return ""
 }
 func (e *kernelE2E) row(id string) kernel.Record {
 	e.t.Helper()

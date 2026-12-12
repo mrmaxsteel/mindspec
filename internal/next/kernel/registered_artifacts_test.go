@@ -21,6 +21,10 @@ func TestS134Submit_RecordedPanelDirectory(t *testing.T) {
 			dir := "review/panel"
 			reg := kernel.RegistrationRecord{Slug: "panel", Round: 1, Subject: subject, Slots: []string{"R1", "R2"}, Directories: []string{dir}}
 			switch mode {
+			case "recorded-root":
+				destination := filepath.Join(f.Root, dir)
+				f.Must(os.MkdirAll(filepath.Dir(destination), 0700))
+				f.Must(os.Rename(filepath.Join(f.SpecDir, "reviews", "panel"), destination))
 			case "recorded-flat":
 				dir = filepath.ToSlash(flat)
 				reg.Directories = []string{dir}
@@ -37,7 +41,7 @@ func TestS134Submit_RecordedPanelDirectory(t *testing.T) {
 			f.Must(f.Store.WriteMetadata(gate, kernel.Metadata(kernel.KeyRegistration, reg)))
 			path := filepath.Join(dir, "verdict.json")
 			actorCommit(t, f, path, verdictBytes(subject, "R1"), "")
-			_, err = kernel.Submit(f.State(), kernel.SubmitOptions{Step: id, Lease: lease.Token, Artifact: filepath.Join(f.Root, path)})
+			_, err = submitActor(t, f, kernel.SubmitOptions{Step: id, Token: lease.SubmissionToken, Artifact: filepath.Join(f.Root, path)})
 			if strings.HasPrefix(mode, "unrecorded") {
 				if err == nil || !strings.Contains(err.Error(), "verdict must be the slot attempt verdict or a file in its registered panel directory") {
 					t.Fatalf("unrecorded verdict: %v", err)
@@ -94,7 +98,7 @@ func TestS134Judge_RecordedPanelDirectory(t *testing.T) {
 			}
 			f.Must(os.WriteFile(path, data, 0600))
 			before := kerneltest.Snapshot(t, f)
-			_, err = kernel.Submit(f.State(), kernel.SubmitOptions{Step: id, Lease: lease.Token, Record: path})
+			_, err = submitActor(t, f, kernel.SubmitOptions{Step: id, Token: lease.SubmissionToken, Record: path})
 			if mode != "external-record" {
 				if err == nil || !strings.Contains(err.Error(), "outside every worktree") {
 					t.Fatalf("unrecorded judgement: %v", err)

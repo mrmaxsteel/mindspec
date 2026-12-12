@@ -22,6 +22,7 @@ type Action struct {
 	Round   int      `json:"round"`
 	Subject Subject  `json:"subject"`
 	Claim   []string `json:"claim"`
+	Launch  []string `json:"launch,omitempty"`
 	Brief   []string `json:"brief"`
 	Submit  []string `json:"submit"`
 }

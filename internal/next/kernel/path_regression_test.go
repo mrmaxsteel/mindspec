@@ -23,15 +23,15 @@ func TestS134Submit_PathFailureEscapes(t *testing.T) {
 			f, id, lease, _ := recordFixture(t, kind)
 			name := filepath.Join(t.TempDir(), "missing\x1b[31m\nrecovery: injected")
 			before := actorRecord(t, f, id)
-			options := kernel.SubmitOptions{Step: id, Lease: lease.Token}
+			options := kernel.SubmitOptions{Step: id, Token: lease.SubmissionToken}
 			var err error
 			switch mode {
 			case "record":
 				options.Record = name
-				_, err = kernel.Submit(f.State(), options)
+				_, err = submitActor(t, f, options)
 			case "artifact":
 				options.Artifact = name
-				_, err = kernel.Submit(f.State(), options)
+				_, err = submitActor(t, f, options)
 			case "TMPDIR":
 				t.Setenv("TMPDIR", name)
 				_, err = kernel.KernelTempDir(f.Root)
@@ -100,7 +100,7 @@ func TestS134Submit_RecordPathRecovery(t *testing.T) {
 				recovery = "restore access to the listed worktree"
 			}
 			before := actorRecord(t, f, id)
-			_, err := kernel.Submit(f.State(), kernel.SubmitOptions{Step: id, Lease: lease.Token, Record: path})
+			_, err := submitActor(t, f, kernel.SubmitOptions{Step: id, Token: lease.SubmissionToken, Record: path})
 			if err == nil || !strings.Contains(err.Error(), want) || !strings.Contains(err.Error(), recovery) {
 				t.Fatalf("wrong path recovery: %v", err)
 			}
@@ -129,7 +129,7 @@ func TestS134Submit_FinalMetadataBound(t *testing.T) {
 		t.Fatalf("fixture exceeds projection bound: %v", err)
 	}
 	before := actorRecord(t, f, id)
-	_, err = kernel.Submit(f.State(), kernel.SubmitOptions{Step: id, Lease: lease.Token, Record: recordFile(t, data)})
+	_, err = submitActor(t, f, kernel.SubmitOptions{Step: id, Token: lease.SubmissionToken, Record: recordFile(t, data)})
 	if err == nil || !strings.Contains(err.Error(), "metadata-too-large") {
 		t.Fatalf("final metadata bound did not refuse: %v", err)
 	}

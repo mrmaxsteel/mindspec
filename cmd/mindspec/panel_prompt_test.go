@@ -193,8 +193,7 @@ func promptSubmit(t *testing.T, f paneltest.Fixture, slot, status, text string) 
 		v.Model = "other-model"
 	}
 	v.ConcreteChangesRequired = []panel.ChangeRequired{{Text: text, Basis: "traced"}}
-	target := f.Target()
-	target.Slot = slot
+	target := panel.SubmitTarget{Token: paneltest.Dispatch(t, f.Dir, slot, "", 0), Dir: f.Dir, Spec: f.Panel.Spec, Panel: filepath.Base(f.Dir), Slot: slot, Round: f.Panel.Round}
 	if _, err := panel.Submit(target, paneltest.Bytes(t, v), paneltest.Resolve); err != nil {
 		t.Fatal(err)
 	}

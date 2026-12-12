@@ -104,8 +104,11 @@ func TestS135LaunchToolCall(t *testing.T) {
 		t.Fatal("identical replacement: ", err)
 	}
 	events = f.events(t)
-	if len(events) != 4 || events[3].Attempt != 2 || events[3].Status != "submitted" || events[3].Seq != latest.Seq {
+	if len(events) != 4 || events[3].Attempt != 2 || events[3].Status != "submitted" || events[3].Seq != latest.Seq+1 {
 		t.Fatal("identical verdict not bound to replacement attempt")
+	}
+	if replacement := f.latest(t); replacement.Attempt != 2 || replacement.Seq != latest.Seq+1 {
+		t.Fatal("replacement verdict kept the old attempt")
 	}
 }
 
@@ -382,11 +385,13 @@ func TestS135LaunchFinalBeforeRegister(t *testing.T) {
 			f := newLaunchFixture(t)
 			oldRun, oldLock := panelLaunchProcessFn, panelLaunchAcquireSlotLock
 			t.Cleanup(func() { panelLaunchProcessFn, panelLaunchAcquireSlotLock = oldRun, oldLock })
+			var hostLedger []byte
 			storeFinal := func() {
-				target := panel.SubmitTarget{Dir: f.dir, Panel: "run", Slot: "R1", Round: 1}
+				target := panel.SubmitTarget{Dir: f.dir, Panel: "run", Slot: "R1", Round: 1, Token: paneltest.Dispatch(t, f.dir, "R1", "", 0)}
 				if _, err := panel.Submit(target, paneltest.Bytes(t, f.v), paneltest.Resolve); err != nil {
 					t.Fatal(err)
 				}
+				hostLedger = slotRead(t, filepath.Join(f.dir, "dispositions.jsonl"))
 			}
 			locked, registered, spawned := false, false, false
 			panelLaunchAcquireSlotLock = func(path string) (*panel.SlotLock, error) {
@@ -418,8 +423,8 @@ func TestS135LaunchFinalBeforeRegister(t *testing.T) {
 			if locked != (stage != "initial") || registered != (stage == "register") || spawned {
 				t.Errorf("lock reached=%v, registration reached=%v, spawn called=%v", locked, registered, spawned)
 			}
-			if events := f.events(t); len(events) != 0 {
-				t.Errorf("refused launch wrote attempt records: %+v", events)
+			if !bytes.Equal(hostLedger, slotRead(t, filepath.Join(f.dir, "dispositions.jsonl"))) {
+				t.Error("refused launch changed the concurrent host submission")
 			}
 			if sub := f.latest(t); sub.Seq != 1 || !sub.UsableFinal() {
 				t.Fatalf("concurrent final missing: %+v", sub)

@@ -2,6 +2,7 @@ package panel
 
 import (
 	"bytes"
+	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -39,9 +40,63 @@ func submitFixtureSchema(t *testing.T, schema int) (SubmitTarget, []byte, Submit
 	}
 	return target, b, resolve
 }
+
+const fixtureSubmissionToken = "test-only-submission-credential"
+
+func fixtureTokenHash() string {
+	sum := sha256.Sum256([]byte(fixtureSubmissionToken))
+	return fmt.Sprintf("%x", sum)
+}
+func authorisedSubmitFixture(t *testing.T) (SubmitTarget, []byte, SubmitResolver) {
+	target, data, resolve := submitFixture(t)
+	target = authoriseSubmitTarget(t, target, false)
+	return target, data, resolve
+}
+func authoriseSubmitTarget(t *testing.T, target SubmitTarget, replace bool) SubmitTarget {
+	t.Helper()
+	events, err := SlotAttempts(target.Dir, target.Round)
+	if err != nil {
+		t.Fatal(err)
+	}
+	k := 0
+	for _, e := range events[target.Slot] {
+		if (e.Status == "started" || e.Status == "dispatched") && e.Attempt > k {
+			k = e.Attempt
+		}
+	}
+	if k == 0 || replace {
+		k++
+		event := submitLaunch(target.Round, k, "dispatched")
+		event.Spec = RecordSpec(load(target.Dir).Panel)
+		event.Panel, event.Slot = filepath.Base(target.Dir), target.Slot
+		seedTestRecords(t, target.Dir, event)
+	}
+	target.Token = fixtureSubmissionToken
+	target.Attempt = k
+	return target
+}
 func seedTestRecords(t *testing.T, dir string, records ...any) {
 	t.Helper()
 	for _, r := range records {
+		if event, ok := r.(LaunchRecord); ok && (event.Status == "started" || event.Status == "dispatched") {
+			if event.TokenSHA256 == "" {
+				event.TokenSHA256 = fixtureTokenHash()
+			}
+			rows, err := SlotAttempts(dir, event.Round)
+			if err != nil {
+				t.Fatal(err)
+			}
+			duplicate := false
+			for _, prior := range rows[event.Slot] {
+				if prior.Status == event.Status && prior.Attempt == event.Attempt && prior.TokenSHA256 == event.TokenSHA256 {
+					duplicate = true
+				}
+			}
+			if duplicate {
+				continue
+			}
+			r = event
+		}
 		raw, err := json.Marshal(r)
 		if err != nil {
 			t.Fatal(err)
@@ -72,7 +127,7 @@ func rawAppendSubmitTest(t *testing.T, dir string, r any) {
 	}
 }
 func submitLaunch(round, attempt int, status string) LaunchRecord {
-	return LaunchRecord{Record: RecordLaunch, Spec: "test", Panel: "p", Slot: "R1", Round: round, Attempt: attempt, Family: "harness", Model: "m", Status: status, RunnerKind: "harness", RunnerSource: "default", CreatedAt: ledgerTime}
+	return LaunchRecord{Record: RecordLaunch, Spec: "test", Panel: "p", Slot: "R1", Round: round, Attempt: attempt, Family: "harness", Model: "m", Status: status, TokenSHA256: fixtureTokenHash(), RunnerKind: "harness", RunnerSource: "default", CreatedAt: ledgerTime}
 }
 func verdictRecords(t *testing.T, dir string) []SubmissionRecord {
 	t.Helper()
@@ -101,7 +156,7 @@ func assertStoredBytes(t *testing.T, target SubmitTarget, b []byte) {
 	}
 }
 func TestPanelSubmit_Writes(t *testing.T) {
-	target, b, resolve := submitFixture(t)
+	target, b, resolve := authorisedSubmitFixture(t)
 	seedTestRecords(t, target.Dir, submitLaunch(1, 1, "dispatched"))
 	r, err := Submit(target, b, resolve)
 	if err != nil {
@@ -128,7 +183,7 @@ func TestPanelSubmit_Writes(t *testing.T) {
 }
 
 func TestPanelSubmit_AdHocLedger(t *testing.T) {
-	target, data, resolve := submitFixture(t)
+	target, data, resolve := authorisedSubmitFixture(t)
 	dir := filepath.Join(t.TempDir(), "adhoc")
 	p := load(target.Dir).Panel
 	in := CreateInput{Target: p.Target, Gate: "adhoc", Round: 1, ReviewedHeadSHA: p.ReviewedHeadSHA, SubjectDigest: p.SubjectDigest, Roster: p.Roster}
@@ -136,6 +191,7 @@ func TestPanelSubmit_AdHocLedger(t *testing.T) {
 		t.Fatal(err)
 	}
 	target.Dir, target.Spec, target.Panel = dir, "", "adhoc"
+	target = authoriseSubmitTarget(t, target, false)
 	record, err := Submit(target, data, resolve)
 	if err != nil {
 		t.Fatal(err)
@@ -144,17 +200,17 @@ func TestPanelSubmit_AdHocLedger(t *testing.T) {
 		t.Fatalf("ad hoc identity changed: record=%+v panel=%+v", record, load(dir).Panel)
 	}
 	lines, err := ReadLedger(dir)
-	if err != nil || len(lines) != 2 {
+	if err != nil || len(lines) != 4 {
 		t.Fatalf("ledger records: %d %v", len(lines), err)
 	}
-	if err := Validate(lines[1]); err != nil {
+	if err := Validate(lines[2]); err != nil {
 		t.Fatalf("invalid submission: %v", err)
 	}
 	assertStoredBytes(t, target, data)
 }
 
 func TestPanelSubmit_HardBlockRecord(t *testing.T) {
-	target, data, resolve := submitFixture(t)
+	target, data, resolve := authorisedSubmitFixture(t)
 	var verdict VerdictV2
 	if err := json.Unmarshal(data, &verdict); err != nil {
 		t.Fatal(err)
@@ -172,7 +228,7 @@ func TestPanelSubmit_HardBlockRecord(t *testing.T) {
 		t.Fatal(err)
 	}
 	var record map[string]any
-	if err := json.Unmarshal(lines[len(lines)-1], &record); err != nil {
+	if err := json.Unmarshal(lines[len(lines)-2], &record); err != nil {
 		t.Fatal(err)
 	}
 	if record["hard_block"] != true {
@@ -180,7 +236,7 @@ func TestPanelSubmit_HardBlockRecord(t *testing.T) {
 	}
 }
 func TestPanelSubmit_Replace(t *testing.T) {
-	target, a, resolve := submitFixture(t)
+	target, a, resolve := authorisedSubmitFixture(t)
 	if _, err := Submit(target, a, resolve); err != nil {
 		t.Fatal(err)
 	}
@@ -189,6 +245,7 @@ func TestPanelSubmit_Replace(t *testing.T) {
 	v.Verdict = "REQUEST_CHANGES"
 	v.ConcreteChangesRequired = []ChangeRequired{{Text: "fix", Basis: "traced"}}
 	b, _ := json.Marshal(v)
+	target = authoriseSubmitTarget(t, target, true)
 	if _, err := Submit(target, b, resolve); err != nil {
 		t.Fatal(err)
 	}
@@ -198,13 +255,14 @@ func TestPanelSubmit_Replace(t *testing.T) {
 	}
 	assertStoredBytes(t, target, b)
 	// ABA compares only the latest record, so A must create seq 3.
+	target = authoriseSubmitTarget(t, target, true)
 	r, err := Submit(target, a, resolve)
 	if err != nil || r.Seq != 3 {
 		t.Fatalf("ABA: %+v %v", r, err)
 	}
 }
 func TestPanelSubmit_CrashRepair(t *testing.T) {
-	target, b, resolve := submitFixture(t)
+	target, b, resolve := authorisedSubmitFixture(t)
 	crash := errors.New("crash after append")
 	target.AfterAppend = func() error { return crash }
 	if _, err := Submit(target, b, resolve); !errors.Is(err, crash) {
@@ -233,7 +291,7 @@ func TestPanelSubmit_CrashRepair(t *testing.T) {
 	assertStoredBytes(t, target, b)
 }
 func TestPanelSubmit_Race(t *testing.T) {
-	target, a, resolve := submitFixture(t)
+	target, a, resolve := authorisedSubmitFixture(t)
 	var v VerdictV2
 	_ = json.Unmarshal(a, &v)
 	v.Rationale = "different bytes"
@@ -248,26 +306,35 @@ func TestPanelSubmit_Race(t *testing.T) {
 	close(start)
 	wg.Wait()
 	close(errs)
+	successes, refusals := 0, 0
 	for err := range errs {
-		if err != nil {
+		if err == nil {
+			successes++
+		} else if strings.Contains(err.Error(), "attempt has ended") {
+			refusals++
+		} else {
 			t.Fatal(err)
 		}
 	}
+	if successes != 1 || refusals != 1 {
+		t.Fatalf("race: %d successes, %d refusals", successes, refusals)
+	}
+
 	records := verdictRecords(t, target.Dir)
-	if len(records) != 2 || records[0].Seq != 1 || records[1].Seq != 2 {
+	if len(records) != 1 || records[0].Seq != 1 {
 		t.Fatalf("bad sequences: %+v", records)
 	}
 	stored, err := os.ReadFile(filepath.Join(target.Dir, "R1-round-1.json"))
 	if err != nil {
 		t.Fatal(err)
 	}
-	if findingHash(stored) != records[1].FileSHA256 {
+	if findingHash(stored) != records[0].FileSHA256 {
 		t.Fatal("file differs from latest record")
 	}
 }
 func TestPanelSubmit_AttemptBindingUnderLock(t *testing.T) {
 	t.Run("paths", testSubmitAttemptPathBinding)
-	target, b, resolve := submitFixture(t)
+	target, b, resolve := authorisedSubmitFixture(t)
 	seedTestRecords(t, target.Dir, submitLaunch(1, 1, "dispatched"))
 	target.File = filepath.Join(target.SlotDir, "attempt-1", "verdict.json")
 	if err := os.MkdirAll(filepath.Dir(target.File), 0o700); err != nil {
@@ -300,7 +367,7 @@ func TestPanelSubmit_AttemptBindingUnderLock(t *testing.T) {
 func testSubmitAttemptPathBinding(t *testing.T) {
 	for _, name := range []string{"symlink", "outside slot", "nested outside slot", "missing directory", "no slot", "missing slot", "symlink outside slot"} {
 		t.Run(name, func(t *testing.T) {
-			target, b, resolve := submitFixture(t)
+			target, b, resolve := authorisedSubmitFixture(t)
 			seedTestRecords(t, target.Dir, submitLaunch(1, 1, "dispatched"), submitLaunch(1, 1, "launch_failed"), submitLaunch(1, 2, "dispatched"))
 			if err := os.MkdirAll(filepath.Join(target.SlotDir, "attempt-1"), 0o700); err != nil {
 				t.Fatal(err)
@@ -360,7 +427,7 @@ func testSubmitAttemptPathBinding(t *testing.T) {
 		})
 	}
 	t.Run("nested symlink outside slot", func(t *testing.T) {
-		target, b, resolve := submitFixture(t)
+		target, b, resolve := authorisedSubmitFixture(t)
 		outside := t.TempDir()
 		if err := os.MkdirAll(filepath.Join(outside, "sub"), 0o700); err != nil {
 			t.Fatal(err)
@@ -385,7 +452,7 @@ func testSubmitAttemptPathBinding(t *testing.T) {
 func TestPanelSubmit_AttemptNamedAncestor(t *testing.T) {
 	for _, name := range []string{"slot", "no slot", "missing slot"} {
 		t.Run(name, func(t *testing.T) {
-			target, b, resolve := submitFixture(t)
+			target, b, resolve := authorisedSubmitFixture(t)
 			target.SlotDir = filepath.Join(t.TempDir(), "attempt-1", "p", "r1", "R1")
 			target.File = filepath.Join(target.SlotDir, "verdict.json")
 			if err := os.MkdirAll(target.SlotDir, 0o700); err != nil {
@@ -406,7 +473,7 @@ func TestPanelSubmit_AttemptNamedAncestor(t *testing.T) {
 }
 
 func TestLatestSubmissions(t *testing.T) {
-	target, x, resolve := submitFixture(t)
+	target, x, resolve := authorisedSubmitFixture(t)
 	if _, err := Submit(target, x, resolve); err != nil {
 		t.Fatal(err)
 	}
@@ -422,6 +489,7 @@ func TestLatestSubmissions(t *testing.T) {
 	v.Rationale = "Y"
 	v.Status = "draft"
 	target.Round = 2
+	target = authoriseSubmitTarget(t, target, false)
 	y, _ := json.Marshal(v)
 	if _, err := Submit(target, y, resolve); err != nil {
 		t.Fatal(err)
@@ -452,7 +520,7 @@ func TestLatestSubmissions(t *testing.T) {
 	}
 }
 func TestSlotAttempts(t *testing.T) {
-	target, b, resolve := submitFixture(t)
+	target, b, resolve := authorisedSubmitFixture(t)
 	seedTestRecords(t, target.Dir, submitLaunch(1, 1, "dispatched"), submitLaunch(1, 1, "launch_failed"), submitLaunch(1, 2, "dispatched"))
 	outcome := submitLaunch(1, 2, "submitted")
 	outcome.Seq = 1
@@ -503,13 +571,14 @@ func TestPanelSubmit_CoreRefusals(t *testing.T) {
 	})
 	for _, name := range []string{"process", "landed", "non-v2", "sha", "model", "round", "slot", "not dispatched", "ended", "abandoned"} {
 		t.Run(name, func(t *testing.T) {
-			target, b, resolve := submitFixture(t)
+			target, b, resolve := authorisedSubmitFixture(t)
 			var v VerdictV2
 			_ = json.Unmarshal(b, &v)
 			wantRecovery := ""
 			switch name {
 			case "process":
-				wantRecovery = "recovery: mindspec panel launch"
+				target.Token = ""
+				wantRecovery = "recovery: " + SlotTokenRecovery("p", "R1", "process")
 				resolve = func(p Panel, s RosterSlot) (SubmitResolution, error) {
 					return SubmitResolution{Family: s.Family, Model: s.Model, RunnerKind: "process", RunnerSource: "default"}, nil
 				}
@@ -537,9 +606,10 @@ func TestPanelSubmit_CoreRefusals(t *testing.T) {
 			case "slot":
 				target.Slot = "R9"
 			case "not dispatched":
+				target, b, resolve = submitFixture(t)
 				target.File = filepath.Join(target.SlotDir, "attempt-1", "v.json")
 			case "ended":
-				wantRecovery = "recovery: mindspec panel checkout --slot 'R1' --dispatch --replace"
+				wantRecovery = "recovery: " + SlotTokenRecovery("p", "R1", "harness")
 				target.File = filepath.Join(target.SlotDir, "attempt-1", "v.json")
 				seedTestRecords(t, target.Dir, submitLaunch(1, 1, "dispatched"), submitLaunch(1, 1, "launch_failed"))
 			case "abandoned":
@@ -669,7 +739,7 @@ func TestPanelSubmit_IntegrityRecoveryPreservesArguments(t *testing.T) {
 func TestPanelSubmit_ReplacementRecoveryPreservesSlot(t *testing.T) {
 	for _, slot := range []string{"panel review", "panel's review", "p;printf INJECTED;#"} {
 		t.Run(slot, func(t *testing.T) {
-			target, raw, resolve := submitFixture(t)
+			target, raw, resolve := authorisedSubmitFixture(t)
 			p := load(target.Dir).Panel
 			p.Roster[0].Slot = slot
 			if err := WriteSnapshot(target.Dir, p); err != nil {
@@ -693,12 +763,13 @@ func TestPanelSubmit_ReplacementRecoveryPreservesSlot(t *testing.T) {
 				t.Fatal("undispatched attempt must refuse")
 			} else {
 				_, recovery, ok := strings.Cut(err.Error(), "\nrecovery: ")
+				recovery = strings.TrimPrefix(recovery, "use --token - with the token from ")
 				const prefix = "mindspec panel checkout "
 				if !ok || !strings.HasPrefix(recovery, prefix) {
 					t.Fatalf("missing replacement recovery: %v", err)
 				}
 				got, shellErr := exec.Command("/bin/sh", "-c", `capture() { printf '%s\000' "$@"; }; capture `+strings.TrimPrefix(recovery, prefix)).CombinedOutput()
-				want := "--slot\x00" + slot + "\x00--dispatch\x00--replace\x00"
+				want := "p\x00--slot\x00" + slot + "\x00--dispatch\x00--replace\x00"
 				if shellErr != nil || string(got) != want {
 					t.Fatalf("recovery=%q got=%q want=%q error=%v", recovery, got, want, shellErr)
 				}

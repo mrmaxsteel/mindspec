@@ -446,6 +446,8 @@ type LaunchRecord struct {
 	ArgvSHA256    string `json:"argv_sha256,omitempty"`
 	NonceSHA256   string `json:"nonce_sha256,omitempty"`
 	TokenSHA256   string `json:"token_sha256,omitempty"`
+	Step          string `json:"step,omitempty"`
+	Generation    int    `json:"generation,omitempty"`
 	StdoutSHA256  string `json:"stdout_sha256,omitempty"`
 	StderrSHA256  string `json:"stderr_sha256,omitempty"`
 	VerdictSHA256 string `json:"verdict_sha256,omitempty"`
@@ -550,7 +552,7 @@ func validateExecutionRecord(m map[string]interface{}, kind string) error {
 		if err := in("verdict", "APPROVE", "REQUEST_CHANGES", "REJECT", "VOID"); err != nil {
 			return err
 		}
-		if err := in("via", "direct", "launch", "recover"); err != nil {
+		if err := in("via", "direct", "launch"); err != nil {
 			return err
 		}
 		if err := optionalString(m, "reason", kind); err != nil {

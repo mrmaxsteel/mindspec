@@ -17,7 +17,7 @@ func TestS134Audit_LeaseKeepsRawClaim(t *testing.T) {
 		t.Fatalf("lease dropped the raw claim: %+v %v %v", claims, ok, err)
 	}
 	// A take of the held lease adds no claim.
-	if _, err = kernel.Lease(f.State(), kernel.LeaseOptions{Step: id, Take: true, Reason: "replace"}, deps); err != nil {
+	if _, err = testLease(t, f, kernel.LeaseOptions{Step: id, Take: true, Reason: "replace"}, deps); err != nil {
 		t.Fatal(err)
 	}
 	claims, _, err = kernel.Decode[[]kernel.RawClaim](f.State().Records[id].Metadata, kernel.KeyRawClaims)

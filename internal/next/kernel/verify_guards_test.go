@@ -35,7 +35,7 @@ func TestS134Verify_CloseRows(t *testing.T) {
 					v.ConcreteChangesRequired[0].Text = text
 				}
 				data := paneltest.Bytes(t, v)
-				_, err := panel.Submit(panel.SubmitTarget{Dir: dir, Spec: f.SpecID, Panel: "review", Slot: v.Slot, Round: 1}, data, verifyResolution)
+				_, err := panel.Submit(authorisePanelTest(t, panel.SubmitTarget{Dir: dir, Spec: f.SpecID, Panel: "review", Slot: v.Slot, Round: 1}), data, verifyResolution)
 				f.Must(err)
 				closeSlotPass(t, f, gate+".r1."+v.Slot, data)
 			}
@@ -61,7 +61,7 @@ func TestS134Verify_CloseRows(t *testing.T) {
 				f.Must(os.WriteFile(filepath.Join(fake, "bd"), []byte("#!/bin/sh\nif [ \"$1\" != show ] || [ \"$2\" != follow-up ]; then exit 1; fi\ncat \"$S134_VERIFY_FOLLOW_UP\"\n"), 0700))
 				t.Setenv("PATH", fake+string(os.PathListSeparator)+os.Getenv("PATH"))
 			}
-			lease, err := kernel.Lease(f.State(), kernel.LeaseOptions{Step: id}, kernel.LeaseDeps{})
+			lease, err := testLease(t, f, kernel.LeaseOptions{Step: id}, kernel.LeaseDeps{})
 			f.Must(err)
 			_, err = submitVerify(t, f, v, lease, nil)
 			f.Must(err)
@@ -117,7 +117,7 @@ func TestS134Verify_OpenChildHoldsPassingGate(t *testing.T) {
 	refusedPanel(t, f, gate, "review", 1, panel.VerdictRequestChanges)
 	reduce(t, f, true)
 	id, v := verifyRecord(t, f, gate, 0)
-	lease, err := kernel.Lease(f.State(), kernel.LeaseOptions{Step: id}, kernel.LeaseDeps{})
+	lease, err := testLease(t, f, kernel.LeaseOptions{Step: id}, kernel.LeaseDeps{})
 	f.Must(err)
 	fix := gate + ".r2.fix"
 	f.Create(fix, gate)
@@ -145,7 +145,7 @@ func TestS134Verify_RetiredSameSubject(t *testing.T) {
 	refusedPanel(t, f, gate, "review", 1, panel.VerdictRequestChanges)
 	reduce(t, f, true)
 	id, v := verifyRecord(t, f, gate, 1)
-	lease, err := kernel.Lease(f.State(), kernel.LeaseOptions{Step: id}, kernel.LeaseDeps{})
+	lease, err := testLease(t, f, kernel.LeaseOptions{Step: id}, kernel.LeaseDeps{})
 	f.Must(err)
 	_, err = submitVerify(t, f, v, lease, nil)
 	f.Must(err)
@@ -185,7 +185,7 @@ func TestS134Verify_UncountedSubmitPrepass(t *testing.T) {
 		v := paneltest.Verdict(word)
 		v.Slot, v.ReviewedSHA, v.Model = slot, gateHead(t, f, gate), "test-model"
 		data := paneltest.Bytes(t, v)
-		_, err := panel.Submit(panel.SubmitTarget{Dir: dir, Spec: f.SpecID, Panel: "review", Slot: slot, Round: 1}, data, verifyResolution)
+		_, err := panel.Submit(authorisePanelTest(t, panel.SubmitTarget{Dir: dir, Spec: f.SpecID, Panel: "review", Slot: slot, Round: 1}), data, verifyResolution)
 		f.Must(err)
 		return data
 	}
@@ -233,7 +233,7 @@ func TestS134Verify_UncountedSubmitPrepass(t *testing.T) {
 		}
 		return run(args...)
 	}
-	_, err := kernel.Submit(f.State(), kernel.SubmitOptions{Step: decision.Key(), Answer: "redispatch"})
+	_, err := submitActor(t, f, kernel.SubmitOptions{Step: decision.Key(), Answer: "redispatch"})
 	f.Must(err)
 	if !sawAnswer {
 		t.Fatal("submit did not write the decision answer")

@@ -64,10 +64,10 @@ func judgeCmdLease(t *testing.T, f *kerneltest.Fixture, bin, id string) string {
 	t.Helper()
 	out, code := actorCmdRun(t, f, bin, "lease", id)
 	fields := strings.Fields(out)
-	if code != 0 || len(fields) != 3 {
+	if code != 0 || len(fields) != 4 {
 		t.Fatalf("lease: %d %s", code, out)
 	}
-	return fields[2]
+	return fields[3]
 }
 func judgeCmdArtifact(t *testing.T, f *kerneltest.Fixture, j kernel.Judgement, slugs ...string) string {
 	t.Helper()

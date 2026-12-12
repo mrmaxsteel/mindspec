@@ -188,6 +188,14 @@ func ReadState(store *Store, specID, specDir string) (State, error) {
 			}
 		}
 	}
+	if view := store.submitView; view != nil {
+		for _, p := range s.Panels {
+			if preparedPanelView(s, p) != nil {
+				s.Ledgers[p.Dir] = view.Ledger
+				s.Verdicts[filepath.Join(p.Dir, fmt.Sprintf("%s-round-%d.json", view.Slot, view.Round))] = view.Data
+			}
+		}
+	}
 	specBranch, err := workspace.SpecBranch(specID)
 	if err != nil {
 		return s, err

@@ -117,21 +117,21 @@ func TestS134Audit_RepeatedTakeovers(t *testing.T) {
 	f, id, deps := actorFixture(t)
 	leaseActor(t, f, id, deps)
 	for _, reason := range []string{"first replacement", "second replacement"} {
-		_, err := kernel.Lease(f.State(), kernel.LeaseOptions{Step: id, Take: true, Reason: reason}, deps)
+		_, err := testLease(t, f, kernel.LeaseOptions{Step: id, Take: true, Reason: reason}, deps)
 		f.Must(err)
 	}
-	latest, err := kernel.Lease(f.State(), kernel.LeaseOptions{Step: id, Take: true, Reason: "third replacement"}, deps)
+	latest, err := testLease(t, f, kernel.LeaseOptions{Step: id, Take: true, Reason: "third replacement"}, deps)
 	f.Must(err)
-	_, err = kernel.Lease(f.State(), kernel.LeaseOptions{Step: id, Renew: latest.Token}, deps)
+	_, err = testLease(t, f, kernel.LeaseOptions{Step: id, Renew: latest.Token}, deps)
 	f.Must(err)
-	_, err = kernel.Lease(f.State(), kernel.LeaseOptions{Step: id, Release: latest.Token}, deps)
+	_, err = testLease(t, f, kernel.LeaseOptions{Step: id, Release: latest.Token}, deps)
 	f.Must(err)
-	latest, err = kernel.Lease(f.State(), kernel.LeaseOptions{Step: id}, deps)
+	latest, err = testLease(t, f, kernel.LeaseOptions{Step: id}, deps)
 	f.Must(err)
 	expired := latest.Lease
 	expired.Expires = fixedTime.Add(-time.Hour)
 	f.Must(f.Store.WriteMetadata(id, kernel.Metadata(kernel.KeyLease, expired)))
-	_, err = kernel.Lease(f.State(), kernel.LeaseOptions{Step: id}, deps)
+	_, err = testLease(t, f, kernel.LeaseOptions{Step: id}, deps)
 	f.Must(err)
 
 	for replay := 0; replay < 2; replay++ {
@@ -186,17 +186,21 @@ func auditCounts(t *testing.T, f *kerneltest.Fixture) (map[string]int, string) {
 	return got, out.String()
 }
 
-func TestS134Audit_LateSubmissionProducer(t *testing.T) {
+func TestS134Audit_RevokedSubmissionRefused(t *testing.T) {
 	f, id, deps := actorFixture(t)
 	first := leaseActor(t, f, id, deps)
 	commit := actorCommit(t, f, "implementation.txt", "finished before the takeover", "bead/"+f.Items[0])
-	_, err := kernel.Lease(f.State(), kernel.LeaseOptions{Step: id, Take: true, Reason: "replace"}, deps)
+	second, err := testLease(t, f, kernel.LeaseOptions{Step: id, Take: true, Reason: "replace"}, deps)
 	f.Must(err)
-	_, err = kernel.Submit(f.State(), kernel.SubmitOptions{Step: id, Lease: first.Token, Commit: commit})
+	actorRefusal(t, f, func() error {
+		_, err := submitActor(t, f, kernel.SubmitOptions{Step: id, Token: first.SubmissionToken, Commit: commit})
+		return err
+	}, "submission token")
+	_, err = submitActor(t, f, kernel.SubmitOptions{Step: id, Token: second.SubmissionToken, Commit: commit})
 	f.Must(err)
 	for replay := 0; replay < 2; replay++ {
 		got, out := auditCounts(t, f)
-		want := map[string]int{"takeovers": 1, "unreceipted-closes": 0, "late-submissions": 1, "repair-receipts": 0}
+		want := map[string]int{"takeovers": 1, "unreceipted-closes": 0, "late-submissions": 0, "repair-receipts": 0}
 		if !reflect.DeepEqual(got, want) || !strings.Contains(out, "takeovers | 1 | lease 1, repair 0") {
 			t.Fatalf("replay %d: got %v, want %v\n%s", replay, got, want, out)
 		}
@@ -211,7 +215,7 @@ func TestS134Audit_RepairReceiptProducer(t *testing.T) {
 	changeActorMetadata(t, f, id, "closed")
 	useDefaultRules(t)
 	reduce(t, f, true)
-	_, err := kernel.Submit(f.State(), kernel.SubmitOptions{Step: id, Repair: true, Reason: "raw close", Commit: commit})
+	_, err := submitActor(t, f, kernel.SubmitOptions{Step: id, Repair: true, Reason: "raw close", Commit: commit})
 	f.Must(err)
 	for replay := 0; replay < 2; replay++ {
 		got, out := auditCounts(t, f)

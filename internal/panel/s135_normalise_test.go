@@ -17,7 +17,7 @@ import (
 
 func s135Stored(t *testing.T, edit func(*VerdictV2)) (VerdictV2, []byte) {
 	t.Helper()
-	target, data, resolve := submitFixture(t)
+	target, data, resolve := authorisedSubmitFixture(t)
 	v, err := ParseVerdictV2(data)
 	if err != nil {
 		t.Fatal(err)
@@ -65,7 +65,7 @@ func TestS135Slim(t *testing.T) {
 	}
 	for _, bad := range []string{"tail", "empty changes"} {
 		t.Run(bad, func(t *testing.T) {
-			target, data, resolve := submitFixture(t)
+			target, data, resolve := authorisedSubmitFixture(t)
 			v, _ := ParseVerdictV2(data)
 			if bad == "tail" {
 				v.CommandsRun = []CommandRun{{Cmd: "test", Exit: "1", Tail: strings.Repeat("x", 4097)}}
@@ -193,7 +193,7 @@ func TestS135RedactIdempotent(t *testing.T) {
 func TestS135StoredNormalise(t *testing.T) {
 	for _, route := range []string{"read", "submit"} {
 		t.Run(route, func(t *testing.T) {
-			target, data, resolve := submitFixture(t)
+			target, data, resolve := authorisedSubmitFixture(t)
 			v, err := ParseVerdictV2(data)
 			if err != nil {
 				t.Fatal(err)
@@ -231,7 +231,7 @@ func TestS135StoredNormalise(t *testing.T) {
 func TestS135RoundStoredLimit(t *testing.T) {
 	for _, source := range []string{"file", "record"} {
 		t.Run(source, func(t *testing.T) {
-			target, _, _ := submitFixture(t)
+			target, _, _ := authorisedSubmitFixture(t)
 			data := bytes.Repeat([]byte(" "), MaxStoredVerdictBytes+1)
 			var records map[string][]byte
 			if source == "file" {
@@ -252,7 +252,7 @@ func TestS135RoundStoredLimit(t *testing.T) {
 func TestS135StoredIdempotent(t *testing.T) {
 	for _, kind := range []string{"APPROVE", "REQUEST_CHANGES"} {
 		t.Run(kind, func(t *testing.T) {
-			target, data, resolve := submitFixture(t)
+			target, data, resolve := authorisedSubmitFixture(t)
 			v, err := ParseVerdictV2(data)
 			if err != nil {
 				t.Fatal(err)
@@ -337,7 +337,7 @@ func s135AmbiguousCommits(t *testing.T, root, tree string) (string, string) {
 func TestS135ShortSHA(t *testing.T) {
 	for _, ambiguous := range []bool{false, true} {
 		t.Run(fmt.Sprint(ambiguous), func(t *testing.T) {
-			target, data, resolve := submitFixture(t)
+			target, data, resolve := authorisedSubmitFixture(t)
 			root := filepath.Dir(target.Dir)
 			s135Git(t, root, "init", "-q")
 			s135Git(t, root, "-c", "user.name=Test", "-c", "user.email=test@example.invalid", "commit", "--allow-empty", "-qm", "initial")
@@ -389,7 +389,7 @@ func TestS135ShortSHA(t *testing.T) {
 }
 
 func TestS135CommandDrop(t *testing.T) {
-	target, data, resolve := submitFixture(t)
+	target, data, resolve := authorisedSubmitFixture(t)
 	v, _ := ParseVerdictV2(data)
 	index := 7
 	v.Verdict = "REQUEST_CHANGES"
@@ -416,7 +416,7 @@ func TestS135CommandDrop(t *testing.T) {
 }
 
 func TestS135SubmitLockScope(t *testing.T) {
-	target, data, resolve := submitFixture(t)
+	target, data, resolve := authorisedSubmitFixture(t)
 	seedTestRecords(t, target.Dir, submitLaunch(1, 1, "dispatched"))
 	v, _ := ParseVerdictV2(data)
 	v.Rationale = "see /tmp/source " + strings.Repeat("r", 10240)
@@ -432,6 +432,8 @@ func TestS135SubmitLockScope(t *testing.T) {
 			if !held {
 				t.Errorf("%s ran without the disposition lock", event)
 			}
+		}
+		if event == "store-write" {
 			writes++
 		}
 		if held && event == "store-read" {
@@ -442,7 +444,7 @@ func TestS135SubmitLockScope(t *testing.T) {
 	if _, err := Submit(target, mustMarshal(t, v), resolve); err != nil {
 		t.Fatal(err)
 	}
-	for _, event := range []string{"parse", "model", "hygiene", "normalise"} {
+	for _, event := range []string{"parse", "model", "hygiene", "normalise", "token-check"} {
 		if seen[event] == 0 {
 			t.Errorf("missing %s event", event)
 		}
@@ -452,7 +454,7 @@ func TestS135SubmitLockScope(t *testing.T) {
 	}
 	restore()
 	t.Run("store recheck", func(t *testing.T) {
-		target, data, baseResolver := submitFixture(t)
+		target, data, baseResolver := authorisedSubmitFixture(t)
 		before, err := os.ReadFile(filepath.Join(target.Dir, dispositionsFileName))
 		if err != nil {
 			t.Fatal(err)
@@ -491,7 +493,7 @@ func TestS135SubmitLockScope(t *testing.T) {
 func TestS135NormaliseGrowth(t *testing.T) {
 	for _, kind := range []string{"REQUEST_CHANGES", "REJECT", "hard_block"} {
 		t.Run(kind, func(t *testing.T) {
-			target, data, resolve := submitFixture(t)
+			target, data, resolve := authorisedSubmitFixture(t)
 			v, err := ParseVerdictV2(data)
 			if err != nil {
 				t.Fatal(err)
@@ -556,7 +558,7 @@ func TestS135NormaliseGrowth(t *testing.T) {
 }
 
 func TestS135ArtifactPathUnchanged(t *testing.T) {
-	target, data, resolve := submitFixture(t)
+	target, data, resolve := authorisedSubmitFixture(t)
 	v, err := ParseVerdictV2(data)
 	if err != nil {
 		t.Fatal(err)

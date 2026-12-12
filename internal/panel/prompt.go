@@ -74,12 +74,8 @@ func RenderSlotPrompt(in PromptInput) string {
 			b.WriteString("Cannot render the submission command: the verdict path contains a non-printable character or invalid UTF-8.\n")
 		} else {
 			b.WriteString("Submit the verdict JSON through this command:\n")
-			if in.LeaseStep != "" {
-				b.WriteString("mindspec panel submit --file " + promptShellQuote(verdictPath) + " --lease <token>\n")
-				b.WriteString("Replace <token> with the token that mindspec lease " + promptShellQuote(termsafe.Escape(in.LeaseStep)) + " printed.\n")
-			} else {
-				b.WriteString("mindspec panel submit --file " + promptShellQuote(verdictPath) + "\n")
-			}
+			b.WriteString("mindspec panel submit --file " + promptShellQuote(verdictPath) + " --token -\n")
+			b.WriteString("Send the submission token from panel checkout --dispatch on stdin. Or call the " + SubmitTool + " tool with token, target and payload.\n")
 		}
 	} else if in.Checkout != "" && in.Prompt != "" {
 		b.WriteString("Make the slot attempt through this command:\n" + termsafe.Escape(in.Checkout) + "\n")

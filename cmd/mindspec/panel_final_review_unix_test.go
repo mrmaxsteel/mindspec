@@ -216,7 +216,6 @@ func TestPanelLaunch_UnsafeOutputClassification(t *testing.T) {
 }
 
 func TestPanelSubmit_OversizeInputParity(t *testing.T) {
-	var messages []string
 	for _, stdin := range []bool{false, true} {
 		t.Run(map[bool]string{false: "file", true: "stdin"}[stdin], func(t *testing.T) {
 			f := newCLIV2(t)
@@ -231,13 +230,13 @@ func TestPanelSubmit_OversizeInputParity(t *testing.T) {
 				t.Cleanup(func() { rootCmd.SetIn(nil) })
 			}
 			_, err := runPanelVerbCmd(f.args(file)...)
-			if err == nil || !strings.Contains(err.Error(), "/: file exceeds 1 MiB") || !strings.Contains(err.Error(), "recovery:") {
+			want := "/: file exceeds 1 MiB"
+			if stdin {
+				want = "cannot share stdin"
+			}
+			if err == nil || !strings.Contains(err.Error(), want) || !strings.Contains(err.Error(), "recovery:") {
 				t.Fatalf("oversize input needs validator pointer and recovery: %v", err)
 			}
-			messages = append(messages, err.Error())
 		})
-	}
-	if len(messages) == 2 && messages[0] != messages[1] {
-		t.Fatalf("file and stdin messages differ: %q", messages)
 	}
 }

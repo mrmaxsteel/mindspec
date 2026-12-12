@@ -13,6 +13,7 @@ import (
 	"github.com/mrmaxsteel/mindspec/internal/next/kernel"
 	"github.com/mrmaxsteel/mindspec/internal/next/kernel/kerneltest"
 	"github.com/mrmaxsteel/mindspec/internal/panel"
+	"github.com/mrmaxsteel/mindspec/internal/panel/paneltest"
 )
 
 func judgePanelFixture(t *testing.T, stray bool) (*kerneltest.Fixture, string, string, string) {
@@ -62,7 +63,7 @@ func panelJudgeSubmit(t *testing.T, f *kerneltest.Fixture, gate, old, newest, va
 	f.Must(err)
 	file := filepath.Join(t.TempDir(), "judgement.json")
 	f.Must(os.WriteFile(file, data, 0600))
-	_, err = kernel.Submit(f.State(), kernel.SubmitOptions{Step: judge, Lease: lease.Token, Record: file})
+	_, err = kernel.Submit(f.State(), kernel.SubmitOptions{Step: judge, Token: lease.SubmissionToken, Record: file})
 	f.Must(err)
 }
 
@@ -109,7 +110,7 @@ func TestS134PanelRefute_FrozenSubjectAndReadSet(t *testing.T) {
 				bytes, err := os.ReadFile(changedPath)
 				f.Must(err)
 				f.Must(os.WriteFile(changedPath, append(bytes, '\n'), 0600))
-				_, err = panel.Submit(panel.SubmitTarget{Dir: dir, Spec: f.SpecID, Panel: "review", Slot: "R2", Round: 1}, append(bytes, '\n'), func(panel.Panel, panel.RosterSlot) (panel.SubmitResolution, error) {
+				_, err = panel.Submit(panel.SubmitTarget{Dir: dir, Spec: f.SpecID, Panel: "review", Slot: "R2", Round: 1, Token: paneltest.Dispatch(t, dir, "R2", "", 0)}, append(bytes, '\n'), func(panel.Panel, panel.RosterSlot) (panel.SubmitResolution, error) {
 					return panel.SubmitResolution{Family: "harness", Model: "test-model", RunnerKind: "harness", RunnerSource: "default"}, nil
 				})
 				f.Must(err)

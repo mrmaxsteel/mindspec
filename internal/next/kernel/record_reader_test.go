@@ -79,24 +79,24 @@ func TestTally_EditedVerdictWithLedgerLineDoesNotCount(t *testing.T) {
 	f, id, lease, subject := slotRecordFixture(t)
 	rc := strings.Replace(verdictBytes(subject, "R1"), `"verdict":"APPROVE"`, `"verdict":"REQUEST_CHANGES"`, 1)
 	rc = strings.Replace(rc, `"concrete_changes_required":[]`, `"concrete_changes_required":[{"text":"defect","basis":"traced"}]`, 1)
-	if _, err := kernel.Submit(f.State(), kernel.SubmitOptions{Step: id, Lease: lease.Token, Artifact: attemptVerdict(t, f, "R1", rc)}); err != nil {
+	if _, err := submitActor(t, f, kernel.SubmitOptions{Step: id, Token: lease.SubmissionToken, Artifact: attemptVerdict(t, f, "R1", rc)}); err != nil {
 		t.Fatal(err)
 	}
 	path, err := kernel.SlotVerdictPath(f.State(), id)
 	f.Must(err)
 	path = filepath.Join(f.Root, path)
 	resolve := func(panel.Panel, panel.RosterSlot) (panel.SubmitResolution, error) {
-		return panel.SubmitResolution{Family: "harness", Model: "test", RunnerKind: "harness", RunnerSource: "default"}, nil
+		return panel.SubmitResolution{Family: "harness", Model: "test-model", RunnerKind: "harness", RunnerSource: "default"}, nil
 	}
 	f.Must(os.WriteFile(path, []byte(rc), 0644))
-	_, err = panel.Submit(panel.SubmitTarget{Dir: filepath.Dir(path), Spec: f.SpecID, Panel: "panel", Slot: "R1", Round: 1}, []byte(rc), resolve)
+	_, err = panel.Submit(authorisePanelTest(t, panel.SubmitTarget{Dir: filepath.Dir(path), Spec: f.SpecID, Panel: "panel", Slot: "R1", Round: 1}), []byte(rc), resolve)
 	f.Must(err)
 	if got := slotTally(t, f, "R1"); got != panel.VerdictRequestChanges {
 		t.Fatalf("tally after the submit: %q, want %s", got, panel.VerdictRequestChanges)
 	}
 	approve := verdictBytes(subject, "R1")
 	f.Must(os.WriteFile(path, []byte(approve), 0644))
-	_, err = panel.Submit(panel.SubmitTarget{Dir: filepath.Dir(path), Spec: f.SpecID, Panel: "panel", Slot: "R1", Round: 1}, []byte(approve), resolve)
+	_, err = panel.Submit(authorisePanelTest(t, panel.SubmitTarget{Dir: filepath.Dir(path), Spec: f.SpecID, Panel: "panel", Slot: "R1", Round: 1}), []byte(approve), resolve)
 	f.Must(err)
 	if got := slotTally(t, f, "R1"); got != "file differs from the stored record" {
 		t.Fatalf("edited verdict with a ledger line: %q, want the record refusal", got)
@@ -108,8 +108,8 @@ func TestTally_EditedVerdictWithLedgerLineDoesNotCount(t *testing.T) {
 func publishSlot(t *testing.T, f *kerneltest.Fixture, dir, slot, data string) {
 	t.Helper()
 	f.Must(os.WriteFile(filepath.Join(dir, slot+"-round-1.json"), []byte(data), 0644))
-	_, err := panel.Submit(panel.SubmitTarget{Dir: dir, Spec: f.SpecID, Panel: "panel", Slot: slot, Round: 1}, []byte(data), func(panel.Panel, panel.RosterSlot) (panel.SubmitResolution, error) {
-		return panel.SubmitResolution{Family: "harness", Model: "test", RunnerKind: "harness", RunnerSource: "default"}, nil
+	_, err := panel.Submit(authorisePanelTest(t, panel.SubmitTarget{Dir: dir, Spec: f.SpecID, Panel: "panel", Slot: slot, Round: 1}), []byte(data), func(panel.Panel, panel.RosterSlot) (panel.SubmitResolution, error) {
+		return panel.SubmitResolution{Family: "harness", Model: "test-model", RunnerKind: "harness", RunnerSource: "default"}, nil
 	})
 	f.Must(err)
 }
@@ -127,7 +127,7 @@ func requestChanges(subject, slot, finding string) string {
 func TestTally_CorruptStoredRecordDoesNotCountDiskVerdict(t *testing.T) {
 	f, id, lease, subject := slotRecordFixture(t)
 	rc := requestChanges(subject, "R1", "defect")
-	_, err := kernel.Submit(f.State(), kernel.SubmitOptions{Step: id, Lease: lease.Token, Artifact: attemptVerdict(t, f, "R1", rc)})
+	_, err := submitActor(t, f, kernel.SubmitOptions{Step: id, Token: lease.SubmissionToken, Artifact: attemptVerdict(t, f, "R1", rc)})
 	f.Must(err)
 	rel, err := kernel.SlotVerdictPath(f.State(), id)
 	f.Must(err)
@@ -136,7 +136,7 @@ func TestTally_CorruptStoredRecordDoesNotCountDiskVerdict(t *testing.T) {
 	id2 := strings.TrimSuffix(id, "R1") + "R2"
 	l2 := leaseActor(t, f, id2, kernel.LeaseDeps{})
 	approve2 := verdictBytes(subject, "R2")
-	_, err = kernel.Submit(f.State(), kernel.SubmitOptions{Step: id2, Lease: l2.Token, Artifact: attemptVerdict(t, f, "R2", approve2)})
+	_, err = submitActor(t, f, kernel.SubmitOptions{Step: id2, Token: l2.SubmissionToken, Artifact: attemptVerdict(t, f, "R2", approve2)})
 	f.Must(err)
 	publishSlot(t, f, dir, "R2", approve2)
 	publishSlot(t, f, dir, "R1", verdictBytes(subject, "R1"))
@@ -169,7 +169,7 @@ func TestTally_CorruptStoredRecordDoesNotCountDiskVerdict(t *testing.T) {
 func TestTally_EditedVerdictWithOpenRetryDoesNotCount(t *testing.T) {
 	f, id, lease, subject := slotRecordFixture(t)
 	rc := requestChanges(subject, "R1", "defect")
-	_, err := kernel.Submit(f.State(), kernel.SubmitOptions{Step: id, Lease: lease.Token, Artifact: attemptVerdict(t, f, "R1", rc)})
+	_, err := submitActor(t, f, kernel.SubmitOptions{Step: id, Token: lease.SubmissionToken, Artifact: attemptVerdict(t, f, "R1", rc)})
 	f.Must(err)
 	rel, err := kernel.SlotVerdictPath(f.State(), id)
 	f.Must(err)
@@ -201,7 +201,7 @@ func TestTally_ReceiptWithoutRecordHashDoesNotCountDiskVerdict(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			f, id, lease, subject := slotRecordFixture(t)
 			rc := requestChanges(subject, "R1", "defect")
-			_, err := kernel.Submit(f.State(), kernel.SubmitOptions{Step: id, Lease: lease.Token, Artifact: attemptVerdict(t, f, "R1", rc)})
+			_, err := submitActor(t, f, kernel.SubmitOptions{Step: id, Token: lease.SubmissionToken, Artifact: attemptVerdict(t, f, "R1", rc)})
 			f.Must(err)
 			rel, err := kernel.SlotVerdictPath(f.State(), id)
 			f.Must(err)
@@ -237,7 +237,7 @@ func TestRepair_RecordChangedAfterReceiptOpensRetry(t *testing.T) {
 	put(t, filepath.Join(f.Root, ".beads", "config.yaml"), "types.custom: gate,step\n")
 	useDefaultRules(t)
 	data := verdictBytes(subject, "R1")
-	_, err := kernel.Submit(f.State(), kernel.SubmitOptions{Step: id, Lease: lease.Token, Artifact: attemptVerdict(t, f, "R1", data)})
+	_, err := submitActor(t, f, kernel.SubmitOptions{Step: id, Token: lease.SubmissionToken, Artifact: attemptVerdict(t, f, "R1", data)})
 	f.Must(err)
 	rel, err := kernel.SlotVerdictPath(f.State(), id)
 	f.Must(err)
@@ -251,7 +251,7 @@ func TestRepair_RecordChangedAfterReceiptOpensRetry(t *testing.T) {
 		t.Fatalf("next action lists a repair for a changed record: %+v", out.Run)
 	}
 	before := kerneltest.Snapshot(t, f)
-	_, err = kernel.Submit(f.State(), kernel.SubmitOptions{Step: id, Repair: true, Reason: "recover"})
+	_, err = submitActor(t, f, kernel.SubmitOptions{Step: id, Repair: true, Reason: "recover"})
 	recovery := "run mindspec next-action '" + f.SpecID + "' --apply; it opens the retry " + id + ".a2, then submit the verdict of that retry"
 	assertSubmitRefusal(t, err, "stored record differs from its receipt", recovery)
 	if kerneltest.Snapshot(t, f) != before {
@@ -289,7 +289,7 @@ func TestNextAction_ApplyAfterEditedVerdictListsRetry(t *testing.T) {
 		v := paneltest.Verdict(panel.VerdictApprove)
 		v.Slot, v.Round, v.ReviewedSHA, v.Model = slot, 1, gateHead(t, f, gate), "test-model"
 		data := paneltest.Bytes(t, v)
-		_, err := panel.Submit(panel.SubmitTarget{Dir: dir, Spec: f.SpecID, Panel: "review", Slot: slot, Round: 1}, data, func(panel.Panel, panel.RosterSlot) (panel.SubmitResolution, error) {
+		_, err := panel.Submit(authorisePanelTest(t, panel.SubmitTarget{Dir: dir, Spec: f.SpecID, Panel: "review", Slot: slot, Round: 1}), data, func(panel.Panel, panel.RosterSlot) (panel.SubmitResolution, error) {
 			return panel.SubmitResolution{Family: "harness", Model: "test-model", RunnerKind: "harness", RunnerSource: "default"}, nil
 		})
 		f.Must(err)

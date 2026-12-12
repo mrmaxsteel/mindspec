@@ -2,7 +2,9 @@
 package paneltest
 
 import (
+	"crypto/sha256"
 	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -18,6 +20,7 @@ type Fixture struct {
 	Dir     string
 	Panel   panel.Panel
 	SlotDir string
+	t       testing.TB
 }
 
 func New(t testing.TB) Fixture { return newFixture(t, 2) }
@@ -33,7 +36,7 @@ func newFixture(t testing.TB, schema int) Fixture {
 	if err := panel.WriteSnapshot(dir, p); err != nil {
 		t.Fatal(err)
 	}
-	f := Fixture{Dir: dir, Panel: p, SlotDir: filepath.Join(root, "scratch", "test", "p", "r1", "R1")}
+	f := Fixture{t: t, Dir: dir, Panel: p, SlotDir: filepath.Join(root, "scratch", "test", "p", "r1", "R1")}
 	f.Round(t, schema)
 	return f
 }
@@ -80,7 +83,7 @@ func Bytes(t testing.TB, v panel.VerdictV2) []byte {
 	return b
 }
 func (f Fixture) Launch(status string, round, attempt int) panel.LaunchRecord {
-	return panel.LaunchRecord{Record: panel.RecordLaunch, Spec: f.Panel.Spec, Panel: filepath.Base(f.Dir), Slot: "R1", Round: round, Attempt: attempt, Family: "harness", Model: "m", Status: status, RunnerKind: "harness", RunnerSource: "default", CreatedAt: CreatedAt, PGID: 100, ArgvSHA256: strings.Repeat("b", 64), NonceSHA256: strings.Repeat("c", 64)}
+	return panel.LaunchRecord{Record: panel.RecordLaunch, Spec: f.Panel.Spec, Panel: filepath.Base(f.Dir), Slot: "R1", Round: round, Attempt: attempt, Family: "harness", Model: "m", Status: status, RunnerKind: "harness", RunnerSource: "default", CreatedAt: CreatedAt, TokenSHA256: fmt.Sprintf("%x", sha256.Sum256([]byte("test-only-submission-credential"))), PGID: 100, ArgvSHA256: strings.Repeat("b", 64), NonceSHA256: strings.Repeat("c", 64)}
 }
 func (f Fixture) Attempt(t testing.TB, k int) string {
 	t.Helper()
@@ -95,5 +98,18 @@ func Resolve(p panel.Panel, s panel.RosterSlot) (panel.SubmitResolution, error) 
 	return panel.SubmitResolution{Family: s.Family, Model: s.Model, RunnerKind: "harness", RunnerSource: "default"}, nil
 }
 func (f Fixture) Target() panel.SubmitTarget {
-	return panel.SubmitTarget{Dir: f.Dir, Spec: f.Panel.Spec, Panel: filepath.Base(f.Dir), Slot: "R1", Round: f.Panel.Round, SlotDir: f.SlotDir}
+	rows, err := panel.SlotAttempts(f.Dir, f.Panel.Round)
+	if err != nil {
+		f.t.Fatal(err)
+	}
+	started := false
+	for _, e := range rows["R1"] {
+		if e.Status == "started" || e.Status == "dispatched" {
+			started = true
+		}
+	}
+	if !started {
+		Seed(f.t, f.Dir, f.Launch("dispatched", f.Panel.Round, 1))
+	}
+	return panel.SubmitTarget{Token: "test-only-submission-credential", Dir: f.Dir, Spec: f.Panel.Spec, Panel: filepath.Base(f.Dir), Slot: "R1", Round: f.Panel.Round, SlotDir: f.SlotDir}
 }

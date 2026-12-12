@@ -102,11 +102,11 @@ func s135FailureCase(t *testing.T, receiptOnly bool) {
 	f, id, deps := actorFixture(t)
 	lease := leaseActor(t, f, id, deps)
 	commit := actorCommit(t, f, "proof.json", "{}", "bead/"+f.Items[0])
-	options := kernel.SubmitOptions{Step: id, Lease: lease.Token, Commit: commit}
+	options := kernel.SubmitOptions{Step: id, Token: lease.SubmissionToken, Commit: commit}
 	initial := s135Snapshot(t, f)
 	f.Fake.Calls = nil
 	f.Fake.Writes = 0
-	_, err := kernel.Submit(f.State(), options)
+	_, err := submitActor(t, f, options)
 	f.Must(err)
 	expected := s135Snapshot(t, f)
 	count := f.Fake.Writes
@@ -129,7 +129,7 @@ func s135FailureCase(t *testing.T, receiptOnly bool) {
 		t.Run(fmt.Sprintf("write-%d", fail), func(t *testing.T) {
 			s135Restore(t, f, initial)
 			f.Fake.FailWrite = fail
-			_, err := kernel.Submit(f.State(), options)
+			_, err := submitActor(t, f, options)
 			if err == nil {
 				t.Fatal("injected write did not fail")
 			}
@@ -138,7 +138,7 @@ func s135FailureCase(t *testing.T, receiptOnly bool) {
 				t.Fatal("failed command stored a receipt")
 			}
 			f.Fake.FailWrite = 0
-			_, err = kernel.Submit(f.State(), options)
+			_, err = submitActor(t, f, options)
 			f.Must(err)
 			if got := s135Snapshot(t, f); string(got) != string(expected) {
 				t.Fatalf("retry differs from clean run\ngot %s\nwant %s", got, expected)
@@ -169,7 +169,7 @@ func s135VerifyFailureCase(t *testing.T, receiptOnly bool) {
 	t.Setenv("S135_FOLLOW_UP", filepath.Join(fake, "follow-up.json"))
 	f.Must(os.WriteFile(filepath.Join(fake, "bd"), []byte("#!/bin/sh\nif [ \"$1\" != show ] || [ \"$2\" != follow-up ]; then exit 1; fi\ncat \"$S135_FOLLOW_UP\"\n"), 0700))
 	t.Setenv("PATH", fake+string(os.PathListSeparator)+os.Getenv("PATH"))
-	lease, err := kernel.Lease(f.State(), kernel.LeaseOptions{Step: id}, kernel.LeaseDeps{})
+	lease, err := testLease(t, f, kernel.LeaseOptions{Step: id}, kernel.LeaseDeps{})
 	f.Must(err)
 	dir := filepath.Join(f.SpecDir, "reviews", "review")
 	paths := []string{filepath.Join(dir, "dispositions.jsonl"), filepath.Join(dir, panel.FileName)}
@@ -334,7 +334,7 @@ func TestS135LockScope(t *testing.T) {
 				}
 			}))
 			if name == "lease" {
-				_, err := kernel.Lease(f.State(), kernel.LeaseOptions{Step: id}, deps)
+				_, err := testLease(t, f, kernel.LeaseOptions{Step: id}, deps)
 				f.Must(err)
 			} else {
 				_, err := kernel.NextAction(f.State(), true)
@@ -393,7 +393,7 @@ func TestS135ConcurrentWriteRefused(t *testing.T) {
 		f.Fake.Records[r.ID] = r
 		return f.Root, nil
 	}
-	_, err := kernel.Lease(f.State(), kernel.LeaseOptions{Step: id}, deps)
+	_, err := testLease(t, f, kernel.LeaseOptions{Step: id}, deps)
 	if err == nil || !strings.Contains(err.Error(), "store changed") {
 		t.Fatalf("stale inputs were accepted: %v", err)
 	}
@@ -419,7 +419,7 @@ func TestS135LeaseWriteFailure(t *testing.T) {
 			f.Must(f.Store.WriteMetadata(f.Epic, map[string]any{"mindspec_phase": "plan"}))
 			initial := s135Snapshot(t, f)
 			f.Fake.Writes = 0
-			_, err := kernel.Lease(f.State(), options, deps)
+			_, err := testLease(t, f, options, deps)
 			f.Must(err)
 			count := f.Fake.Writes
 			normalize := func() string {
@@ -431,6 +431,7 @@ func TestS135LeaseWriteFailure(t *testing.T) {
 						f.Must(err)
 						if has && lease.TokenHash != "" {
 							lease.TokenHash = "issued-token"
+							lease.SubmissionSHA256 = "issued-submission-token"
 							r.Metadata[kernel.KeyLease] = lease
 							rows[key] = r
 						}
@@ -445,13 +446,13 @@ func TestS135LeaseWriteFailure(t *testing.T) {
 				t.Run(fmt.Sprintf("write-%d", fail), func(t *testing.T) {
 					s135Restore(t, f, initial)
 					f.Fake.FailWrite = fail
-					result, err := kernel.Lease(f.State(), options, deps)
+					result, err := testLease(t, f, options, deps)
 					if err != nil {
 						if result.Token != "" {
 							t.Fatal("failed grant returned a token")
 						}
 						f.Fake.FailWrite = 0
-						result, err = kernel.Lease(f.State(), options, deps)
+						result, err = testLease(t, f, options, deps)
 						f.Must(err)
 						if normalize() != want {
 							t.Fatal("lease retry differs from clean run")
@@ -627,7 +628,7 @@ func TestS135ResumeAfterLeaseChange(t *testing.T) {
 				a := leaseActor(t, f, id, deps)
 				commit := actorCommit(t, f, "proof.json", "{}", "bead/"+f.Items[0])
 				f.Fake.Writes, f.Fake.FailWrite = 0, 2
-				_, err := kernel.Submit(f.State(), kernel.SubmitOptions{Step: id, Lease: a.Token, Commit: commit})
+				_, err := submitActor(t, f, kernel.SubmitOptions{Step: id, Token: a.SubmissionToken, Commit: commit})
 				if err == nil || f.Fake.Records[f.ID(id)].Metadata[kernel.KeyPending] == nil {
 					t.Fatal("partial submit did not leave a continuation")
 				}
@@ -639,15 +640,15 @@ func TestS135ResumeAfterLeaseChange(t *testing.T) {
 					kerneltest.SetClock(t, a.Lease.Expires.Add(time.Minute))
 				}
 				f.Store.ResetIndex()
-				b, err := kernel.Lease(f.State(), options, deps)
+				b, err := testLease(t, f, options, deps)
 				f.Must(err)
 				submit := func(token string) error {
 					f.Store.ResetIndex()
-					_, err := kernel.Submit(f.State(), kernel.SubmitOptions{Step: id, Lease: token, Commit: commit})
+					_, err := submitActor(t, f, kernel.SubmitOptions{Step: id, Token: token, Commit: commit})
 					return err
 				}
 				if lateFirst {
-					err = submit(a.Token)
+					err = submit(a.SubmissionToken)
 					if err == nil {
 						r := f.Fake.Records[f.ID(id)]
 						receipt, _, e := kernel.Decode[kernel.Receipt](r.Metadata, kernel.KeyClose)
@@ -660,8 +661,8 @@ func TestS135ResumeAfterLeaseChange(t *testing.T) {
 						return
 					}
 				}
-				f.Must(submit(b.Token))
-				if err := submit(a.Token); err == nil {
+				f.Must(submit(b.SubmissionToken))
+				if err := submit(a.SubmissionToken); err == nil {
 					t.Fatal("old actor replaced the new holder's receipt")
 				}
 				r := f.Fake.Records[f.ID(id)]

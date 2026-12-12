@@ -48,7 +48,7 @@ func refusedPanel(t *testing.T, f *kerneltest.Fixture, gate, slug string, n int,
 		v.ReviewedSHA = gateHead(t, f, gate)
 		v.Model = "test-model"
 		data := paneltest.Bytes(t, v)
-		_, err := panel.Submit(panel.SubmitTarget{Dir: dir, Spec: f.SpecID, Panel: slug, Slot: slot, Round: n}, data, func(panel.Panel, panel.RosterSlot) (panel.SubmitResolution, error) {
+		_, err := panel.Submit(authorisePanelTest(t, panel.SubmitTarget{Dir: dir, Spec: f.SpecID, Panel: slug, Slot: slot, Round: n}), data, func(panel.Panel, panel.RosterSlot) (panel.SubmitResolution, error) {
 			return panel.SubmitResolution{Family: "harness", Model: "test-model", RunnerKind: "harness", RunnerSource: "default"}, nil
 		})
 		f.Must(err)
@@ -177,7 +177,7 @@ func TestS134Reject_LimitAcrossPanels(t *testing.T) {
 			}
 			old, _, err := kernel.Decode[kernel.GateRound](record(t, f, gate).Metadata, kernel.KeyRound)
 			f.Must(err)
-			out, err = kernel.Submit(f.State(), kernel.SubmitOptions{Step: d, Answer: "continue:1"})
+			out, err = submitActor(t, f, kernel.SubmitOptions{Step: d, Answer: "continue:1"})
 			f.Must(err)
 			assertNoPanel(t, out, target)
 			after, _, err := kernel.Decode[kernel.GateRound](record(t, f, gate).Metadata, kernel.KeyRound)
@@ -215,7 +215,7 @@ func TestS134Reject_ForeignChildAnswerReleasesFix(t *testing.T) {
 	f.Must(err)
 	var foreign kernel.Record
 	f.Must(json.Unmarshal(raw, &foreign))
-	out, err := kernel.Submit(f.State(), kernel.SubmitOptions{Step: d, Answer: "fix"})
+	out, err := submitActor(t, f, kernel.SubmitOptions{Step: d, Answer: "fix"})
 	f.Must(err)
 	receipt, _, err := kernel.Decode[kernel.Receipt](record(t, f, d).Metadata, kernel.KeyClose)
 	f.Must(err)
@@ -243,13 +243,13 @@ func TestS134Reject_LocalDecision(t *testing.T) {
 	if !strings.Contains(record(t, f, d).Title, "halt stops the spec and every work item") {
 		t.Fatal("halt scope missing from decision text")
 	}
-	_, err := kernel.Lease(f.State(), kernel.LeaseOptions{Step: gate + ".r2.fix"}, kernel.LeaseDeps{})
+	_, err := testLease(t, f, kernel.LeaseOptions{Step: gate + ".r2.fix"}, kernel.LeaseDeps{})
 	if err == nil || !strings.Contains(err.Error(), d) {
 		t.Fatalf("unanswered decision allowed fix lease: %v", err)
 	}
-	_, err = kernel.Submit(f.State(), kernel.SubmitOptions{Step: d, Answer: "fix"})
+	_, err = submitActor(t, f, kernel.SubmitOptions{Step: d, Answer: "fix"})
 	f.Must(err)
-	_, err = kernel.Lease(f.State(), kernel.LeaseOptions{Step: gate + ".r2.fix"}, kernel.LeaseDeps{})
+	_, err = testLease(t, f, kernel.LeaseOptions{Step: gate + ".r2.fix"}, kernel.LeaseDeps{})
 	f.Must(err)
 }
 func TestS134Reject_RequestChanges(t *testing.T) {
@@ -436,7 +436,7 @@ func TestS134Reject_RawFixCloseAfterCommit(t *testing.T) {
 func TestS134Final_FixBrief(t *testing.T) {
 	f, gate, _ := limitFixture(t, true)
 	reduce(t, f, true)
-	out, err := kernel.Submit(f.State(), kernel.SubmitOptions{Step: gate + ".decide.limit.r5", Answer: "continue:1"})
+	out, err := submitActor(t, f, kernel.SubmitOptions{Step: gate + ".decide.limit.r5", Answer: "continue:1"})
 	f.Must(err)
 	fix := gate + ".r6.fix"
 	for _, a := range out.Actions {
@@ -481,10 +481,10 @@ func TestS134Submit_FixPreservesRound(t *testing.T) {
 	reproduceVerify(t, f, gate)
 	reduce(t, f, true)
 	fix := gate + ".r2.fix"
-	lease, err := kernel.Lease(f.State(), kernel.LeaseOptions{Step: fix}, kernel.LeaseDeps{})
+	lease, err := testLease(t, f, kernel.LeaseOptions{Step: fix}, kernel.LeaseDeps{})
 	f.Must(err)
 	commit := actorCommit(t, f, "fix-proof.txt", "fixed", "bead/"+f.Items[0])
-	out, err := kernel.Submit(f.State(), kernel.SubmitOptions{Step: fix, Lease: lease.Token, Commit: commit})
+	out, err := submitActor(t, f, kernel.SubmitOptions{Step: fix, Token: lease.SubmissionToken, Commit: commit})
 	f.Must(err)
 	out = panelAfterDraft(t, f, gate, out)
 	round, _, err := kernel.Decode[kernel.GateRound](record(t, f, gate).Metadata, kernel.KeyRound)
@@ -547,7 +547,7 @@ func TestS134Submit_ExcludedDecisionAnswerHoldsRound(t *testing.T) {
 		t.Fatalf("missing initial round: %+v", before)
 	}
 	beadCommit(t, f, "bead/"+f.Items[0])
-	out, err := kernel.Submit(f.State(), kernel.SubmitOptions{Step: d, Answer: "fix"})
+	out, err := submitActor(t, f, kernel.SubmitOptions{Step: d, Answer: "fix"})
 	f.Must(err)
 	after, _, err := kernel.Decode[kernel.GateRound](record(t, f, gate).Metadata, kernel.KeyRound)
 	f.Must(err)
@@ -580,8 +580,8 @@ func TestS134Submit_ExcludedClosedFixHoldsRound(t *testing.T) {
 		t.Fatalf("missing initial round: %+v", before)
 	}
 	head := beadCommit(t, f, "bead/"+f.Items[0])
-	_, err = kernel.Submit(f.State(), kernel.SubmitOptions{Step: fix, Lease: "stale-token", Commit: head})
-	if err == nil || !strings.Contains(err.Error(), "lease token is not current") {
+	_, err = submitActor(t, f, kernel.SubmitOptions{Step: fix, Token: "stale-token", Commit: head})
+	if err == nil || !strings.Contains(err.Error(), "step has no current lease") {
 		t.Fatalf("submit did not refuse the stale lease: %v", err)
 	}
 	// The pre-pass stands after refusal, but must not open a round for this fix.

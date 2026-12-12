@@ -8,7 +8,6 @@ import (
 	"io"
 	"os"
 	"path/filepath"
-	"time"
 
 	"github.com/mrmaxsteel/mindspec/internal/termsafe"
 )
@@ -28,6 +27,7 @@ type ToolTarget struct {
 	Attempt    int    `json:"attempt,omitempty"`
 	AttemptDir string `json:"attempt_dir,omitempty"`
 	Step       string `json:"step,omitempty"`
+	Generation int    `json:"generation,omitempty"`
 }
 
 // ToolBackend keeps protocol handling separate from submission and storage.
@@ -41,58 +41,14 @@ type ToolBackend interface {
 type SlotToolBackend struct{ Resolve SubmitResolver }
 
 func (b SlotToolBackend) SubmitSlot(t ToolTarget, token string, payload json.RawMessage) (any, error) {
-	refuse := func(message string) error {
-		return termsafe.NewFailure(message, "start a new slot attempt with mindspec panel launch or panel checkout --dispatch")
-	}
 	if t.Kind != "slot" || t.Attempt <= 0 || !layoutComponent(t.Slot) {
-		return nil, refuse("invalid submission target")
+		return nil, termsafe.NewFailure("invalid submission target", "start a new slot attempt")
 	}
-	reg := load(t.Dir)
-	if reg.Err != nil {
-		return nil, reg.Err
-	}
-	if reg.Panel.Abandoned || reg.Panel.Round != t.Round || filepath.Base(t.Dir) != t.Panel || (t.Spec != "" && reg.Panel.Spec != t.Spec) {
-		return nil, refuse("submission target is no longer current")
-	}
-	var start LaunchRecord
-	checkOpen := func() error {
-		events, err := SlotAttempts(t.Dir, t.Round)
-		if err != nil {
-			return err
-		}
-		ended := false
-		for _, event := range events[t.Slot] {
-			if event.Status == "started" || event.Status == "dispatched" {
-				if event.Attempt >= start.Attempt {
-					start = event.LaunchRecord
-				}
-			} else if event.Attempt == t.Attempt {
-				ended = true
-			}
-		}
-		if start.Attempt != t.Attempt || ended || !TokenMatches(token, start.TokenSHA256) {
-			return refuse("submission token is invalid or the attempt has ended")
-		}
-		return nil
-	}
-	if payloadContainsToken(payload, token) {
-		return nil, refuse("payload must not contain the submission credential")
-	}
-	selected, err := Submit(SubmitTarget{Dir: t.Dir, Spec: t.Spec, Panel: t.Panel, Slot: t.Slot, Round: t.Round, Via: "launch", Attempt: t.Attempt, Check: checkOpen}, payload, b.Resolve)
-	if err != nil || !selected.UsableFinal() {
-		return selected, err
-	}
-	// The attempt owns this result even when Submit reuses identical bytes.
-	end := start
-	end.Status, end.Seq, end.CreatedAt = "submitted", selected.Seq, time.Now().UTC().Format(time.RFC3339Nano)
-	raw, err := json.Marshal(end)
-	if err != nil {
-		return selected, err
-	}
-	return selected, AppendRecordsWithCheck(t.Dir, checkOpen, raw)
+	return Submit(SubmitTarget{Dir: t.Dir, Spec: t.Spec, Panel: t.Panel, Slot: t.Slot, Round: t.Round, Via: "launch", Attempt: t.Attempt, Token: token, Step: t.Step, Generation: t.Generation}, payload, b.Resolve)
 }
 
-func payloadContainsToken(payload []byte, token string) bool {
+// PayloadContainsToken checks decoded string leaves and keys without disclosing the token.
+func PayloadContainsToken(payload []byte, token string) bool {
 	if token == "" {
 		return false
 	}

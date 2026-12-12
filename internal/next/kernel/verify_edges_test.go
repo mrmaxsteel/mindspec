@@ -72,7 +72,7 @@ func TestS134Verify_Schema1SlotRedaction(t *testing.T) {
 	if findings[0].FindingSHA256 != fmt.Sprintf("%x", sha256.Sum256([]byte(want))) {
 		t.Fatal("schema-1 slot digest must pin the redacted rationale")
 	}
-	lease, err := kernel.Lease(f.State(), kernel.LeaseOptions{Step: id}, kernel.LeaseDeps{})
+	lease, err := testLease(t, f, kernel.LeaseOptions{Step: id}, kernel.LeaseDeps{})
 	f.Must(err)
 	_, err = submitVerify(t, f, v, lease, nil)
 	f.Must(err)
@@ -112,7 +112,7 @@ func TestS134Verify_AbsoluteEvidenceStoredRelative(t *testing.T) {
 	for i := range v.Returns {
 		v.Returns[i].Evidence = abs
 	}
-	lease, err := kernel.Lease(f.State(), kernel.LeaseOptions{Step: id}, kernel.LeaseDeps{})
+	lease, err := testLease(t, f, kernel.LeaseOptions{Step: id}, kernel.LeaseDeps{})
 	f.Must(err)
 	_, err = submitVerify(t, f, v, lease, nil)
 	f.Must(err)
@@ -166,7 +166,7 @@ func TestS134Verify_DeferralAttemptHistory(t *testing.T) {
 	t.Setenv("S134_VERIFY_FOLLOW_UP", path)
 	f.Must(os.WriteFile(filepath.Join(fake, "bd"), []byte("#!/bin/sh\nif [ \"$1\" != show ] || [ \"$2\" != follow-up ]; then exit 1; fi\ncat \"$S134_VERIFY_FOLLOW_UP\"\n"), 0700))
 	t.Setenv("PATH", fake+string(os.PathListSeparator)+os.Getenv("PATH"))
-	lease, err := kernel.Lease(f.State(), kernel.LeaseOptions{Step: id}, kernel.LeaseDeps{})
+	lease, err := testLease(t, f, kernel.LeaseOptions{Step: id}, kernel.LeaseDeps{})
 	f.Must(err)
 	killed := errors.New("stopped after deferral close writes")
 	kerneltest.FailCloseOnce(f, id, killed)
@@ -180,7 +180,7 @@ func TestS134Verify_DeferralAttemptHistory(t *testing.T) {
 		t.Fatalf("crashed attempt lost its deferral: %+v", before)
 	}
 	kerneltest.SetClock(t, fixedTime.Add(time.Second))
-	lease, err = kernel.Lease(f.State(), kernel.LeaseOptions{Step: id, Take: true, Reason: "retry after crash"}, kernel.LeaseDeps{})
+	lease, err = testLease(t, f, kernel.LeaseOptions{Step: id, Take: true, Reason: "retry after crash"}, kernel.LeaseDeps{})
 	f.Must(err)
 	beforeRetry := kerneltest.Snapshot(t, f)
 	_, err = submitVerify(t, f, v, lease, nil)
@@ -199,7 +199,7 @@ func TestS134Verify_DeferralAttemptHistory(t *testing.T) {
 		t.Fatalf("want second attempt, got %s", next)
 	}
 	again.Returns[2] = v.Returns[2]
-	lease, err = kernel.Lease(f.State(), kernel.LeaseOptions{Step: next}, kernel.LeaseDeps{})
+	lease, err = testLease(t, f, kernel.LeaseOptions{Step: next}, kernel.LeaseDeps{})
 	f.Must(err)
 	_, err = submitVerify(t, f, again, lease, nil)
 	f.Must(err)

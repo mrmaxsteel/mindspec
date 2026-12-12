@@ -60,7 +60,7 @@ func seedPassingSlots(f *Fixture, gate string, reg kernel.RegistrationRecord) {
 		v := paneltest.Verdict("APPROVE")
 		v.Slot, v.Round, v.ReviewedSHA, v.Model = slot, reg.Round, reg.Subject, "test-model"
 		data := paneltest.Bytes(f.t, v)
-		_, err := panel.Submit(panel.SubmitTarget{Dir: dir, Spec: f.SpecID, Panel: reg.Slug, Slot: slot, Round: reg.Round}, data, func(p panel.Panel, roster panel.RosterSlot) (panel.SubmitResolution, error) {
+		_, err := panel.Submit(panel.SubmitTarget{Token: paneltest.Dispatch(f.t, dir, slot, "", 0), Dir: dir, Spec: f.SpecID, Panel: reg.Slug, Slot: slot, Round: reg.Round}, data, func(p panel.Panel, roster panel.RosterSlot) (panel.SubmitResolution, error) {
 			return panel.SubmitResolution{Family: roster.Family, Model: "test-model", RunnerKind: "harness", RunnerSource: "default"}, nil
 		})
 		f.Must(err)

@@ -200,7 +200,7 @@ func (f *s133DocumentFixture) deferFinding(artifact bool) string {
 		v := paneltest.Verdict(panel.VerdictRequestChanges)
 		v.ReviewedSHA = res.Panel.ReviewedHeadSHA
 		v.ConcreteChangesRequired[0].ArtifactPath = "evidence/missing.txt"
-		if _, err := panel.Submit(panel.SubmitTarget{Dir: dir, Slot: "R1", Round: 1}, paneltest.Bytes(f.t, v), paneltest.Resolve); err != nil {
+		if _, err := panel.Submit(panel.SubmitTarget{Dir: dir, Slot: "R1", Round: 1, Token: paneltest.Dispatch(f.t, dir, "R1", "", 0)}, paneltest.Bytes(f.t, v), paneltest.Resolve); err != nil {
 			f.t.Fatal(err)
 		}
 		_, err := f.approve("spec_approve")
