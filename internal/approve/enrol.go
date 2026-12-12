@@ -61,24 +61,26 @@ func approveEnrolment(root, specID, approvedBy, specDir, planPath string, result
 		if err != nil {
 			return err
 		}
-		if runPresent && (bool(approved) || strings.EqualFold(fm.Status, "Approved")) {
-			return guard.NewFailure("plan approval already belongs to an enrolment", fmt.Sprintf("mindspec next-action %s --apply", idrender.Spec(specID)))
-		}
+		alreadyApproved := bool(approved) || strings.EqualFold(fm.Status, "Approved")
 		store := kernel.NewStore(root, epic, planRunBDFn)
 		store.Spec = specID
-		read := store.All
-		if !runPresent {
-			read = store.EnrolmentRecords
+		var records []kernel.Record
+		enrolled := runPresent
+		if !runPresent || !alreadyApproved {
+			read := store.All
+			if !runPresent {
+				read = store.EnrolmentRecords
+			}
+			records, err = read()
+			if err != nil {
+				return err
+			}
+			enrolled, err = enrolWitness(specDir, epic, records)
+			if err != nil {
+				return err
+			}
 		}
-		records, err := read()
-		if err != nil {
-			return err
-		}
-		enrolled, err := enrolWitness(specDir, epic, records)
-		if err != nil {
-			return err
-		}
-		if enrolled && (bool(approved) || strings.EqualFold(fm.Status, "Approved")) {
+		if enrolled && alreadyApproved {
 			return guard.NewFailure("plan approval already belongs to an enrolment", fmt.Sprintf("mindspec next-action %s --apply", idrender.Spec(specID)))
 		}
 		vr := validate.ValidatePlan(root, specID)

@@ -66,13 +66,16 @@ func implKernelEnrolled(store *kernel.Store, dir string) (bool, error) {
 		}
 	}
 	orchestrated, err := kernelid.PanelOrchestrated(dir)
-	if err != nil || orchestrated {
-		return orchestrated, err
+	if err != nil {
+		return false, err
 	}
 	// FindEpicBySpecID has proved that this is the only epic for the spec.
 	all, err := store.ResolvedEpicRecords()
 	if err != nil {
 		return false, err
+	}
+	if orchestrated {
+		return true, nil
 	}
 	subtree := kernel.Subtree(all, store.Epic)
 	for _, r := range all {

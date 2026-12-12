@@ -132,7 +132,7 @@ func EnrolmentWitness(epic Record, rows []Record, dir string) (bool, error) {
 	return enrolled, err
 }
 
-// checkMissingEpic needs enrolment or a unique matching epic to end discovery.
+// checkMissingEpic needs epic-bound proof or a unique epic to end discovery.
 func (store *Store) checkMissingEpic(uniqueEpic bool) error {
 	dir, err := workspace.SpecDir(store.Root, store.Spec)
 	if err != nil {
@@ -143,7 +143,8 @@ func (store *Store) checkMissingEpic(uniqueEpic bool) error {
 		if epic.Type != "epic" || store.Epic != "" && epic.ID != store.Epic {
 			continue
 		}
-		enrolled, err := EnrolmentWitness(epic, store.index, dir)
+		// A panel proves spec enrolment, not this epic identity.
+		enrolled, err := EnrolmentWitness(epic, store.index, "")
 		if err != nil {
 			return err
 		}
@@ -164,11 +165,13 @@ func (store *Store) checkMissingEpic(uniqueEpic bool) error {
 		if epic.Type != "epic" || err != nil || id != store.Spec {
 			continue
 		}
-		// The scoped snapshot has already checked these epics.
+		var enrolled bool
 		if legacy[epic.ID] {
-			continue
+			// The scoped snapshot checked its keys. Disk may still prove enrolment.
+			enrolled, err = EnrolmentWitness(epic, store.index, dir)
+		} else {
+			enrolled, err = store.EpicWitness(epic, dir)
 		}
-		enrolled, err := store.EpicWitness(epic, dir)
 		if err != nil {
 			return err
 		}

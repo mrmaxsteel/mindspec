@@ -357,15 +357,15 @@ func TestS135SelectedSpecUnlabelled(t *testing.T) {
 	old := nextKernelOrphansFn
 	nextKernelOrphansFn = func(string) error { return nil }
 	t.Cleanup(func() { nextKernelOrphansFn = old })
-	for _, mode := range []string{"open-stray", "closed-stray", "foreign-panel", "foreign-enrolled"} {
+	for _, mode := range []string{"open-stray", "closed-stray", "open-orchestrated-stray", "closed-orchestrated-stray", "open-orchestrated-stray-only", "closed-orchestrated-stray-only", "foreign-panel", "foreign-enrolled"} {
 		for _, cwd := range []bool{false, true} {
 			t.Run(fmt.Sprintf("%s/cwd=%v", mode, cwd), func(t *testing.T) {
-				enrolled := strings.HasSuffix(mode, "stray")
+				enrolled := strings.Contains(mode, "stray")
 				f, log := s135Probe(t, enrolled)
 				actorCmdGit(t, f, "branch", "spec/"+f.SpecID)
 				for id, r := range f.Fake.Records {
 					r.Labels = nil
-					if mode == "closed-stray" {
+					if strings.HasPrefix(mode, "closed-") {
 						r.Status = "closed"
 						delete(r.Metadata, kernel.KeyRun)
 					}
@@ -374,13 +374,21 @@ func TestS135SelectedSpecUnlabelled(t *testing.T) {
 				other := kernel.Record{ID: "other", Type: "epic", Status: "open", Metadata: map[string]any{"spec_id": "777-other"}}
 				if enrolled {
 					other.Labels, other.Metadata["spec_id"] = []string{"spec:" + f.SpecID}, f.SpecID
-					if mode == "closed-stray" {
+					if strings.HasPrefix(mode, "closed-") {
 						other.Status = "closed"
 					}
 				} else if mode == "foreign-panel" {
 					rebindWrite(t, f.Root, ".mindspec/specs/777-other/reviews/p/panel.json", "")
 				} else {
 					other.Metadata[kernel.KeyRun] = kernel.DefaultPolicy
+				}
+				if strings.Contains(mode, "orchestrated") {
+					rel, err := filepath.Rel(f.Root, filepath.Join(f.SpecDir, "reviews", "p", "panel.json"))
+					f.Must(err)
+					rebindWrite(t, f.Root, rel, `{"orchestrated":true}`)
+				}
+				if strings.HasSuffix(mode, "-only") {
+					clear(f.Fake.Records)
 				}
 				f.Fake.Records[other.ID] = other
 				path := os.Getenv("PATH")
@@ -418,6 +426,9 @@ func TestS135SelectedSpecUnlabelled(t *testing.T) {
 				f.Must(err)
 				t.Logf("next and panel reads:\n%s", calls)
 				reads := map[string]int{"open-stray": 2, "closed-stray": 3, "foreign-panel": 6, "foreign-enrolled": 6}[mode]
+				if strings.Contains(mode, "orchestrated") {
+					reads = 2
+				}
 				if strings.Count(string(calls), "list ") != 2*reads || strings.Count(string(calls), "--type epic") != 2 {
 					t.Errorf("next and panel must each make %d reads with one epic list: %s", reads, calls)
 				}
