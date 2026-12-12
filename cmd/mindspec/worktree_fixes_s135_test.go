@@ -120,6 +120,7 @@ func TestS135IsolationRootCreate(t *testing.T) {
 	})
 	t.Run("document panel create", func(t *testing.T) {
 		f := newCheckoutFixture(t, ".mindspec-scratch")
+		slotWrite(t, filepath.Join(f.root, ".gitignore"), "/.mindspec-scratch/\n")
 		resetPanelCreateFlags(t)
 		out, err := runPanelCmd("create", "p", "--gate", "adhoc", "--target", "main", "--round", "2")
 		if err != nil {

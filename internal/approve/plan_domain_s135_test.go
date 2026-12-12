@@ -27,7 +27,7 @@ func TestS135PlanDomain(t *testing.T) {
 				if err == nil {
 					t.Fatal("plan approval accepted undeclared domain")
 				}
-				for _, want := range []string{tc.path, tc.domain, "## Impacted Domains", "recovery: add"} {
+				for _, want := range []string{tc.path, tc.domain, "## Impacted Domains", "recovery: add", "then run mindspec plan approve " + f.SpecID} {
 					if !strings.Contains(err.Error(), want) {
 						t.Fatalf("missing %q: %v", want, err)
 					}

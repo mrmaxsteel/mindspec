@@ -412,7 +412,7 @@ func Load(root string) (*Config, error) {
 		mainPath := filepath.Join(mainRoot, ".mindspec", "config.yaml")
 		localData, localErr := os.ReadFile(localPath)
 		mainData, mainErr := os.ReadFile(mainPath)
-		if (localErr == nil || os.IsNotExist(localErr)) && (mainErr == nil || os.IsNotExist(mainErr)) && !bytes.Equal(localData, mainData) {
+		if localErr == nil && mainErr == nil && !bytes.Equal(localData, mainData) {
 			fmt.Fprintf(os.Stderr, "warning: config files differ; using %s instead of %s\n", termsafe.Escape(localPath), termsafe.Escape(mainPath))
 		}
 	}

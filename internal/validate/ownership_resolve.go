@@ -31,6 +31,8 @@ package validate
 
 import (
 	"fmt"
+	"path"
+	"path/filepath"
 	"sort"
 	"strings"
 
@@ -121,6 +123,12 @@ func normalizeImpactedDomains(exec executor.Executor, root, ownerRef string, ent
 		// on-disk manifest; the coverage gate reports its state).
 		if !strings.Contains(entry, "/") {
 			appendName(entry)
+			continue
+		}
+
+		entry, err := cleanOwnedPath(root, entry)
+		if err != nil {
+			errs = append(errs, err.Error()+"; use a path within the repository")
 			continue
 		}
 
@@ -297,6 +305,26 @@ func impactedDomainsForwardOnlyErrors(exec executor.Executor, root, ownerRef str
 	return msgs
 }
 
+// cleanOwnedPath returns a clean path relative to the ownership root.
+func cleanOwnedPath(root, raw string) (string, error) {
+	clean := path.Clean(filepath.ToSlash(raw))
+	if filepath.IsAbs(clean) {
+		base, err := filepath.Abs(root)
+		if err != nil {
+			return "", err
+		}
+		rel, err := filepath.Rel(base, filepath.FromSlash(clean))
+		if err != nil {
+			return "", err
+		}
+		clean = filepath.ToSlash(rel)
+	}
+	if filepath.IsAbs(clean) || clean == ".." || strings.HasPrefix(clean, "../") {
+		return clean, fmt.Errorf("path %q is outside the repository", clean)
+	}
+	return clean, nil
+}
+
 // checkPlannedDomains uses the completion resolver for each declared path.
 func checkPlannedDomains(r *Result, root string, chunks []WorkChunk, impacted []string) {
 	domains, err := resolveDomains(nil, root, "")
@@ -304,14 +332,24 @@ func checkPlannedDomains(r *Result, root string, chunks []WorkChunk, impacted []
 		r.AddError("plan-path-domain", fmt.Sprintf("cannot read domain ownership: %v", err))
 		return
 	}
-	var paths []string
+	var paths, missing []string
 	seen := map[string]bool{}
 	for _, chunk := range chunks {
-		for _, path := range chunk.KeyFilePaths {
-			if path != "" && !seen[path] {
-				paths = append(paths, path)
-				seen[path] = true
+		for _, raw := range chunk.KeyFilePaths {
+			if raw == "" {
+				continue
 			}
+			path, err := cleanOwnedPath(root, raw)
+			if seen[path] {
+				continue
+			}
+			seen[path] = true
+			if err != nil {
+				r.AddError("plan-path-domain", err.Error())
+				missing = append(missing, "use a planned path within the repository")
+				continue
+			}
+			paths = append(paths, path)
 		}
 	}
 	owners, err := AttributeChangedFileDomains(nil, root, "", paths, domains)
@@ -319,7 +357,6 @@ func checkPlannedDomains(r *Result, root string, chunks []WorkChunk, impacted []
 		r.AddError("plan-path-domain", err.Error())
 		return
 	}
-	var missing []string
 	missingSet := map[string]bool{}
 	for _, path := range paths {
 		domain, owned := owners[path]

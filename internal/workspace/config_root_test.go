@@ -7,18 +7,23 @@ import (
 )
 
 func TestS135WorktreeConfig(t *testing.T) {
-	root := t.TempDir()
+	root, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
 	main := filepath.Join(root, "main")
 	tree := filepath.Join(root, "spec-tree")
 	gitdir := filepath.Join(main, ".git", "worktrees", "spec-tree")
-	for _, dir := range []string{gitdir, filepath.Join(main, ".mindspec"), filepath.Join(tree, ".mindspec"), filepath.Join(tree, "nested")} {
+	for _, dir := range []string{filepath.Join(main, ".git", "objects"), filepath.Join(main, ".git", "refs"), gitdir, filepath.Join(main, ".mindspec"), filepath.Join(tree, ".mindspec"), filepath.Join(tree, "nested")} {
 		if err := os.MkdirAll(dir, 0o700); err != nil {
 			t.Fatal(err)
 		}
 	}
 	for path, data := range map[string]string{
-		filepath.Join(tree, ".git"):        "gitdir: " + gitdir + "\n",
-		filepath.Join(gitdir, "commondir"): "../..\n",
+		filepath.Join(tree, ".git"):                     "gitdir: " + gitdir + "\n",
+		filepath.Join(gitdir, "commondir"):              "../..\n",
+		filepath.Join(gitdir, "HEAD"):                   "ref: refs/heads/spec/local\n",
+		filepath.Join(tree, ".mindspec", "config.yaml"): "worktree_root: trees\n",
 	} {
 		if err := os.WriteFile(path, []byte(data), 0o600); err != nil {
 			t.Fatal(err)

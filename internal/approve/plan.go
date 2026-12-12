@@ -602,7 +602,7 @@ func planValidationFailure(specID string, vr *validate.Result) error {
 	b.WriteString(strings.Join(bullets, "\n"))
 	recovery := fmt.Sprintf("mindspec plan approve %s", specID)
 	if vr.Recovery != "" {
-		recovery = vr.Recovery
+		recovery = strings.TrimSuffix(vr.Recovery, ", then repeat plan validation") + ", then run " + recovery
 	}
 	return guard.NewFailure(b.String(), recovery)
 }
