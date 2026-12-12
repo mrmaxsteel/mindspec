@@ -143,8 +143,82 @@ func s135Units(text string) []string {
 	return units
 }
 
-func s135SubmitProblems(text string) []string {
+// Keep each occurrence through its code span or prose sentence.
+func s135PanelInventory(files map[string]string) []string {
+	var entries []string
+	for path, text := range files {
+		for _, paragraph := range s135Paragraphs(text) {
+			for i, span := range strings.Split(paragraph, "`") {
+				spans := []string{span}
+				if i%2 == 0 {
+					spans = regexp.MustCompile(`[.!?](?:\s+|$)`).Split(span, -1)
+				}
+				for _, command := range spans {
+					for _, hit := range regexp.MustCompile(`(?i)\b(?:mindspec\s+)?panel\s+submit\b`).FindAllStringIndex(command, -1) {
+						entries = append(entries, path+": "+strings.TrimSpace(command[hit[0]:]))
+					}
+				}
+			}
+		}
+	}
+	sort.Strings(entries)
+	return entries
+}
+
+var s135PanelGolden = []string{
+	"plugins/mindspec/README.md: mindspec panel submit --file <path> --token -",
+	"plugins/mindspec/skills/ms-panel-run/SKILL.md: mindspec panel submit --file <path> --token -",
+	"plugins/mindspec/skills/ms-spec-final-review/SKILL.md: mindspec panel submit --file <path> --token -",
+	"plugins/mindspec/workflows/ms-panel.js: mindspec panel submit\", ]; const [CREATE, VERIFY, TALLY, LAUNCH, CHECKOUT, PROMPT, SUBMIT] = ALLOWED_CLI;",
+	"project-docs/user/guides/autonomy.md: panel submit --file <path> --token -",
+	"project-docs/user/guides/review-panels.md: mindspec panel submit --file <absolute-attempt-path>/verdict.json --token -",
+	"project-docs/user/guides/review-panels.md: mindspec panel submit --file <absolute-slot-dir>/attempt-1/verdict.json --token - # Process slot: mindspec panel launch <slug> R2",
+}
+
+func s135InventoryProblems(files map[string]string) []string {
+	counts := map[string]int{}
+	for _, entry := range s135PanelGolden {
+		counts[entry]--
+	}
+	for _, entry := range s135PanelInventory(files) {
+		counts[entry]++
+	}
 	var problems []string
+	for entry, count := range counts {
+		if count != 0 {
+			problems = append(problems, fmt.Sprintf("panel inventory differs (%+d): %s", count, entry))
+		}
+	}
+	sort.Strings(problems)
+	return problems
+}
+
+func s135PanelTokenProblems(text string) []string {
+	var problems []string
+	for _, unit := range s135Units(text) {
+		commands := regexp.MustCompile(`(?i)\bpanel\s+submit\b`).FindAllStringIndex(unit, -1)
+		for n, command := range commands {
+			end := len(unit)
+			if n+1 < len(commands) {
+				end = commands[n+1][0]
+			}
+			entry := unit[command[0]:end]
+			file, token := false, false
+			fields := strings.Fields(entry)
+			for i, field := range fields {
+				file = file || field == "--file" || strings.HasPrefix(field, "--file=")
+				token = token || field == "--token=-" || (field == "--token" && i+1 < len(fields) && fields[i+1] == "-")
+			}
+			if file && !token {
+				problems = append(problems, "slot submission has no stdin token: "+entry)
+			}
+		}
+	}
+	return problems
+}
+
+func s135SubmitProblems(text string) []string {
+	problems := s135PanelTokenProblems(text)
 	for _, unit := range s135Units(text) {
 		lower := strings.ToLower(unit)
 		commands := regexp.MustCompile(`\b(?:panel\s+)?submit\b`).FindAllStringIndex(lower, -1)
@@ -157,71 +231,56 @@ func s135SubmitProblems(text string) []string {
 			if strings.Contains(line, "--lease") && regexp.MustCompile(`--(?:commit|record|artifact)\b`).MatchString(line) {
 				problems = append(problems, "agent result uses lease: "+line)
 			}
-			if regexp.MustCompile(`^panel\s+submit\s+--file\b`).MatchString(line) && !regexp.MustCompile(`--token\s+-(?:\s|$)`).MatchString(line) {
-				problems = append(problems, "slot submission has no stdin token: "+line)
-			}
 		}
 	}
 	return problems
 }
 
+const s135Step2 = "2. " +
+	"For each entry in `actions`, run its `claim` argv (`mindspec lease <step>`). " +
+	"If it has a `launch` argv, run it next. " +
+	"A review-slot claim prints the generation, then the lease token. " +
+	"It prints no submission token. " +
+	"A harness slot gets its submission token from `launch`; a process slot runs its agent there and has no `brief` or `submit` argv. " +
+	"For implement, fix or record steps, `claim` prints the generation, then the lease token, then the submission token (the last line). " +
+	"Keep both tokens. " +
+	"Run the `brief` argv when present. " +
+	"Start a fresh agent with its output and the submission token only in its prompt. " +
+	"If the `brief` argv exits non-zero, start no agent and follow the `mindspec instruct` rules. " +
+	"Use the lease token on stdin for `mindspec lease <step> --renew --lease -` or `mindspec lease <step> --release --lease -`. " +
+	"A decision has no lease or token; run its printed `submit --answer` argv."
+
+const s135Step3 = "3. " +
+	"After the agent returns, run `mindspec next-action`. " +
+	"Do not run `submit` for the agent, and never give `--lease` to `submit` for an agent step. " +
+	"The agent submits its own result with its submission token, through its tool call or `submit <step> --token -`. " +
+	"If the step is closed, go to the next action. " +
+	"If it is not closed, do the retry for the action. " +
+	"For an implement, fix or record step, send the agent back with the same submission token while the lease is current. " +
+	"After the lease ends, run the action's `claim` again and give the agent the new token. " +
+	"For a review-slot action, run the action's `claim` if the lease ended, then run its `launch` argv. " +
+	"For a harness slot, give the agent the token that `launch` printed. " +
+	"For a process slot, `launch` runs the agent again, and there is no token to pass. " +
+	"For a decision step, run the `submit --answer` argv that `next-action` prints."
+
 func s135LoopProblems(body string) []string {
 	var problems []string
-	start := strings.Index(body, "3. ")
-	end := strings.Index(body, "4. ")
-	if start < 0 || end <= start {
-		return []string{"step 3 is missing"}
-	}
-	step := strings.Join(strings.Fields(body[start:end]), " ")
-	for _, required := range []string{
-		"After the agent returns, run `mindspec next-action`.",
-		"Do not run `submit` for the agent",
-		"never give `--lease` to `submit` for an agent step",
-		"The agent submits its own result with its submission token",
-		"through its tool call or `submit <step> --token -`",
-		"If the step is closed, go to the next action",
-		"For an implement, fix or record step, send the agent back with the same submission token while the lease is current",
-		"After the lease ends, run the action's `claim` again and give the agent the new token",
-		"For a review-slot action, run the action's `claim` if the lease ended, then run its `launch` argv",
-		"For a harness slot, give the agent the token that `launch` printed",
-		"For a process slot, `launch` runs the agent again, and there is no token to pass",
-		"For a decision step, run the `submit --answer` argv that `next-action` prints",
-	} {
-		if !strings.Contains(step, required) {
-			problems = append(problems, "step 3 misses: "+required)
+	for number, canonical := range map[int]string{2: s135Step2, 3: s135Step3} {
+		start := regexp.MustCompile(fmt.Sprintf(`(?m)^%d\. `, number)).FindStringIndex(body)
+		if start == nil {
+			problems = append(problems, fmt.Sprintf("step %d is missing", number))
+			continue
 		}
-	}
-	if strings.Contains(step, "lease token") {
-		problems = append(problems, "step 3 names a lease token")
-	}
-	// Refuse an added loop submission even if the required refusal is retained.
-	remainder := step
-	for _, allowed := range []string{
-		"Do not run `submit` for the agent",
-		"never give `--lease` to `submit` for an agent step",
-		"through its tool call or `submit <step> --token -`",
-		"run the `submit --answer` argv",
-	} {
-		remainder = strings.Replace(remainder, allowed, "", 1)
-	}
-	if regexp.MustCompile(`(?i)\bsubmit\b`).MatchString(remainder) {
-		problems = append(problems, "step 3 runs agent submit")
-	}
-	start2 := strings.Index(body, "2. ")
-	if start2 < 0 || start2 >= start || !strings.Contains(strings.Join(strings.Fields(body[start2:start]), " "), "then the submission token (the last line)") {
-		problems = append(problems, "step 2 must name the submission token as the last line")
-	}
-	if start2 < 0 || start2 >= start || !strings.Contains(body[start2:start], "Keep both tokens.") {
-		problems = append(problems, "step 2 must keep both tokens")
-	}
-	claim := strings.Index(body, "run its `claim` argv")
-	launch := strings.Index(body, "If it has a `launch` argv, run it next")
-	brief := strings.Index(body, "Run the `brief` argv when present")
-	if claim < 0 || launch < claim || brief < launch {
-		problems = append(problems, "step 2 must run claim, launch, brief")
-	}
-	if !strings.Contains(body, "submission token only in its prompt") {
-		problems = append(problems, "step 2 must pass the token only in the prompt")
+		rest := body[start[0]:]
+		end := regexp.MustCompile(fmt.Sprintf(`(?m)^%d\. `, number+1)).FindStringIndex(rest)
+		if end == nil {
+			problems = append(problems, fmt.Sprintf("step %d has no end", number))
+			continue
+		}
+		step := strings.Join(strings.Fields(rest[:end[0]]), " ")
+		if step != canonical {
+			problems = append(problems, fmt.Sprintf("step %d differs: %s", number, step))
+		}
 	}
 	return problems
 }
@@ -232,6 +291,12 @@ func TestS135SubmitRoutesScan(t *testing.T) {
 		"mindspec submit <step> --lease-file <path> --record <path>",
 		"mindspec submit <step> --lease - --artifact <path>",
 		"mindspec panel submit --file <path>",
+		"mindspec panel submit <slug> --file <path>",
+		"`mindspec panel submit my-panel --file <path>`",
+		"mindspec panel submit --slot R1 --file <path>",
+		"mindspec panel submit --round 2 --file <path>",
+		"mindspec panel submit --spec demo --file /work/verdict.json",
+		"mindspec panel submit --spec 1 --round 2 --slot R1 --file <path>",
 		"mindspec submit <step>\n--lease -\n--commit <oid>",
 		"mindspec panel\nsubmit --file <path>",
 		"`mindspec panel submit --file <path>` and `submit <step> --token -`.",
@@ -251,8 +316,42 @@ func TestS135SubmitRoutesScan(t *testing.T) {
 			t.Errorf("scan joined separate commands in %q: %v", right, problems)
 		}
 	}
+	for _, right := range []string{
+		"mindspec panel submit --file /x/submit/verdict.json --token -",
+		"mindspec panel submit --file <path> --token=-",
+	} {
+		if problems := s135PanelTokenProblems(right); len(problems) != 0 {
+			t.Errorf("token check refused %q: %v", right, problems)
+		}
+	}
+	for _, entry := range s135PanelGolden {
+		if problems := s135PanelTokenProblems(entry); len(problems) != 0 {
+			t.Error(problems)
+		}
+	}
 	root := testroot.Root(t)
-	for path, text := range s135SurfaceFiles(t, root, false) {
+	files := s135SurfaceFiles(t, root, false)
+	for _, problem := range s135InventoryProblems(files) {
+		t.Error(problem)
+	}
+	path := "plugins/mindspec/README.md"
+	original := files[path]
+	for _, changed := range []string{
+		strings.Replace(original, "panel submit --file <path> --token -", "", 1),
+		strings.Replace(original, "panel submit --file <path> --token -", "panel submit --token - --file <path>", 1),
+		original + "\nRun `mindspec panel submit --file /extra --token -`.\n",
+	} {
+		files[path] = changed
+		if changed == original || len(s135InventoryProblems(files)) == 0 {
+			t.Error("inventory missed a removed, changed or added command")
+		}
+	}
+	files[path] = strings.ReplaceAll(original, "panel submit --file", "panel\nsubmit   --file")
+	if problems := s135InventoryProblems(files); len(problems) != 0 {
+		t.Error(problems)
+	}
+	files[path] = original
+	for path, text := range files {
 		for _, problem := range s135SubmitProblems(text) {
 			t.Errorf("%s: %s", path, problem)
 		}
@@ -264,6 +363,9 @@ func TestS135SubmitRoutesScan(t *testing.T) {
 				t.Fatal(err)
 			}
 			body := string(data)
+			if problems := s135LoopProblems(strings.ReplaceAll(body, "Keep both tokens.", "Keep both\n   tokens.")); len(problems) != 0 {
+				t.Error(problems)
+			}
 			for _, problem := range s135LoopProblems(body) {
 				t.Error(problem)
 			}
@@ -273,6 +375,7 @@ func TestS135SubmitRoutesScan(t *testing.T) {
 				"Do not\n   run `submit` for the agent":          "Now run `submit` for the agent",
 				"submission token (the last line)":               "submission token",
 				"Keep both tokens.":                              "",
+				"for an agent step.":                             "for an agent step; give it `--token -` and run it yourself for the agent.",
 			} {
 				changed := strings.ReplaceAll(body, wrong, replacement)
 				if changed == body || len(s135LoopProblems(changed)) == 0 {
@@ -296,10 +399,12 @@ func TestS135SubmitRoutesScan(t *testing.T) {
 				"Invoke mindspec submit <step> --token - for the agent.",
 				"Execute mindspec submit impl --token - for the agent.",
 				"Then submit the result for the agent with its token.",
+				"Then resubmit the result for the agent with its token.",
+				"See item 4. Then run `mindspec submit <step> --token -` for the agent.",
 			} {
-				end := strings.Index(body, "4. ")
+				end := regexp.MustCompile(`(?m)^4\. `).FindStringIndex(body)[0]
 				wrong := body[:end] + instruction + "\n" + body[end:]
-				if !strings.Contains(strings.Join(s135LoopProblems(wrong), "\n"), "step 3 runs agent submit") {
+				if !strings.Contains(strings.Join(s135LoopProblems(wrong), "\n"), "step 3 differs:") {
 					t.Errorf("loop scan missed added instruction %q", instruction)
 				}
 			}
