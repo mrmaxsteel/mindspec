@@ -6,7 +6,7 @@
 - id: panel.submit
   scope: [reviewer]
   prohibition: Do not write a verdict file directly.
-  replacement: Use mindspec panel submit or the output channel in the slot prompt.
+  replacement: Use mindspec panel submit with --token - or the slot submit tool, as the slot prompt directs.
   enforced_by: panel submit
 - id: panel.isolated-checkout
   scope: [reviewer]

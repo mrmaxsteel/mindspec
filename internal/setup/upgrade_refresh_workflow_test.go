@@ -189,8 +189,8 @@ func TestUpgradeRefreshWorkflow_MainBody(t *testing.T) {
 				if containsPath(result.Refreshed, path) || len(result.Notices) == 0 {
 					t.Fatalf("user-modified workflow was not preserved: %+v", result)
 				}
-			} else if !containsPath(result.Skipped, path) || len(result.Notices) != 0 {
-				t.Fatalf("unchanged canonical workflow was not recognized: %+v", result)
+			} else if !containsPath(result.Refreshed, path) || len(result.Notices) != 0 {
+				t.Fatalf("prior shipped workflow was not refreshed: %+v", result)
 			}
 		})
 	}

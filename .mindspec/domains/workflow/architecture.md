@@ -1426,7 +1426,9 @@ exits non-zero with that report and no brief. A ready item prints the
 brief and then the readiness review: SR-1..SR-5, the `NOT READY: <w>`
 return form, the anti-browbeat and re-derivation rules, each stored
 readiness-attempt reason with its clarification or `(none recorded)`, and
-`mindspec complete <w> --check` before the return. A malformed stored
+the verification commands before the commit. After the agent submits, the kernel
+runs the completion check before it opens the bead panel. A failed check opens
+a fix step; an unverified check is retried. A malformed stored
 attempt exits non-zero and names `mindspec_readiness_attempt`.
 
 Without a selector, an empty scoped set prints the lifecycle child tally,

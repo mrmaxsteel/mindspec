@@ -22,11 +22,14 @@ Spec and plan approval panels count rounds before plan approval and after enroll
 Past `panel.max_rounds`, they print one warning with the count and continue.
 A count or tracker read failure does not stop document panel creation.
 
-`panel submit` requires the current slot lease for an enrolled spec.
-Use a committed verdict file in the panel directory.
+`panel submit` requires the submission token for the current dispatched attempt.
+For an enrolled spec, the token also binds the current review-slot lease generation.
+The claim takes the lease; the slot launch mints the submission token.
+The agent names the verdict file with `--file <path>` and sends its token through `--token -`.
 The command checks roster membership before it reads kernel state.
-It validates the lease and evidence before it publishes the verdict.
-It writes the receipt after publication and before it closes the slot.
+It validates the payload outside the locks. It checks the token and current target
+under the phase lock, then the panel disposition lock. It stores the verdict,
+closes the step and writes the receipt last. A retry completes missing writes.
 A passing refute or defer retally supersedes the open fix or limit decision.
 The reducer then closes the gate as passed.
 A deferral also stores its audit record.
@@ -275,13 +278,18 @@ func RecordReadinessOverride(beadID string, result *GateResult) error
 ### Panel Artifact Schema
 
 `internal/panel` owns the panel artifact shapes. Every new round uses verdict schema v2.
-A reviewer submits through `mindspec panel submit`. A file alone does not count.
-Process reviewers use the output channel in their slot prompt. Launch submits their verdicts.
+Harness reviewers submit through `mindspec panel submit --file <path> --token -`
+with the submission token on stdin, or through the submit tool with token, target and payload.
+Checkout with `--dispatch` prints the slot directory and token. The adapter puts
+that token only into the slot agent's prompt. A file alone does not count.
+Process reviewers call the attached submit tool. The server takes its token from
+the launch environment. Launch reads the stored submission after the process ends.
+Without a submission, the attempt ends with no result and the recovery line names a new launch.
 The latest submission replaces the earlier submission for that slot and round.
 The ledger retains every submission. See Panel Submission Core and Panel Gate v2 below.
 
 `mindspec panel verify` reports one status for each roster slot:
-`final`, `damaged`, `void`, `draft`, `running`, `quota_wall`, `launch_failed`, `malformed`, `unsubmitted` or `missing`.
+`final`, `damaged`, `void`, `draft`, `running`, `quota_wall`, `no_result`, `launch_failed`, `malformed`, `unsubmitted` or `missing`.
 It exits 0 when all slots are final.
 It exits 1 for running or missing slots, harness drafts, or a quota handoff that is pending.
 It exits 2 in every other case. A final status does not imply a passing gate.
@@ -470,13 +478,13 @@ The parser rejects unknown fields, files over 1 MiB and command tails over 4096 
 It requires change items only for REQUEST_CHANGES and `void_reason` only for VOID.
 Other verdicts require a non-empty rationale. Finding projection uses item texts for `ccr[i]` hashes.
 
-`panel.Submit` checks the panel, current v2 round, roster slot, effective model and verdict bytes.
-It holds `dispositions.lock` through the checks, ledger append and verdict-file rename.
-It refuses abandoned or landed rounds, target mismatches and direct submissions for process slots.
+Submit validates the schema, model and payload before it takes the disposition lock.
+Under the lock, it checks the token hash and current target, then stores the result.
+It refuses abandoned or landed rounds and target mismatches.
 A new submission must match the reviewed head. Its sequence starts at 1 and increases per slot and round.
-A retry with the latest submission's exact bytes repairs the file without another verdict record.
-Direct attempt files must match the latest started or dispatched attempt. Older, unknown or failed attempts refuse.
-An open dispatched attempt receives a `submitted` outcome after the verdict file is written.
+An identical normalised payload returns the first result and completes any missing writes.
+The target binds the slot, round, reviewed commit, attempt and lease generation when present.
+A stale or failed attempt cannot submit a different result. An accepted submission ends the attempt as `submitted`.
 The slot lock API is separate from this ledger transaction.
 
 `panel.NewSlotLayout` uses `<main_root>/<isolation_root>/<spec-or-adhoc>/<slug>/r<N>/<slot>/`.
@@ -540,7 +548,8 @@ A finding refutation matches the slot, round, finding ID and raw-text hash.
 It remains applicable to a replacement REQUEST_CHANGES with that same finding.
 A hard block or invalid verdict prevents the refutation from applying.
 
-`mindspec panel submit [slug] --file <path|->` accepts a file or standard input.
+`mindspec panel submit [slug] --file <path> --token -` reads the verdict from a file
+and the submission token from stdin. The file cannot also be stdin.
 Outside a slot directory, it requires a slug, `--slot` and `--round`.
 `--spec` selects the owning spec.
 The command infers the target from the working directory or an absolute file path.
@@ -549,7 +558,7 @@ The command refuses different working-directory and file-path slots.
 It refuses explicit targets that differ from the inferred slot identity.
 It refuses slot directories that differ from the current panel round or spec.
 It resolves the effective runner and model under the submission lock.
-It refuses direct submissions for process slots and rounds that have landed.
+A process slot submits through its bound tool server. Landed rounds refuse new results.
 It prints the slot status and rule line after submission.
 It exits 0 on success and 1 on a returned error.
 
@@ -634,10 +643,11 @@ Its acceptance text says: "Use the quoted acceptance criteria in the managed reg
 `mindspec panel prompt <slug> --slot S [--spec <id>]` prints a prompt and writes no files.
 It prints the BRIEF, slot id, effective family and model, lens, focus, slot directory and tree.
 Current-round substitution records override the roster's family and model.
-For a process runner, it selects the next attempt and creates a fresh nonce for the printed prompt.
-For file output, it names that attempt's `verdict.json` path.
-For stdout output, it names the nonce-bearing `MINDSPEC-VERDICT-BEGIN` and `MINDSPEC-VERDICT-END` lines.
-For a harness runner, it prints `mindspec panel submit --file` for the latest dispatched attempt.
+For a process runner, it names the attached submit tool. The tool takes the verdict JSON in `payload`.
+For a harness runner, it prints `mindspec panel submit --file <path> --token -` for the latest dispatched attempt.
+A kernel-gate slot runs the action's `claim` argv (`mindspec lease <step>`), then its `launch` argv.
+The harness agent gets the token from `launch` only in its prompt. The process launch runs its agent
+and has no `brief` or `submit` argv. The loop reads `next-action` after the agent returns and does not submit for it.
 It encloses the verdict path in single quotes and replaces each embedded single quote with `'"'"'`.
 For a non-printable character or invalid UTF-8 in that path, it prints this line instead of the command:
 
@@ -962,23 +972,25 @@ Core 3 runs in `complete` before materialization for every required matched regi
   control bytes and are shell-quoted. `brief_file` must be absolute; `round` must
   be a positive integer. The binary checks the brief content before writing.
 
-  **Command allowlist:** `buildCommand` accepts exactly eight panel verbs:
-  `create`, `verify`, `tally`, `launch`, `checkout`, `prompt`, `submit` and
-  `recover`. Values are validated and shell-quoted. The command agent returns
-  stdout, stderr and exit status; refusals retain an escaped, bounded diagnostic.
+  **Command allowlist:** `buildCommand` accepts the panel verbs
+  `create`, `verify`, `tally`, `launch`, `checkout`, `prompt` and `submit`.
+  Values are validated and shell-quoted. The command agent returns stdout,
+  stderr and exit status; refusals retain an escaped, bounded diagnostic.
   **Roster and dispatch:** `verify --json` supplies the binary-resolved slots,
   models, lenses and runner kinds. `pipeline(initial.slots, runSlot)` dispatches
-  each slot independently. A process slot uses `launch`, or `recover` for
-  damaged recorded output. Both failures return the slot and its reason.
-  A harness slot uses `checkout --dispatch`, then `prompt`; the reviewer saves
-  JSON to the bound attempt file and runs the exact `submit` command from the
-  prompt. Checkout and prompt failures return a reason without spending a
-  reviewer retry. A silent harness response may be retried once.
+  each slot independently. A process slot uses `launch`; a damaged slot is reported.
+  A process with no stored submission ends with `no_result` and can be launched again.
+  A harness slot uses `checkout --dispatch`, then `prompt`. Checkout prints the slot
+  directory and submission token on separate lines. The adapter puts the token only
+  into that agent's prompt. The reviewer saves JSON to the bound attempt file and
+  runs the exact `submit` command with `--token -` and the token on stdin.
+  Checkout and prompt failures return a reason without spending a reviewer retry.
+  A silent harness response may be retried once.
   **Quota handoff:** the binary records configured runner substitution after
   a quota wall. A slot with `handoff_pending` receives its first harness
   dispatch with a fresh retry budget. A quota wall without a pending handoff
-  remains visible in the slot result. A missing recovered slot is an error.
-  **Return (R5):** the workflow's single structured result carries `mindspec
+  remains visible in the slot result.
+  **Return:** the workflow's single structured result carries `mindspec
   panel verify` + `mindspec panel tally` stdout verbatim (unmodified) plus
   the per-slot outcomes; it never runs the lifecycle merge-terminal command,
   never consolidates, never authors a `consolidated-round-<N>.md`.
@@ -1337,8 +1349,8 @@ panel. The subject dirt check runs only in the spec worktree.
 
 Spec and Plan instruct output names the document panel gate and its spec-branch
 target. Approval skills use the same target for document and final-review panels.
-The bead cycle runs the content check after each implementation commit and before
-the bead panel. Setup preserves old skill bodies as refresh snapshots and keeps
+After the agent submits its commit, the kernel runs the content check before
+it opens the bead panel. A failed check opens a fix step; an unverified check is retried. Setup preserves old skill bodies as refresh snapshots and keeps
 user edits.
 
 Doctor reports `enforcement.panel_presence: warn` at Info. It reports each
@@ -1398,7 +1410,8 @@ in a draft spec because spec approval creates it.
 ## Setup and skills
 
 The binary owns work selection and gate policy. The cycle skill runs
-`next-action --apply`, leases actor steps, dispatches agents and submits evidence.
+`next-action --apply`, runs claim and launch commands, and dispatches agents with their briefs.
+Each agent submits its own result with its submission token.
 It executes each returned `run` entry. The autopilot uses the same cycle.
 Open decisions return to the user. A rejected round holds its own gate.
 A submitted halt answer stops every work item.
@@ -1508,19 +1521,28 @@ The action, lease, submit, and answer entry points reserve their public contract
 `lease` claims one actor step under the phase lock.
 It uses the pinned lease duration.
 It stores the generation, expiry, token hash, and claim base in one status compare-and-set.
-The command prints the generation and the new token.
-Renew and release require the current token.
+For an implement, fix or record step, the command prints the generation, then
+the lease token, then the submission token (the last line). Keep both tokens.
+Give the submission token to the agent. A review-slot claim prints the generation,
+then the lease token. It prints no submission token; its launch mints that token.
+Use the lease token on stdin for `--renew --lease -` and `--release --lease -`.
+You can also use `--lease-file <path>`. A decision has no lease or token.
+Run its printed `submit --answer` argv.
+A step leased with `--tool-binding <family>` uses its bound submit tool.
+With this option, tool attachment lines follow the submission token.
+The orchestrator sets the submission token in `MINDSPEC_TOOL_TOKEN` for that process.
 A take requires a reason and creates a new generation.
 It records the revoked token hash and the step subject in the take history.
 A live lease, a hold, a blocker, or an unanswered gate decision prevents another claim.
 Implementation claims use the worktree adapter and record the branch head as the claim base.
 The first claim fixes the attempt's claim base. Later generations keep it.
 
-`submit` accepts the current token. It also accepts a revoked token on an open
-step with the same subject, unless a newer generation has a receipt or closing pin.
-The receipt records the accepted and superseded generations. The newer lease
-ends `superseded`. A refused revoked token changes no pin or receipt.
-Implement and fix steps use a commit. Review slots use a committed verdict.
+An agent result requires the current submission token for its target.
+A lease token cannot submit an agent result. Revocation, expiry, release,
+a new generation or a changed subject invalidates the submission token.
+For a review slot, the token also binds the current panel attempt.
+Implement and fix steps use a commit. Review slots name a verdict file in the
+current attempt or registered panel directory; it does not need a commit.
 Lens, verify, and change-judge steps use an external record. Do not commit the record.
 Implementation commits must follow the claim base on the work branch.
 Fix commits must follow the round subject on the gate branch.
@@ -1531,7 +1553,7 @@ A stored directory list replaces the canonical path; a path outside every record
 Enrolled panel creation writes in the worktree that contains the spec, including non-flat layouts.
 An artifact can come from any linked worktree of the same repository.
 Its receipt uses the path relative to that worktree root.
-The command writes a receipt before it closes the step.
+The command closes the step and writes its receipt last.
 It then runs one reducer pass.
 A status conflict permits one fresh read and retry.
 The same evidence can finish a receipt left open by a crash.
@@ -1599,9 +1621,11 @@ The revision hashes state, named refs, ledgers, verdicts, policy and lease expir
 Display time does not change the revision.
 Actions use plan order, kind order and numeric slot order.
 Commands use argument arrays.
-Implement and fix actions submit with `--commit <commit>`.
-Review slots submit with `--artifact <path>`.
-Lens, verify, and change-judge steps submit with `--record <path>` outside the repository.
+In harness mode, implement and fix agents use `submit <step> --token - --commit <commit>`.
+Review-slot agents use `submit <step> --token - --artifact <path>`.
+Lens, verify and change-judge agents use `submit <step> --token - --record <path>` outside the repository.
+Each agent sends its submission token on stdin, or calls the submit tool with token, target and payload.
+A tool-server-mode action has no `submit` argv; its agent uses the attached submit tool.
 A successful actor submit returns the current action document, including step existence and revision.
 The revision uses a fresh read after the writes, including assigned store ids.
 An exact retry returns the current read-only document.

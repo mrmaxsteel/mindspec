@@ -32,9 +32,14 @@ Only REQUEST_CHANGES has change items. Each item has `text` and a `basis` of `ex
 An executed item also names its zero-based `commands_run` index in `command`.
 `hard_block` is an optional boolean. `findings` and `inputs_read` are optional string arrays for evidence.
 
-Harness reviewers use `mindspec panel submit --file <absolute-attempt-path>/verdict.json`.
-The slot prompt gives the path. Submit validates the bytes and writes the panel verdict file.
-Process reviewers use the output channel in their prompt. Launch submits their verdicts.
+Harness reviewers use `mindspec panel submit --file <absolute-attempt-path>/verdict.json --token -`.
+Checkout with `--dispatch` prints the slot directory and submission token on separate lines.
+Put the token only into that agent's prompt. The agent sends it on stdin to submit,
+or calls the submit tool with token, target and payload. The slot prompt gives the path.
+Process reviewers call the attached submit tool. Its server takes the token from
+the launch environment. Launch reads the stored submission after the process ends.
+Without a submission, the attempt ends with no result. Run the printed launch
+recovery line to start a new attempt.
 A verdict file without a submission does not count. The latest submission replaces earlier submissions for that slot and round.
 The ledger retains all submissions. A replacement in flight keeps the slot out of the gate.
 
@@ -57,20 +62,22 @@ Configure `panel.runners` in `.mindspec/config.yaml`:
 ```yaml
 panel:
   runners:
-    - family: local-review
+    - family: codex
       kind: process
-      argv: [review-cli, "{prompt_file}"]
-      prompt: file
-      output: stdout
+      argv: [codex, exec, --model, "{model}", "{prompt}"]
+      prompt: arg
+      tool_attach: codex
       quota_signals: ["quota limit reached"]
       on_quota: harness
+    - family: harness
+      kind: harness
   reviewers:
     - {family: harness, count: 2}
-    - {family: local-review, count: 2}
+    - {family: codex, count: 2}
 ```
 
-Replace `review-cli` with a command on your PATH. Match its output to the slot prompt.
-A process runner needs `argv`, `prompt` and `output`. Placeholders occupy whole argv elements.
+The codex process runner needs `argv`, `prompt` and `tool_attach: codex`.
+Use a harness runner for other tools. Placeholders occupy whole argv elements.
 A harness runner uses the adapter's agent tool. It accepts an optional timeout.
 Set `on_quota` on a process runner to select a substitute family.
 A non-zero exit or timeout must match a configured signal in stderr before quota substitution occurs.
@@ -102,12 +109,20 @@ mindspec panel verify <slug> --json
 # Harness slot:
 mindspec panel checkout <slug> --slot R1 --dispatch
 mindspec panel prompt <slug> --slot R1
-# Dispatch the prompt through the harness, then submit the named attempt file.
-mindspec panel submit --file <absolute-slot-dir>/attempt-1/verdict.json
+# Give the checkout token only to the reviewer in its prompt.
+# The reviewer sends that token on stdin to submit its named attempt file.
+mindspec panel submit --file <absolute-slot-dir>/attempt-1/verdict.json --token -
 # Process slot:
 mindspec panel launch <slug> R2
-mindspec panel recover <slug> R2 --reason '<why>'
 ```
+
+For a kernel gate, use each review-slot action from `mindspec next-action --apply <spec> --json`.
+Run its `claim` argv (`mindspec lease <step>`), then its `launch` argv.
+The claim prints the generation, then the lease token. Keep the lease token for
+`--renew` and `--release` on stdin. It prints no submission token. A harness launch prints it; give it only
+to that agent in its prompt with the `brief` output. A process launch runs its
+agent and has no `brief` or `submit` argv. Read `mindspec next-action` when the
+agent returns. The loop does not submit for the agent.
 
 `--brief-file` replaces the authored body below the managed header on creation
 and on a round bump; the old round's brief is archived. The file must be regular,
@@ -125,7 +140,7 @@ An agent that returns with no submission gets one redispatch. Report a second fa
 Use the latest verify status to choose the next action. Wait while a slot runs.
 Run verify after each process or agent ends. Only dispatch a fixer when verify exits 0.
 Use `panel checkout <slug> --fixer` for fixer scratch. The fixer works in the target worktree.
-Use `panel checkout <slug> --prune` to remove the panel's slot directories.
+Use `panel checkout <slug> --prune` to remove checkouts. It keeps verdict files and ledger records.
 
 ## Slot status and exit codes
 
@@ -139,8 +154,9 @@ Verify reports one status per slot:
 | `draft` | Latest submission is a draft |
 | `running` | Current attempt is pending or running |
 | `quota_wall` | Process attempt matched a configured quota signal |
+| `no_result` | Process ended without a stored submission |
 | `launch_failed` | Attempt failed or exceeded its timeout |
-| `malformed` | Process output failed verdict validation |
+| `malformed` | Attempt or verdict failed validation |
 | `unsubmitted` | File has no matching latest submission |
 | `missing` | Slot has no verdict or attempt |
 
@@ -192,6 +208,6 @@ at Warn.
 
 For changes to a gate, a schema, a trust boundary or a merge path, use reviewers
 from more than one family. `mindspec config resolve --gate <gate>` shows the families.
-After each implementation or fix commit, run `mindspec complete <bead> --check`
-before the bead panel. Send failures to the implementer or fixer, then check the
-fixed commit before review.
+Agents run the verification commands before they commit and submit their result.
+The kernel runs the completion check before it opens the bead panel. A failed
+check opens a fix step. An unverified check is retried; it cannot pass the gate.

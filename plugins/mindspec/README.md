@@ -2,7 +2,7 @@
 
 A skills package that takes an approved MindSpec plan through implementation and panel review.
 The binary owns work selection, leases, receipts, panels and decisions. Skills dispatch the work.
-Zero config uses one harness family. Add process runners for other review tools.
+Zero config uses one harness family. Add a codex process runner or a harness runner for other tools.
 
 ## What this plugin replaces
 
@@ -52,7 +52,7 @@ These are the existing mindspec gating skills. The new skills in this plugin ass
 
 | Skill | Purpose |
 |:------|:--------|
-| `/ms-bead-cycle` | Execute returned actions: lease → dispatch → submit → run commands |
+| `/ms-bead-cycle` | Execute returned actions: claim → launch when present → brief → agent submission → run commands |
 | `/ms-spec-autopilot` | Whole spec: execute the binary workflow until its status is `done` |
 | `/ms-spec-final-review` | Final panel of the whole spec branch vs main, before `/ms-impl-approve` |
 
@@ -61,11 +61,17 @@ These are the existing mindspec gating skills. The new skills in this plugin ass
 `/ms-spec-autopilot` uses `/ms-bead-cycle` to execute one binary workflow:
 
 1. Run `mindspec next-action --apply <spec> --json`.
-2. Lease each returned actor step with `mindspec lease`.
-3. Dispatch the actor with its brief, subject and token.
-4. Submit committed evidence with `mindspec submit`.
+2. Run each action's `claim` argv (`mindspec lease <step>`), then its `launch` argv when present.
+   An implement, fix or record claim prints the generation, then the lease token, then the submission token (the last line). Keep both tokens.
+   Use the lease token on stdin for `--renew` and `--release`. Give the submission token to the agent.
+   A review-slot claim prints the generation, then the lease token. It prints no submission token.
+3. Dispatch a harness agent with its `brief` output and submission token only in its prompt.
+   For a review slot, the token comes from `launch`. Other harness steps get it from `claim`.
+   A process slot's `launch` runs its agent and has no `brief` or `submit` argv.
+4. The agent submits through its tool or `mindspec submit <step> --token -` with the token on stdin.
+   Read `mindspec next-action` after it returns. The loop does not submit for the agent.
 5. Execute each returned `run` entry's `argv`.
-6. Return open decisions to the user. Repeat until the binary reports `done`.
+6. Return open decisions to the user. A decision has no lease or token. Run its printed `submit --answer` argv. Repeat until the binary reports `done`.
 
 The binary selects work, applies dependencies and authorises each panel round.
 The adapters preserve the returned gate, subject and scope.
@@ -131,7 +137,12 @@ Process reviewers submit through the attached tool. Use a harness runner for oth
 `on_quota` selects the substitute family when stderr matches a configured quota signal.
 The slot keeps its id. Verify reports the effective runner and a pending harness handoff.
 The adapter dispatches a harness substitute through `panel checkout --slot <slot> --dispatch` and `panel prompt`.
-Harness reviewers use `panel submit --token -`. Process reviewers use the attached submit tool.
+Checkout with `--dispatch` prints the slot directory and submission token on separate lines.
+Put the token only into that harness agent's prompt. Harness reviewers use
+`mindspec panel submit --file <path> --token -` with the token on stdin.
+Process reviewers use the attached submit tool. After the process ends, launch
+reads the stored submission. An attempt with no submission ends with no result;
+run its printed launch recovery line to start a new attempt.
 `panel.substitution` and `claude_sub_on_quota` are retired; use `on_quota` on a runner.
 Machine-local runner and model settings belong in `.mindspec/config.local.yaml`.
 
