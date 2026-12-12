@@ -266,7 +266,13 @@ func TestPanelRefuted_MarkerWriteFailure_Blocks(t *testing.T) {
 		const specID, beadID = "114-pr03b", "mindspec-114pr3b"
 		root, beadSHA := setupPanelGateRepo(t, specID, beadID)
 		store := newFakeMetadataStore()
-		store.failGet = func(string) bool { return true }
+		// Completion now reads stored gates and the override before the panel.
+		// Arm the fault at panel scan so the union read remains the fault site.
+		scan := panelScanFn
+		panelScanFn = func(roots ...string) []panel.Registration {
+			store.failGet = func(string) bool { return true }
+			return scan(roots...)
+		}
 		store.wire(t)
 
 		closeCalled := false

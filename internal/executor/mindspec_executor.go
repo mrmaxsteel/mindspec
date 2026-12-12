@@ -541,6 +541,16 @@ func (g *MindspecExecutor) CompleteBead(beadID, specBranch, msg, overrideReason 
 			}
 		}
 		if beadBranchPresent || g.completeMode == "" {
+			// A tracker can omit a linked worktree or leave it after removal.
+			// Keep its branch and give a cleanup path that Git can verify.
+			holder, err := gitutil.WorktreeForBranch(g.Root, beadBranch)
+			if err != nil {
+				return err
+			}
+			if holder != "" {
+				fmt.Fprintf(os.Stderr, "warning: branch %s is still checked out at %s; cleanup is pending\nrecovery: git -C %s worktree remove -- %s\nrecovery: mindspec complete %s\n", termsafe.Escape(beadBranch), termsafe.Escape(holder), cleanupShellArg(g.Root), cleanupShellArg(holder), idrender.Bead(beadID))
+				return nil
+			}
 			if err := gitutil.DeleteBranch(beadBranch); err != nil {
 				if g.completeMode != "" {
 					return err
@@ -554,6 +564,10 @@ func (g *MindspecExecutor) CompleteBead(beadID, specBranch, msg, overrideReason 
 	}
 
 	return nil
+}
+
+func cleanupShellArg(value string) string {
+	return termsafe.EscapeRecovery("'" + strings.ReplaceAll(value, "'", "'\"'\"'") + "'")
 }
 
 // finalizeStepHookFn is a Spec 119 Bead 6 (AC-26 i4) TEST-ONLY package-var

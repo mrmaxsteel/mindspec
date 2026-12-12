@@ -462,12 +462,12 @@ type markerAdvanceRaceExecutor struct {
 	killAdvanceAfterCall int
 	advanceCalls         int
 
-	// killCompleteBeadBeforeCall forces an error at the TOP of
-	// CompleteBead, before the real merge is ever attempted — modeling a
+	// killMergeBeadBeforeCall forces an error at the TOP of
+	// MergeBead, before the real merge is ever attempted — modeling a
 	// kill in the pre-merge window with no mutation to let land (legs
 	// xix/xx).
-	killCompleteBeadBeforeCall bool
-	completeBeadCalls          int
+	killMergeBeadBeforeCall bool
+	mergeBeadCalls          int
 
 	// killOnSnapshotCall, when non-zero, forces an error on that
 	// 1-indexed SnapshotWorktreeTree call, AFTER the real (non-mutating)
@@ -511,13 +511,13 @@ func (e *markerAdvanceRaceExecutor) SnapshotWorktreeTree(wtPath string, exclude 
 	return tree, nil
 }
 
-func (e *markerAdvanceRaceExecutor) CompleteBead(beadID, specBranch, msg, overrideReason string, resolveMerge bool) error {
-	if e.killCompleteBeadBeforeCall && e.completeBeadCalls == 0 {
-		e.completeBeadCalls++
+func (e *markerAdvanceRaceExecutor) MergeBead(beadID, specBranch, overrideReason string, resolveMerge bool, opts executor.MergeBeadOptions) error {
+	if e.killMergeBeadBeforeCall && e.mergeBeadCalls == 0 {
+		e.mergeBeadCalls++
 		return fakeErr("fault-injection: kill immediately before the merge attempt starts")
 	}
-	e.completeBeadCalls++
-	return e.Executor.CompleteBead(beadID, specBranch, msg, overrideReason, resolveMerge)
+	e.mergeBeadCalls++
+	return e.Executor.MergeBead(beadID, specBranch, overrideReason, resolveMerge, opts)
 }
 
 // readMarker is the test-side inspection of a bead's write-ahead marker,
@@ -588,8 +588,8 @@ func TestBead6Leg_viii_a_ResumeKillBeforeReset_IntervalEditRefuses(t *testing.T)
 	if content, readErr := os.ReadFile(editPath); readErr != nil || string(content) != "uncommitted work\n" {
 		t.Errorf("expected the interval edit's content to survive on disk, got %q err=%v", content, readErr)
 	}
-	if ex.completeBeadCalls != 0 {
-		t.Errorf("expected NO merge attempt before the S-exit refusal, got %d", ex.completeBeadCalls)
+	if ex.mergeBeadCalls != 0 {
+		t.Errorf("expected NO merge attempt before the S-exit refusal, got %d", ex.mergeBeadCalls)
 	}
 
 	// --- (viii-b): clearing the dirt converges. ---
@@ -765,12 +765,17 @@ func TestBead6Leg_x_KillDuringPreservedMergeConflict(t *testing.T) {
 	base := &executor.MindspecExecutor{Root: root, WorktreeOps: noopWorktreeOps{}}
 	// No forced kill needed: materialization completes for real (M+S
 	// both build), THEN the real merge conflicts on its own.
+	closes := 0
+	closeBeadFn = func(...string) error { closes++; return nil }
 	_, err := Run(root, beadID, specID, "work", base, CompleteOpts{})
 	if err == nil {
 		t.Fatal("expected the real merge conflict to fail Run")
 	}
-	if !strings.Contains(err.Error(), "CLOSED in Dolt") {
-		t.Errorf("expected the closed-but-unmerged conflict message, got: %v", err)
+	if !strings.Contains(err.Error(), "merge conflict") {
+		t.Errorf("expected the open-bead conflict message, got: %v", err)
+	}
+	if closes != 0 {
+		t.Fatal("a merge conflict must leave the bead open")
 	}
 	oid, stage, present := readMarker(t, root, beadID)
 	tip := gateRevParse(t, root, beadBranch)
@@ -790,6 +795,7 @@ func TestBead6Leg_x_KillDuringPreservedMergeConflict(t *testing.T) {
 	// --resolve-merge: converges through the pre-existing spec-127
 	// machinery.
 	writeFile(t, specWt, "internal/widget/widget.go", "package widget\n\nfunc New() {}\n\nfunc Resolved() {}\n")
+	writeFile(t, specWt, ".mindspec/docs/domains/widget/overview.md", "The resolved widget includes both changes.\n")
 	gitRun(t, specWt, "add", "-A")
 
 	res, err := Run(root, beadID, specID, "", base, CompleteOpts{ResolveMerge: true})
@@ -1251,7 +1257,7 @@ func TestBead6Leg_xix_KillAfterNoOpS_ResumeIdempotent(t *testing.T) {
 	// Let M's advance land for real (no kill there); kill immediately
 	// BEFORE the merge attempt starts — S has already elided by this
 	// point (no mutation to let land at the merge boundary itself).
-	ex := &markerAdvanceRaceExecutor{Executor: base, t: t, killCompleteBeadBeforeCall: true}
+	ex := &markerAdvanceRaceExecutor{Executor: base, t: t, killMergeBeadBeforeCall: true}
 
 	if _, err := Run(root, beadID, specID, "work", ex, CompleteOpts{}); err == nil {
 		t.Fatal("expected the pre-merge kill to fail Run")
@@ -1262,7 +1268,7 @@ func TestBead6Leg_xix_KillAfterNoOpS_ResumeIdempotent(t *testing.T) {
 		t.Fatalf("expected marker==tip==C (S elided, never published its own marker), got marker=%s stage=%s present=%v tip=%s", oid, stage, present, tip)
 	}
 
-	ex.killCompleteBeadBeforeCall = false
+	ex.killMergeBeadBeforeCall = false
 	res, err := Run(root, beadID, specID, "", ex, CompleteOpts{})
 	if err != nil {
 		t.Fatalf("expected the resume (idempotent R replay + no-op S replay + S-exit + merge) to converge, got: %v", err)
@@ -1273,8 +1279,8 @@ func TestBead6Leg_xix_KillAfterNoOpS_ResumeIdempotent(t *testing.T) {
 	if !isAncestorIn(t, root, beadBranch, specBranch) {
 		t.Error("expected the bead branch to be an ancestor of the spec branch after convergence")
 	}
-	if ex.completeBeadCalls != 2 {
-		t.Errorf("expected exactly 2 CompleteBead calls (1 pre-merge kill + 1 real convergence), got %d", ex.completeBeadCalls)
+	if ex.mergeBeadCalls != 2 {
+		t.Errorf("expected exactly 2 MergeBead calls (1 pre-merge kill + 1 real convergence), got %d", ex.mergeBeadCalls)
 	}
 }
 
@@ -1291,7 +1297,7 @@ func TestBead6Leg_xx_BothStagesElided_NoMarkerRoute(t *testing.T) {
 	// artifact dirt (checkDirtyTreeFn's default-clean stub, set by
 	// saveAndRestore, already applies).
 	base := &executor.MindspecExecutor{Root: root, WorktreeOps: noopWorktreeOps{}}
-	ex := &markerAdvanceRaceExecutor{Executor: base, t: t, killCompleteBeadBeforeCall: true}
+	ex := &markerAdvanceRaceExecutor{Executor: base, t: t, killMergeBeadBeforeCall: true}
 
 	if _, err := Run(root, beadID, specID, "", ex, CompleteOpts{}); err == nil {
 		t.Fatal("expected the pre-merge kill to fail Run")
@@ -1303,7 +1309,7 @@ func TestBead6Leg_xx_BothStagesElided_NoMarkerRoute(t *testing.T) {
 		t.Errorf("expected the tip to remain unchanged at %s, got %s", preTip, got)
 	}
 
-	ex.killCompleteBeadBeforeCall = false
+	ex.killMergeBeadBeforeCall = false
 	res, err := Run(root, beadID, specID, "", ex, CompleteOpts{})
 	if err != nil {
 		t.Fatalf("expected the no-marker route (an ordinary re-run) to converge, got: %v", err)
@@ -1314,8 +1320,8 @@ func TestBead6Leg_xx_BothStagesElided_NoMarkerRoute(t *testing.T) {
 	if !isAncestorIn(t, root, beadBranch, specBranch) {
 		t.Error("expected the bead branch to be an ancestor of the spec branch after convergence")
 	}
-	if ex.completeBeadCalls != 2 {
-		t.Errorf("expected exactly 2 CompleteBead calls (1 pre-merge kill + 1 real convergence), got %d", ex.completeBeadCalls)
+	if ex.mergeBeadCalls != 2 {
+		t.Errorf("expected exactly 2 MergeBead calls (1 pre-merge kill + 1 real convergence), got %d", ex.mergeBeadCalls)
 	}
 }
 

@@ -371,13 +371,17 @@ func TestFaultInjection_Complete_C6_PostTerminalMetadataSwallowed(t *testing.T) 
 	runBDFn = func(args ...string) ([]byte, error) { return json.Marshal([]bead.BeadInfo{}) }
 	closeBeadFn = func(...string) error { return nil }
 
-	// Every post-terminal metadata write fails — the doc-skew override
-	// write, the phase-mode sync, and the panel audit writes alike.
+	mock := newMockExec()
+	failures := 0
+	// Gate evidence must persist before merge. Fail only after cleanup.
 	completeMergeMetadataFn = func(id string, updates map[string]interface{}) error {
-		return fakeErr("fault-injection: simulated post-terminal metadata failure")
+		if len(mock.CallsTo("CompleteBead")) > 0 {
+			failures++
+			return fakeErr("fault-injection: simulated post-terminal metadata failure")
+		}
+		return nil
 	}
 
-	mock := newMockExec()
 	res, err := Run(root, "bead-1", "", "", mock, CompleteOpts{DocOwner: "fixture-doc-owner", AllowDocSkew: "test: c6 forward-safety"})
 	if err != nil {
 		t.Fatalf("a post-terminal metadata failure must be swallowed (forward-safe), got: %v", err)
@@ -387,5 +391,8 @@ func TestFaultInjection_Complete_C6_PostTerminalMetadataSwallowed(t *testing.T) 
 	}
 	if len(mock.CallsTo("CompleteBead")) != 1 {
 		t.Errorf("expected the terminal merge to have run exactly once, got %d", len(mock.CallsTo("CompleteBead")))
+	}
+	if failures == 0 {
+		t.Fatal("the post-terminal metadata fault did not fire")
 	}
 }
