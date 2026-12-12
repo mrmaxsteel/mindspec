@@ -39,6 +39,7 @@ type Result struct {
 	SubCommand string     `json:"sub_command"`
 	TargetID   string     `json:"target_id,omitempty"`
 	Issues     []Issue    `json:"issues"`
+	Recovery   string     `json:"recovery,omitempty"`
 	DocImpact  *DocImpact `json:"-"`
 }
 
@@ -107,5 +108,8 @@ func (r *Result) FormatText() string {
 		b.WriteString(fmt.Sprintf("  [%s] %s: %s\n", issue.Severity, issue.Name, termsafe.Escape(issue.Message)))
 	}
 
+	if r.Recovery != "" {
+		fmt.Fprintf(&b, "recovery: %s\n", termsafe.Escape(r.Recovery))
+	}
 	return b.String()
 }

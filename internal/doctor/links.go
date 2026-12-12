@@ -95,11 +95,12 @@ func repoRootMarkdown(root string) ([]string, error) {
 // mailto, protocol-relative), pure `#anchor` targets, and empty targets are
 // not filesystem-resolvable and are skipped.
 func CheckMovedTreeLinks(root string) ([]DanglingLink, error) {
-	isolation, err := config.IsolationRootFor(root)
+	cfg, err := config.LoadFromRoot(root)
 	if err != nil {
 		return nil, err
 	}
 	var files []string
+	isolation := cfg.Panel.IsolationRoot
 	for _, rel := range movedTreeRoots {
 		abs := filepath.Join(root, rel)
 		err := filepath.WalkDir(abs, func(path string, d os.DirEntry, walkErr error) error {

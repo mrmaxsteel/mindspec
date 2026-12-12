@@ -84,10 +84,11 @@ func checkOwnershipManifests(r *Report, root string) {
 // dead-manifest check within a single ownership check, replacing the
 // former per-domain full walk.
 func enumerateWorkspaceFilesChecked(root string) ([]string, error) {
-	isolation, err := config.IsolationRootFor(root)
+	cfg, err := config.LoadFromRoot(root)
 	if err != nil {
 		return nil, err
 	}
+	isolation := cfg.Panel.IsolationRoot
 	var files []string
 	_ = walkWorkspaceFn(root, func(p string, d fs.DirEntry, err error) error {
 		if err != nil {
