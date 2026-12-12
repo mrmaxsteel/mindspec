@@ -466,12 +466,18 @@ Run the loop from the spec worktree.
 Panel creation resolves work-item and final-review targets from its approved plan.
 Run `mindspec next-action <spec> --apply --json` to create authorised steps.
 Lease each returned actor step with `mindspec lease <step>`.
-Keep the printed token for its evidence submission.
+For an implement, fix or record step, the command prints the generation, then
+the lease token, then the submission token (the last line). Keep both tokens.
+Give the submission token to the agent. A review-slot claim prints the generation,
+then the lease token. Its launch prints the submission token for a harness slot.
+A process launch runs its agent. A decision has no lease or token.
+Run its printed `submit --answer` argv.
 Run the action's `brief` argv and give its output to a fresh agent.
 The loop skills do only these steps. They run the printed commands and
 follow the orchestrator rules that `mindspec instruct` prints.
-Renew a long lease with `mindspec lease <step> --renew <token>`.
-Release an unused lease with `mindspec lease <step> --release <token>`.
+Renew a long lease with `mindspec lease <step> --renew --lease -`.
+Release an unused lease with `mindspec lease <step> --release --lease -`.
+Send the lease token on stdin.
 Use `mindspec next <work-item>` to lease its current implementation step.
 The command prints the lease generation and token.
 The first implementation lease advances the phase to implementation.
@@ -481,13 +487,13 @@ A live lease requires `mindspec lease --take` with a reason.
 An automatic selection skips halted specs.
 An older approved plan selects only its recorded work items.
 
-Submit the implementation commit with its lease token.
+The agent submits the implementation commit with its submission token.
 Run each command in the returned `run` list.
 Run apply again to obtain the review slots after panel creation.
 A separate evidence worktree is useful for keeping review files together.
 You can also commit evidence on the subject branch. A commit that changes only
 directories registered to that gate does not move the review subject.
-Submit its artifact path with the slot lease token.
+The slot agent submits its artifact path with its submission token.
 Submit a lens, verify or change-judge step with `--record <path>`.
 Its brief names that path. The path is outside every worktree of the
 repository. Do not commit the record; the binary stores it with the step.

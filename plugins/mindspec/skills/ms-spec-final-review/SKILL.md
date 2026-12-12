@@ -25,6 +25,7 @@ context and fixer deviations. Pass its path as `brief_file` to `/ms-panel-run`.
 The binary creates the registration and writes the filled brief as the authored body of BRIEF.md, below the managed header.
 It also creates the roster, lenses and acceptance question. Do not create panel artifacts by hand.
 3. For a kernel gate, run each review-slot action's `claim` argv (`mindspec lease <step>`), then its `launch` argv.
+The claim prints the generation, then the lease token. Keep the lease token for `--renew` and `--release` on stdin. It prints no submission token.
 For a harness slot, run its `brief` argv and put the submission token from `launch` only into the agent's prompt.
 The agent submits with `mindspec panel submit --file <path> --token -` and the token on stdin, or through its submit tool.
 For a process slot, `launch` runs the agent; its tool stores the result. There is no `brief` or `submit` argv.

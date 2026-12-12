@@ -1521,11 +1521,15 @@ The action, lease, submit, and answer entry points reserve their public contract
 `lease` claims one actor step under the phase lock.
 It uses the pinned lease duration.
 It stores the generation, expiry, token hash, and claim base in one status compare-and-set.
-The command prints the generation and lease token. For a harness implement,
-fix or record step, it also prints a separate submission token. A review-slot
-claim prints no submission token; its launch mints that token.
-Renew and release use the current lease token with `--lease -` or `--lease-file <path>`.
+For an implement, fix or record step, the command prints the generation, then
+the lease token, then the submission token (the last line). Keep both tokens.
+Give the submission token to the agent. A review-slot claim prints the generation,
+then the lease token. It prints no submission token; its launch mints that token.
+Use the lease token on stdin for `--renew --lease -` and `--release --lease -`.
+You can also use `--lease-file <path>`. A decision has no lease or token.
+Run its printed `submit --answer` argv.
 A step leased with `--tool-binding <family>` uses its bound submit tool.
+With this option, tool attachment lines follow the submission token.
 The orchestrator sets the submission token in `MINDSPEC_TOOL_TOKEN` for that process.
 A take requires a reason and creates a new generation.
 It records the revoked token hash and the step subject in the take history.

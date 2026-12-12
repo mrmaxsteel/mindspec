@@ -40,7 +40,7 @@ Its artifacts are at `<repo>/.mindspec/reviews/<panel-slug>/`.
 
 Run `mindspec panel verify <panel-slug> --json`. Read each slot's effective kind from this output.
 Use the current roster, not a preview from `config resolve`.
-For a kernel gate, use each review-slot action from `mindspec next-action --apply <spec> --json`. Run its `claim` argv (`mindspec lease <step>`), then its `launch` argv.
+For a kernel gate, use each review-slot action from `mindspec next-action --apply <spec> --json`. Run its `claim` argv (`mindspec lease <step>`), then its `launch` argv. The claim prints the generation, then the lease token. Keep the lease token for `--renew` and `--release` on stdin. It prints no submission token.
 A harness launch prints the submission token; give it only to that slot agent in its prompt.
 A process launch runs the agent and stores its tool submission. It has no `brief` or `submit` argv.
 After the agent returns, read `mindspec next-action` again. The loop does not submit for the agent. If the lease ended, run `claim` again before the next `launch`.

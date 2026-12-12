@@ -34,10 +34,12 @@ The binary selects the work, checks each gate and writes each brief.
 1. Inspect with `mindspec next-action <spec> --json`. This command writes nothing.
 2. Run `mindspec next-action --apply <spec> --json` to create authorised steps.
 3. Read `actions`, `run`, `waiting`, `decisions`, `flags` and `status`.
-4. Run each action's `claim` argv. For a harness implement, fix or record step,
-   keep the submission token that `mindspec lease <step>` prints.
-5. If the action has a `launch` argv, run it next. A review-slot claim prints no
-   submission token. A harness slot gets that token from `launch`. A process
+4. Run each action's `claim` argv. For an implement, fix or record step,
+   `mindspec lease <step>` prints the generation, then the lease token, then the
+   submission token (the last line). Keep both tokens. Use the lease token on
+   stdin for `--renew` and `--release`. Give the submission token to the agent.
+5. If the action has a `launch` argv, run it next. A review-slot claim prints
+   the generation, then the lease token. It prints no submission token. A harness slot gets that token from `launch`. A process
    launch runs its agent and has no `brief` or `submit` argv.
 6. Run the `brief` argv when present. Give its output and the submission token
    only to that fresh agent in its prompt. The agent submits its own result.
@@ -47,6 +49,8 @@ The binary selects the work, checks each gate and writes each brief.
    lease ends, run `claim` again for a new token. For an open review slot, run
    `claim` if the lease ended, then `launch` for a new attempt.
 8. Run each `run` entry's `argv` as printed, then read the next action again.
+
+A decision has no lease or token. Run its printed `submit --answer` argv.
 
 Renew a long lease with `mindspec lease <step> --renew --lease -`. Release a lease
 that you do not use with `mindspec lease <step> --release --lease -`.

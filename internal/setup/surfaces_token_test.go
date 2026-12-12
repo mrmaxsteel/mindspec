@@ -80,8 +80,10 @@ func s135SurfaceFiles(t *testing.T, root string, goFiles bool) map[string]string
 func s135Scan(files map[string]string, pattern *regexp.Regexp) []string {
 	var hits []string
 	for path, text := range files {
-		for _, hit := range pattern.FindAllString(text, -1) {
-			hits = append(hits, path+": "+hit)
+		for _, paragraph := range s135Paragraphs(text) {
+			for _, hit := range pattern.FindAllString(paragraph, -1) {
+				hits = append(hits, path+": "+hit)
+			}
 		}
 	}
 	sort.Strings(hits)
@@ -109,10 +111,18 @@ func s135NoText(t *testing.T, expression, wrong string) {
 	}
 }
 
+func s135Paragraphs(text string) []string {
+	text = strings.ReplaceAll(text, "\\\n", " ")
+	paragraphs := regexp.MustCompile(`\n\s*\n`).Split(text, -1)
+	for i := range paragraphs {
+		paragraphs[i] = strings.Join(strings.Fields(paragraphs[i]), " ")
+	}
+	return paragraphs
+}
+
 func s135SubmitProblems(text string) []string {
 	var problems []string
-	text = strings.ReplaceAll(text, "\\\n", " ")
-	for _, line := range strings.Split(text, "\n") {
+	for _, line := range s135Paragraphs(text) {
 		lower := strings.ToLower(line)
 		if !strings.Contains(lower, "submit") {
 			continue
@@ -157,8 +167,21 @@ func s135LoopProblems(body string) []string {
 		problems = append(problems, "step 3 names a lease token")
 	}
 	// Refuse an added loop submission even if the required refusal is retained.
-	if regexp.MustCompile("(?i)(?:then |now |3[.] )run (?:the action's )?`(?:mindspec )?submit(?:`| )").MatchString(step) {
+	remainder := step
+	for _, allowed := range []string{
+		"Do not run `submit` for the agent",
+		"never give `--lease` to `submit` for an agent step",
+		"through its tool call or `submit <step> --token -`",
+		"run the `submit --answer` argv",
+	} {
+		remainder = strings.Replace(remainder, allowed, "", 1)
+	}
+	if regexp.MustCompile("(?i)`[^`]*\\bsubmit\\b[^`]*`|\\brun\\s+(?:the )?(?:action's )?(?:mindspec\\s+)?submit\\b").MatchString(remainder) {
 		problems = append(problems, "step 3 runs agent submit")
+	}
+	start2 := strings.Index(body, "2. ")
+	if start2 < 0 || start2 >= start || !strings.Contains(strings.Join(strings.Fields(body[start2:start]), " "), "then the submission token (the last line)") {
+		problems = append(problems, "step 2 must name the submission token as the last line")
 	}
 	claim := strings.Index(body, "run its `claim` argv")
 	launch := strings.Index(body, "If it has a `launch` argv, run it next")
@@ -178,6 +201,8 @@ func TestS135SubmitRoutesScan(t *testing.T) {
 		"mindspec submit <step> --lease-file <path> --record <path>",
 		"mindspec submit <step> --lease - --artifact <path>",
 		"mindspec panel submit --file <path>",
+		"mindspec submit <step>\n--lease -\n--commit <oid>",
+		"mindspec panel\nsubmit --file <path>",
 	} {
 		if len(s135SubmitProblems(wrong)) == 0 {
 			t.Fatalf("scan missed %q", wrong)
@@ -203,10 +228,26 @@ func TestS135SubmitRoutesScan(t *testing.T) {
 				"submission token": "lease token", "then run its `launch` argv": "then run its `brief` argv",
 				"After the lease ends, run the action's `claim`": "After the lease ends, run the action's `brief`",
 				"Do not\n   run `submit` for the agent":          "Now run `submit` for the agent",
+				"submission token (the last line)":               "submission token",
 			} {
 				changed := strings.ReplaceAll(body, wrong, replacement)
 				if changed == body || len(s135LoopProblems(changed)) == 0 {
 					t.Errorf("loop scan missed mutation %q", wrong)
+				}
+			}
+			for _, instruction := range []string{
+				"Otherwise run `mindspec submit <step> --token -` for the agent with its token.",
+				"Run `mindspec submit <step> --token -` for the agent with its token.",
+				"Also run `mindspec submit <step> --token -` for the agent with its token.",
+				"Also run `mindspec\n   submit <step> --token -` for the agent with its token.",
+				"Run mindspec submit <step> --token - for the agent.",
+				"Run the submit command for the agent.",
+				"Use `submit --answer` for the agent.",
+			} {
+				end := strings.Index(body, "4. ")
+				wrong := body[:end] + instruction + "\n" + body[end:]
+				if !strings.Contains(strings.Join(s135LoopProblems(wrong), "\n"), "step 3 runs agent submit") {
+					t.Errorf("loop scan missed added instruction %q", instruction)
 				}
 			}
 		})
@@ -214,9 +255,11 @@ func TestS135SubmitRoutesScan(t *testing.T) {
 }
 
 func TestS135NoCompleteCheckInGuides(t *testing.T) {
-	pattern := regexp.MustCompile("(?i)mindspec[ \\t]+complete[^\\n`]*--check")
-	if len(s135Scan(map[string]string{"fixture": "mindspec complete <work> --check"}, pattern)) != 1 {
-		t.Fatal("scan missed planted command")
+	pattern := regexp.MustCompile("(?i)mindspec\\s+complete[^\\n`]*--check")
+	for _, wrong := range []string{"mindspec complete <work> --check", "mindspec\ncomplete <work>\n--check"} {
+		if len(s135Scan(map[string]string{"fixture": wrong}, pattern)) != 1 {
+			t.Fatalf("scan missed planted command %q", wrong)
+		}
 	}
 	files := map[string]string{}
 	for path, text := range s135SurfaceFiles(t, testroot.Root(t), false) {

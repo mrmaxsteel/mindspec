@@ -118,7 +118,8 @@ mindspec panel launch <slug> R2
 
 For a kernel gate, use each review-slot action from `mindspec next-action --apply <spec> --json`.
 Run its `claim` argv (`mindspec lease <step>`), then its `launch` argv.
-The claim prints no submission token. A harness launch prints it; give it only
+The claim prints the generation, then the lease token. Keep the lease token for
+`--renew` and `--release` on stdin. It prints no submission token. A harness launch prints it; give it only
 to that agent in its prompt with the `brief` output. A process launch runs its
 agent and has no `brief` or `submit` argv. Read `mindspec next-action` when the
 agent returns. The loop does not submit for the agent.

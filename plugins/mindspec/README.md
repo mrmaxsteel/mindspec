@@ -62,13 +62,16 @@ These are the existing mindspec gating skills. The new skills in this plugin ass
 
 1. Run `mindspec next-action --apply <spec> --json`.
 2. Run each action's `claim` argv (`mindspec lease <step>`), then its `launch` argv when present.
+   An implement, fix or record claim prints the generation, then the lease token, then the submission token (the last line). Keep both tokens.
+   Use the lease token on stdin for `--renew` and `--release`. Give the submission token to the agent.
+   A review-slot claim prints the generation, then the lease token. It prints no submission token.
 3. Dispatch a harness agent with its `brief` output and submission token only in its prompt.
    For a review slot, the token comes from `launch`. Other harness steps get it from `claim`.
    A process slot's `launch` runs its agent and has no `brief` or `submit` argv.
 4. The agent submits through its tool or `mindspec submit <step> --token -` with the token on stdin.
    Read `mindspec next-action` after it returns. The loop does not submit for the agent.
 5. Execute each returned `run` entry's `argv`.
-6. Return open decisions to the user. Repeat until the binary reports `done`.
+6. Return open decisions to the user. A decision has no lease or token. Run its printed `submit --answer` argv. Repeat until the binary reports `done`.
 
 The binary selects work, applies dependencies and authorises each panel round.
 The adapters preserve the returned gate, subject and scope.
