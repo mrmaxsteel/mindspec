@@ -9,6 +9,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"sort"
+	"strconv"
 	"strings"
 
 	"github.com/mrmaxsteel/mindspec/internal/next/kernel"
@@ -78,6 +79,16 @@ func main() {
 		fmt.Fprintln(os.Stderr, err)
 		os.Exit(2)
 	}
+	logPath := os.Getenv("MINDSPEC_TEST_FAKE_CALLS")
+	if raw, err := os.ReadFile(logPath); err == nil {
+		for _, line := range strings.Split(strings.TrimSpace(string(raw)), "\n") {
+			var call struct{ Args []string }
+			if json.Unmarshal([]byte(line), &call) == nil && kerneltest.IsWrite(call.Args) {
+				fake.Writes++
+			}
+		}
+	}
+	fake.FailWrite, _ = strconv.Atoi(os.Getenv("MINDSPEC_TEST_FAIL_WRITE"))
 	var out []byte
 	if os.Getenv("MINDSPEC_TEST_FULL_BD") == "1" && len(os.Args) > 1 && os.Args[1] == "export" {
 		ids := make([]string, 0, len(fake.Records))
@@ -146,6 +157,30 @@ func main() {
 				}
 			}
 			out, err = json.Marshal(rows)
+		}
+	}
+	if logPath != "" {
+		call := struct {
+			Args     []string
+			ReadIDs  []string
+			Metadata map[string]any
+			Failed   bool
+		}{os.Args[1:], fake.ReadIDs[0], fake.MetadataWrites[0], err != nil}
+		data, logErr := json.Marshal(call)
+		if logErr == nil {
+			var file *os.File
+			file, logErr = os.OpenFile(logPath, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0600)
+			if logErr == nil {
+				_, logErr = file.Write(append(data, '\n'))
+				closeErr := file.Close()
+				if logErr == nil {
+					logErr = closeErr
+				}
+			}
+		}
+		if logErr != nil {
+			fmt.Fprintln(os.Stderr, logErr)
+			os.Exit(2)
 		}
 	}
 	if err != nil {

@@ -271,7 +271,7 @@ func ancestorClaimFlags(s State) (Changes, error) {
 	ids = append(ids, s.Steps...)
 	for _, id := range ids {
 		r := s.Records[id]
-		lease, leased, err := Decode[LeaseRecord](r.Metadata, KeyLease)
+		lease, leased, err := CurrentLease(s, r)
 		step, _, _ := r.Tuple()
 		actorLease := step.Kind != "" && step.Kind != "bead-gate" && step.Kind != "final-gate" && step.Kind != "decision" && err == nil && leased && lease.Generation > 0 && lease.TokenHash != ""
 		if r.Status == "in_progress" && !actorLease {

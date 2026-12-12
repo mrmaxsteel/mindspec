@@ -326,7 +326,7 @@ var panelCheckoutCmd = &cobra.Command{
 			return err
 		}
 		if prune {
-			release, err := cleanupPanelCheckouts(root, reg, isolation, 0, slotName)
+			release, err := cleanupPanelCheckouts(root, reg, isolation, 0, slotName, newExecutor(root).CheckSlotIgnore(root, isolation) == nil)
 			if release != nil {
 				defer release()
 			}
@@ -401,8 +401,7 @@ var panelCheckoutCmd = &cobra.Command{
 // cleanupPanelCheckouts takes every slot lock before any removal. It retains
 // them until the calling verb completes its ledger and snapshot writes.
 // beforeRound == 0 selects every round. Lock files live outside these trees.
-func cleanupPanelCheckouts(root string, reg panel.Registration, isolation string, beforeRound int, onlySlot string) (func(), error) {
-	ignored := newExecutor(root).CheckSlotIgnore(root, isolation) == nil
+func cleanupPanelCheckouts(root string, reg panel.Registration, isolation string, beforeRound int, onlySlot string, ignored bool) (func(), error) {
 	layout, err := checkoutLayout(root, isolation, reg, checkoutFixerSlot)
 	if err != nil {
 		return nil, err
@@ -537,7 +536,7 @@ func cleanupPanelCheckouts(root string, reg panel.Registration, isolation string
 	return release, nil
 }
 
-func cleanupPriorRound(root, dir string, round int) (func(), error) {
+func cleanupPriorRound(root, dir string, round int, ignored bool) (func(), error) {
 	data, err := os.ReadFile(filepath.Join(dir, panel.FileName))
 	if os.IsNotExist(err) {
 		return func() {}, nil
@@ -556,7 +555,7 @@ func cleanupPriorRound(root, dir string, round int) (func(), error) {
 	if err != nil {
 		return nil, err
 	}
-	return cleanupPanelCheckouts(root, reg, isolation, round, "")
+	return cleanupPanelCheckouts(root, reg, isolation, round, "", ignored)
 }
 
 func init() {

@@ -46,6 +46,7 @@ func (c *lensCLI) run(args ...string) (string, error) {
 	data, e := os.ReadFile(c.store)
 	c.f.Must(e)
 	c.f.Must(json.Unmarshal(data, &c.f.Fake.Records))
+	c.f.Store.ResetIndex()
 	return string(raw), err
 }
 func (c *lensCLI) ok(args ...string) string {
@@ -369,7 +370,8 @@ func TestS134PanelCreate_LensRepairAndRetry(t *testing.T) {
 			record := kernel.LensRecord{Step: id, Lenses: []kernel.SlotLens{{Slot: "R1", Lens: "repaired R1"}, {Slot: "R2", Lens: "repaired R2"}}}
 			if stored {
 				file := lensRecordFile(t, f, record)
-				_, err = kernel.Submit(f.State(), kernel.SubmitOptions{Step: id, Lease: lease.Token, Record: file, BeforeClose: func(kernel.State, kernel.Receipt) error { return errors.New("crash before receipt") }})
+				kerneltest.FailCloseOnce(f, id, errors.New("crash before receipt"))
+				_, err = kernel.Submit(f.State(), kernel.SubmitOptions{Step: id, Lease: lease.Token, Record: file})
 				if err == nil {
 					t.Fatal("fault did not fire")
 				}

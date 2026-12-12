@@ -170,6 +170,18 @@ func revision(s State) string {
 		if !relevant[id] {
 			continue
 		}
+		// List, show and create replies can spell the parent in different ways.
+		r.Parent = recordParent(r)
+		deps := []Dependency{}
+		for _, d := range r.Dependencies {
+			if d.Type != "parent-child" {
+				deps = append(deps, d)
+			}
+		}
+		r.Dependencies = deps
+		sort.Slice(r.Dependencies, func(i, j int) bool {
+			return r.Dependencies[i].ID+r.Dependencies[i].Type < r.Dependencies[j].ID+r.Dependencies[j].Type
+		})
 		// Titles and descriptions are display text. Wall-clock display fields are absent.
 		records[id] = struct {
 			ID, Parent, Type, Status string
@@ -177,7 +189,7 @@ func revision(s State) string {
 			Metadata                 map[string]any
 			Dependencies             []Dependency
 		}{r.ID, r.Parent, r.Type, r.Status, r.Labels, r.Metadata, r.Dependencies}
-		if lease, ok, _ := Decode[LeaseRecord](r.Metadata, KeyLease); ok {
+		if lease, ok, _ := CurrentLease(s, r); ok {
 			expired[id] = !s.At.Before(lease.Expires)
 		}
 	}

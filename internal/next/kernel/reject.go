@@ -157,7 +157,8 @@ func refusedRound(s State) (Changes, error) {
 					return c, err
 				}
 				sub, _, _ := Decode[Subject](v.Metadata, KeySubject)
-				if pin.Conflict == nil && sub.Commit == reviewSubject(round) && (!passed(s, v) || returnsCover(findings, returns)) {
+				interrupted := pin.RecordSHA256 != "" && !passed(s, v)
+				if !interrupted && pin.Conflict == nil && sub.Commit == reviewSubject(round) && (!passed(s, v) || returnsCover(findings, returns)) {
 					continue
 				}
 				c.Writes = append(c.Writes, retireVerify(s, round.Verify)...)
@@ -166,7 +167,7 @@ func refusedRound(s State) (Changes, error) {
 					c.Writes = append(c.Writes, Write{Kind: "metadata", ID: gate, Metadata: Metadata(KeyRound, round)})
 					continue
 				}
-				if pin.Conflict != nil {
+				if interrupted || pin.Conflict != nil {
 					sources, _, err = Decode[VerifyVerdictSources](v.Metadata, KeyVerifyVerdicts)
 					if err != nil {
 						return c, err

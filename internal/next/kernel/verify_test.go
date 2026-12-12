@@ -319,7 +319,8 @@ func TestS134Verify_CrashAndConflict(t *testing.T) {
 			lease, err := kernel.Lease(f.State(), kernel.LeaseOptions{Step: id}, kernel.LeaseDeps{})
 			f.Must(err)
 			killed := errors.New("killed after close writes")
-			_, err = submitVerify(t, f, v, lease, func(kernel.State, kernel.Receipt) error { return killed })
+			kerneltest.FailCloseOnce(f, id, killed)
+			_, err = submitVerify(t, f, v, lease, nil)
 			if !errors.Is(err, killed) {
 				t.Fatalf("kill seam did not run: %v", err)
 			}
@@ -345,6 +346,7 @@ func TestS134Verify_CrashAndConflict(t *testing.T) {
 					f.Must(err)
 				}
 			}
+			beforeRetry := kerneltest.Snapshot(t, f)
 			_, err = submitVerify(t, f, v, lease, nil)
 			if conflict == "none" {
 				f.Must(err)
@@ -370,6 +372,9 @@ func TestS134Verify_CrashAndConflict(t *testing.T) {
 			} else {
 				if err == nil || !strings.Contains(err.Error(), "mindspec_closing") {
 					t.Fatalf("conflicting submission accepted: %v", err)
+				}
+				if kerneltest.Snapshot(t, f) != beforeRetry {
+					t.Fatal("conflicting submission changed the store")
 				}
 				// Change the files so recomputing the pin cannot equal copying it.
 				put(t, filepath.Join(f.SpecDir, "reviews", "review", "R9-round-1.json"), `{"verdict":"REJECT","rationale":"late stray veto"}`)
@@ -682,6 +687,27 @@ func TestS134Verify_MetadataBound(t *testing.T) {
 	}
 	lease, err := kernel.Lease(f.State(), kernel.LeaseOptions{Step: id}, kernel.LeaseDeps{})
 	f.Must(err)
+	// Keep the full continuation within the bound, then decode it on retry.
+	run := f.Store.Run
+	failed := false
+	f.Store.Run = func(args ...string) ([]byte, error) {
+		if len(args) > 3 && args[0] == "update" && args[1] == f.ID(id) && args[2] == "--metadata" && hasReceiptMetadata(t, args[3]) {
+			failed = true
+			return nil, fmt.Errorf("receipt store failed")
+		}
+		return run(args...)
+	}
+	_, err = submitVerify(t, f, v, lease, nil)
+	f.Store.Run = run
+	if !failed || err == nil || !strings.Contains(err.Error(), "receipt store failed") {
+		t.Fatalf("receipt write failure did not fire: failed=%v err=%v", failed, err)
+	}
+	pending := record(t, f, id)
+	if pending.Metadata[kernel.KeyClose] != nil || pending.Metadata[kernel.KeyPending] == nil {
+		t.Fatal("failed receipt did not leave a continuation without a receipt")
+	}
+	_, err = kernel.CheckMetadataSize(id, pending.Metadata)
+	f.Must(err)
 	_, err = submitVerify(t, f, v, lease, nil)
 	f.Must(err)
 	returns, _, err := kernel.Decode[[]kernel.VerifyReturn](record(t, f, id).Metadata, kernel.KeyReturns)
@@ -856,7 +882,8 @@ func TestS134Verify_CrashRetiredDeferrals(t *testing.T) {
 	lease, err := kernel.Lease(f.State(), kernel.LeaseOptions{Step: id}, kernel.LeaseDeps{})
 	f.Must(err)
 	killed := errors.New("stopped after deferral close writes")
-	_, err = submitVerify(t, f, v, lease, func(kernel.State, kernel.Receipt) error { return killed })
+	kerneltest.FailCloseOnce(f, id, killed)
+	_, err = submitVerify(t, f, v, lease, nil)
 	if !errors.Is(err, killed) {
 		t.Fatalf("crash seam did not run: %v", err)
 	}
@@ -892,8 +919,12 @@ func TestS134Verify_CrashRetiredDeferrals(t *testing.T) {
 	lease, err = kernel.Lease(f.State(), kernel.LeaseOptions{Step: id, Take: true, Reason: "retry after crash"}, kernel.LeaseDeps{})
 	f.Must(err)
 	v.Returns[0].Return, v.Returns[0].Target, v.Returns[0].Reason = "reproduced", "", ""
+	beforeRetry := kerneltest.Snapshot(t, f)
 	_, err = submitVerify(t, f, v, lease, nil)
 	assertSubmitRefusal(t, err, "mindspec_closing differs from this submission", "mindspec next-action")
+	if kerneltest.Snapshot(t, f) != beforeRetry {
+		t.Fatal("conflicting submission changed the store")
+	}
 	reduce(t, f, true)
 	next := record(t, f, id+".a2")
 	if next.Status != "open" {
@@ -944,7 +975,8 @@ func TestS134Verify_CrashMatchingDeferrals(t *testing.T) {
 	lease, err := kernel.Lease(f.State(), kernel.LeaseOptions{Step: id}, kernel.LeaseDeps{})
 	f.Must(err)
 	killed := errors.New("stopped after deferral close writes")
-	_, err = submitVerify(t, f, v, lease, func(kernel.State, kernel.Receipt) error { return killed })
+	kerneltest.FailCloseOnce(f, id, killed)
+	_, err = submitVerify(t, f, v, lease, nil)
 	if !errors.Is(err, killed) {
 		t.Fatalf("crash seam did not run: %v", err)
 	}

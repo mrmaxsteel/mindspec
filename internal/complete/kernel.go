@@ -6,7 +6,6 @@ import (
 
 	"github.com/mrmaxsteel/mindspec/internal/idvalidate/idrender"
 	"github.com/mrmaxsteel/mindspec/internal/next/kernel"
-	"github.com/mrmaxsteel/mindspec/internal/phase"
 	"github.com/mrmaxsteel/mindspec/internal/workspace"
 )
 
@@ -19,6 +18,7 @@ var completeKernelStateFn = func(root, spec, epic string) (*kernel.State, error)
 		return nil, err
 	}
 	store := kernel.NewStore(root, epic, runBDFn)
+	store.Spec = spec
 	rows, err := store.All()
 	if err != nil {
 		return nil, err
@@ -41,10 +41,12 @@ var completeKernelStateFn = func(root, spec, epic string) (*kernel.State, error)
 }
 
 func prepareKernelComplete(s kernel.State, item string, apply bool) (kernel.State, error) {
+	store := s.Store
 	if err := kernel.CheckHalt(s); err != nil {
 		return s, err
 	}
-	err := phase.WithPhaseLock(s.Root, func() error {
+	err := kernel.WithWritePlan(s, func(prepared kernel.State) error {
+		s = prepared
 		fresh, err := kernel.ReadState(s.Store, s.SpecID, s.SpecDir)
 		if err != nil {
 			return err
@@ -83,11 +85,22 @@ func prepareKernelComplete(s kernel.State, item string, apply bool) (kernel.Stat
 		s = result.State
 		return errors.Join(kernel.CheckWorkItem(s, item), kernel.CheckPassedGate(s, kernel.GateBase(item)))
 	})
+	s.Store = store
 	return s, err
 }
 
 func finishKernelComplete(s kernel.State, item string) error {
-	return phase.WithPhaseLock(s.Root, func() error {
+	// The executor and the completion writer can change the store.
+	s.Store.ResetIndex()
+	current, err := kernel.ReadState(s.Store, s.SpecID, s.SpecDir)
+	if err != nil {
+		return err
+	}
+	if err := errors.Join(kernel.CheckHalt(current), kernel.CheckWorkItem(current, item), kernel.CheckPassedGate(current, kernel.GateBase(item))); err != nil {
+		return err
+	}
+	return kernel.WithWritePlan(s, func(prepared kernel.State) error {
+		s = prepared
 		fresh, err := kernel.ReadState(s.Store, s.SpecID, s.SpecDir)
 		if err != nil {
 			return err
@@ -120,7 +133,10 @@ func finishKernelComplete(s kernel.State, item string) error {
 }
 
 func recheckKernelComplete(s kernel.State, item string) error {
-	return phase.WithPhaseLock(s.Root, func() error {
+	// Preflight work can outlive this command's initial store snapshot.
+	s.Store.ResetIndex()
+	return kernel.WithWritePlan(s, func(prepared kernel.State) error {
+		s = prepared
 		fresh, err := kernel.ReadState(s.Store, s.SpecID, s.SpecDir)
 		if err != nil {
 			return err

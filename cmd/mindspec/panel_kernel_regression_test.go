@@ -198,7 +198,8 @@ func TestS134PanelCreate_PreKernelRealResolver(t *testing.T) {
 
 func TestS134PanelCreate_RealResolverAmbiguous(t *testing.T) {
 	f, _, _ := kernelPanelFixture(t)
-	epic := f.Fake.Records[f.Epic]
+	other := kerneltest.Enrolled(t, kerneltest.WithFake(true), kerneltest.WithSpec("003-other"))
+	epic := other.Fake.Records[other.Epic]
 	epic.ID = "other-epic"
 	epic.Metadata = map[string]any{"spec_id": "003-other", kernel.KeyRun: kernel.DefaultPolicy}
 	f.Fake.Records[epic.ID] = epic
@@ -207,7 +208,7 @@ func TestS134PanelCreate_RealResolverAmbiguous(t *testing.T) {
 	before, err := os.ReadFile(storePath)
 	f.Must(err)
 	s, err := panelKernelStateFn(f.Root, "")
-	if err == nil || s != nil || !strings.Contains(err.Error(), "select one enrolled spec") {
+	if err == nil || s != nil || !strings.Contains(err.Error(), "recovery: rerun with --spec <id>") {
 		t.Fatalf("ambiguous selection: %v %v", s, err)
 	}
 	after, err := os.ReadFile(storePath)
@@ -307,7 +308,7 @@ func TestS134PanelRefute_OpenChildrenSorted(t *testing.T) {
 				f.Create(parent, gate)
 			}
 			for _, id := range []string{"foreign-z", "foreign-a"} {
-				f.Fake.Records[id] = kernel.Record{ID: id, Parent: parent, Status: "open", Type: "task", Title: id}
+				f.Seed(kernel.Record{ID: id, Parent: parent, Status: "open", Type: "task", Title: id})
 			}
 			before := kerneltest.Snapshot(t, f)
 			for n := 0; n < 10; n++ {
@@ -326,9 +327,13 @@ func TestS134PanelRefute_OpenChildrenSorted(t *testing.T) {
 func TestS134PanelCreate_StoreRecovery(t *testing.T) {
 	f, _, _ := kernelPanelFixture(t)
 	panelKernelStateFn = panelKernelRealResolver
-	t.Setenv("PATH", t.TempDir())
+	git, err := exec.LookPath("git")
+	f.Must(err)
+	dir := t.TempDir()
+	f.Must(os.Symlink(git, filepath.Join(dir, "git")))
+	t.Setenv("PATH", dir)
 	t.Setenv("BEADS_DIR", "")
-	_, err := panelKernelStateFn(f.Root, f.SpecID)
+	_, err = panelKernelStateFn(f.Root, f.SpecID)
 	if err == nil || !strings.Contains(err.Error(), "panel tracker store is unavailable") || !strings.Contains(err.Error(), "bd list --all --json") {
 		t.Fatal("store recovery missing", err)
 	}

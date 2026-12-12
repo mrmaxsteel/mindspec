@@ -129,7 +129,7 @@ func OpenDecision(f *Fixture, gate, cause string, round int, options ...string) 
 }
 func Answer(f *Fixture, decision, option string) {
 	answer := kernel.DecisionAnswer{Option: option, At: kernel.Now().UTC()}
-	f.Must(f.Store.WriteMetadata(decision, kernel.Metadata(kernel.KeyAnswer, answer)))
+	f.Must(f.Store.WriteMetadata(decision, map[string]any{kernel.KeyAnswer: answer, kernel.KeyPending: nil}))
 	receipt := kernel.Receipt{Kind: "passed", Answer: &answer}
 	if option == "halt" {
 		receipt.Kind = "halted"
@@ -232,7 +232,7 @@ func Register(f *Fixture, gate string, registration kernel.RegistrationRecord) {
 }
 func Repaired(f *Fixture, step string, receipt kernel.Receipt) {
 	receipt.Repaired = true
-	f.Must(f.Store.WriteReceipt(step, receipt))
+	f.Must(f.Store.WriteMetadata(step, map[string]any{kernel.KeyClose: receipt, kernel.KeyPending: nil}))
 }
 func Judge(f *Fixture, gate, subject string, attempt int) string {
 	tuple, err := kernelid.Parse(gate)
@@ -258,7 +258,7 @@ func Verify(f *Fixture, gate string, record kernel.VerifyRecord, findings []kern
 	at := kernel.Now().UTC()
 	f.Must(f.Store.WriteMetadata(id, map[string]any{
 		kernel.KeySubject: kernel.Subject{Commit: record.Subject}, kernel.KeyFindings: findings,
-		kernel.KeyRead: read, kernel.KeyReturns: record.Returns, kernel.KeyRecord: string(data),
+		kernel.KeyRead: read, kernel.KeyReturns: record.Returns, kernel.KeyRecord: string(data), kernel.KeyPending: nil,
 		kernel.KeyClosing: kernel.Closing{Generation: 1, RecordSHA256: digest, At: at},
 		kernel.KeyClose:   kernel.Receipt{Kind: "passed", Generation: 1, RecordSHA256: digest, At: at.Format(time.RFC3339Nano)},
 	}))
@@ -281,6 +281,7 @@ func Lens(f *Fixture, gate string, record kernel.LensRecord) string {
 	data, err := json.Marshal(record)
 	f.Must(err)
 	metadata := map[string]any{
+		kernel.KeyPending: nil,
 		kernel.KeySubject: kernel.Subject{Commit: round.Subject}, kernel.KeyRound: kernel.LensAuthorization(round), kernel.KeyRecord: string(data),
 		kernel.KeyClose: kernel.Receipt{Kind: "passed", Generation: 1, RecordSHA256: fmt.Sprintf("%x", sha256.Sum256(data))},
 	}
@@ -300,5 +301,5 @@ func Lens(f *Fixture, gate string, record kernel.LensRecord) string {
 // writes a passed receipt that names its hash, as a slot submit does.
 func SlotReceipt(f *Fixture, id string, data []byte) {
 	f.Must(f.Store.WriteMetadata(id, kernel.Metadata(kernel.KeyRecord, string(data))))
-	f.Must(f.Store.WriteReceipt(id, kernel.Receipt{Kind: "passed", RecordSHA256: fmt.Sprintf("%x", sha256.Sum256(data))}))
+	f.Must(f.Store.WriteMetadata(id, map[string]any{kernel.KeyPending: nil, kernel.KeyClose: kernel.Receipt{Kind: "passed", RecordSHA256: fmt.Sprintf("%x", sha256.Sum256(data))}}))
 }

@@ -262,8 +262,8 @@ func TestS134Derive_StoreReadSharedAcrossEpics(t *testing.T) {
 			reads++
 		}
 	}
-	if reads != 1 {
-		t.Fatalf("store-wide reads = %d, want 1", reads)
+	if reads != 2 {
+		t.Fatalf("scoped reads = %d, want 2", reads)
 	}
 }
 

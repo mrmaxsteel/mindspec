@@ -15,6 +15,18 @@ func TestS133DocOwner_CLIAcceptedCheckFlags(t *testing.T) {
 				root := s133CLIFixture(t, policy, "doc")
 				fake := t.TempDir()
 				script := `#!/bin/sh
+if [ "$1" = list ]; then
+ shift
+ while [ "$#" -gt 0 ]; do
+  if [ "$1" = --label ]; then
+   shift
+   if [ "$1" != spec:999-check ]; then echo '[]'; exit 0; fi
+  fi
+  shift
+ done
+ echo '[{"id":"epic-docs","issue_type":"epic","status":"open","labels":["spec:999-check"],"metadata":{"spec_id":"999-check","spec_title":"999-check","mindspec_phase":"implement"}}]'
+ exit 0
+fi
 case "$1 $2" in
  'show bead-1') echo '[{"id":"bead-1","status":"in_progress","metadata":{"sentinel":"unchanged"},"dependencies":[{"id":"epic-docs","issue_type":"epic","dependency_type":"parent-child"}]}]' ;;
  'show doc-owner') printf '[{"id":"doc-owner","status":"%s","metadata":{},"dependencies":[{"id":"epic-docs","issue_type":"epic","dependency_type":"parent-child"}]}]\n' "$S133_DOC_STATUS" ;;

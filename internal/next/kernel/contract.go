@@ -1,6 +1,7 @@
 package kernel
 
 import (
+	"encoding/json"
 	"fmt"
 	"sync"
 	"time"
@@ -147,6 +148,11 @@ func Rules() *Registry {
 	}
 	return DefaultRegistry
 }
+
+// RuleForTest returns a registered rule so a serial test can trace one contract.
+func RuleForTest(name string) Rule {
+	return DefaultRegistry.entries[name].fn
+}
 func RegisterRule(name string, mode Mode, fn Rule) error {
 	for _, s := range RuleContracts {
 		if name == s.Name {
@@ -184,6 +190,35 @@ type PanelWrite struct {
 	Snapshot panel.Panel
 	Records  [][]byte
 }
+
+// panelWriteJSON keeps JSON ledger records as JSON, without base64 expansion.
+type panelWriteJSON struct {
+	Dir      string
+	Snapshot panel.Panel
+	Records  []json.RawMessage
+}
+
+func (p PanelWrite) MarshalJSON() ([]byte, error) {
+	records := make([]json.RawMessage, len(p.Records))
+	for i, record := range p.Records {
+		records[i] = json.RawMessage(record)
+	}
+	return json.Marshal(panelWriteJSON{Dir: p.Dir, Snapshot: p.Snapshot, Records: records})
+}
+
+func (p *PanelWrite) UnmarshalJSON(data []byte) error {
+	var wire panelWriteJSON
+	if err := json.Unmarshal(data, &wire); err != nil {
+		return err
+	}
+	p.Dir, p.Snapshot = wire.Dir, wire.Snapshot
+	p.Records = make([][]byte, len(wire.Records))
+	for i, record := range wire.Records {
+		p.Records[i] = []byte(record)
+	}
+	return nil
+}
+
 type Changes struct {
 	Writes    []Write
 	Flags     []Flag

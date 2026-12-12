@@ -62,7 +62,7 @@ func TestS134Flags_ParentCycleAndForeignIsolation(t *testing.T) {
 	r.Dependencies = nil
 	f.Fake.Records[r.ID] = r
 	foreign := "foreign-note"
-	f.Fake.Records[foreign] = kernel.Record{ID: foreign, Parent: f.Epic, Status: "open", Type: "task", Title: "note"}
+	f.Seed(kernel.Record{ID: foreign, Parent: f.Epic, Status: "open", Type: "task", Title: "note"})
 	before := f.Fake.Records[foreign]
 	out := reduce(t, f, true)
 	if !hasFlag(out, "foreign-child-open") || !reflect.DeepEqual(before, f.Fake.Records[foreign]) {
@@ -114,7 +114,7 @@ func TestS134Flags_MarkerAndCollision(t *testing.T) {
 	}
 	f = reducerFixture(t)
 	collision := f.Items[0] + ".impl.a1"
-	f.Fake.Records[collision] = kernel.Record{ID: collision, Parent: f.Items[0], Type: "bug", Status: "open"}
+	f.Seed(kernel.Record{ID: collision, Parent: f.Items[0], Type: "bug", Status: "open"})
 	before := kerneltest.Snapshot(t, f)
 	out := reduce(t, f, true)
 	if !hasFlag(out, "id-collision") || before != kerneltest.Snapshot(t, f) {
@@ -165,6 +165,10 @@ func TestS134Flags_ApplyDiffOnlyComputedWrites(t *testing.T) {
 	for _, args := range f.Fake.Calls {
 		switch args[0] {
 		case "list":
+		case "show":
+			if len(args) < 2 || (args[1] != f.ID(final) && args[1] != "foreign-bug") {
+				t.Fatalf("unexpected compare read: %v", args)
+			}
 		case "create":
 		case "dep":
 			writes++

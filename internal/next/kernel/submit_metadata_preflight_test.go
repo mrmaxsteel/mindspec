@@ -3,6 +3,7 @@ package kernel_test
 import (
 	"encoding/json"
 	"errors"
+	"maps"
 	"reflect"
 	"strings"
 	"testing"
@@ -65,7 +66,7 @@ func TestS134Submit_LateLeaseFinalMetadataBound(t *testing.T) {
 	first := leaseActor(t, f, id, kernel.LeaseDeps{})
 	second, err := kernel.Lease(f.State(), kernel.LeaseOptions{Step: id, Take: true, Reason: "replace"}, kernel.LeaseDeps{})
 	f.Must(err)
-	projected := actorRecord(t, f, id).Metadata
+	projected := maps.Clone(actorRecord(t, f, id).Metadata)
 	at := f.State().At.UTC()
 	projected[kernel.KeyClose] = kernel.Receipt{Kind: "passed", RecordSHA256: digest(data), Generation: 1, SupersededGeneration: 2, At: at.Format("2006-01-02T15:04:05.999999999Z07:00")}
 	projected[kernel.KeyClosing] = kernel.Closing{Generation: 1, RecordSHA256: digest(data), At: at}
@@ -111,6 +112,7 @@ func TestS134Submit_RepairEventAndReceiptTogether(t *testing.T) {
 	actorCommit(t, f, "verdict.json", data, "")
 	f.Must(f.Store.WriteMetadata(id, kernel.Metadata(kernel.KeyRecord, data)))
 	changeActorMetadata(t, f, id, "closed")
+	f.Must(f.Store.WriteMetadata(id, kernel.Metadata(kernel.KeyPending, map[string]any{"identity": "interrupted"})))
 	before := actorRecord(t, f, id)
 	run := f.Store.Run
 	receiptError := errors.New("receipt store failed")
@@ -134,6 +136,18 @@ func TestS134Submit_RepairEventAndReceiptTogether(t *testing.T) {
 	if !reflect.DeepEqual(before, after) {
 		t.Error("failed repair receipt changed the step")
 	}
+	_, err = kernel.Submit(f.State(), kernel.SubmitOptions{Step: id, Repair: true, Reason: "recover", Artifact: "verdict.json"})
+	f.Must(err)
+	receipt := actorReceipt(t, f, id)
+	if !receipt.Repaired || receipt.Via != "repair" || actorRecord(t, f, id).Metadata[kernel.KeyPending] != nil {
+		t.Fatalf("repair retry did not finish and clear its continuation: %+v", receipt)
+	}
+	history, _, err := kernel.Decode[[]kernel.TakeReason](actorRecord(t, f, id).Metadata, kernel.KeyTakes)
+	f.Must(err)
+	if len(history) != 1 || history[0].Via != "repair" {
+		t.Fatalf("repair retry did not store one repair event: %+v", history)
+	}
+
 }
 
 // A halt first stores an answer, then adds halt_answer to its final receipt.
@@ -141,7 +155,7 @@ func TestS134Submit_HaltFinalMetadataBound(t *testing.T) {
 	f, _, _ := actorFixture(t)
 	id := kerneltest.OpenDecision(f, f.Items[0]+".review", "reject", 1, "halt")
 	answer := kernel.DecisionAnswer{Option: "halt", At: f.State().At}
-	projected := actorRecord(t, f, id).Metadata
+	projected := maps.Clone(actorRecord(t, f, id).Metadata)
 	projected[kernel.KeyAnswer] = answer
 	projected[kernel.KeyClose] = kernel.Receipt{Kind: "passed", Answer: &answer}
 	projected["pad"] = ""
@@ -156,9 +170,10 @@ func TestS134Submit_HaltFinalMetadataBound(t *testing.T) {
 	assertMetadataSizeRefusal(t, err)
 	f.Must(f.Store.WriteMetadata(id, map[string]any{"pad": pad}))
 	before := actorRecord(t, f, id)
+	snapshot := kerneltest.Snapshot(t, f)
 	_, err = kernel.Submit(f.State(), kernel.SubmitOptions{Step: id, Answer: "halt"})
 	assertMetadataSizeRefusal(t, err)
-	if !reflect.DeepEqual(before, actorRecord(t, f, id)) {
+	if !reflect.DeepEqual(before, actorRecord(t, f, id)) || snapshot != kerneltest.Snapshot(t, f) {
 		t.Fatal("oversized halt receipt stored an answer or changed the step")
 	}
 }

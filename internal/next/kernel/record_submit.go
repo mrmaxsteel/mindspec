@@ -373,6 +373,12 @@ func recordCloseWrites(s State, r Record, receipt Receipt, pending map[string]an
 	projected := s.Clone()
 	for _, w := range writes {
 		if w.Kind == "panel" && w.Panel != nil {
+			if info, err := os.Stat(w.Panel.Dir); err != nil && !os.IsNotExist(err) || err == nil && !info.IsDir() {
+				return receipt, pathFailure(fmt.Errorf("panel directory is unavailable"), "cannot append verify dispositions: ", "restore the panel ledger, then retry submit")
+			}
+			if info, err := os.Stat(filepath.Join(w.Panel.Dir, panel.FileName)); err != nil && !os.IsNotExist(err) || err == nil && info.IsDir() {
+				return receipt, pathFailure(fmt.Errorf("panel snapshot is unavailable"), "cannot write verify panel snapshot: ", "restore the panel directory, then retry submit")
+			}
 			data, err := json.MarshalIndent(w.Panel.Snapshot, "", "  ")
 			if err != nil {
 				return receipt, pathFailure(err, "cannot encode verify panel snapshot: ", "correct the verify record and retry submit")

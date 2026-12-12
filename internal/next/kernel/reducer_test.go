@@ -454,7 +454,7 @@ func TestS134Reducer_TallyForeignChildAndCAS(t *testing.T) {
 		passingPanel(t, f)
 		gate := f.Items[0] + ".review"
 		foreign := gate + ".1"
-		f.Fake.Records[foreign] = kernel.Record{ID: foreign, Parent: f.ID(gate), Type: "task", Status: "open"}
+		f.Seed(kernel.Record{ID: foreign, Parent: f.ID(gate), Type: "task", Status: "open"})
 		out := reduce(t, f, true)
 		if f.State().Records[gate].Status == "closed" || !hasFlag(out, "foreign-child-open") || kernel.OutputExitCode(out) != 3 {
 			t.Fatalf("foreign child did not hold gate: %+v", out)

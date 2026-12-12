@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"sync/atomic"
 	"time"
 
 	"github.com/mrmaxsteel/mindspec/internal/idvalidate/idrender"
@@ -20,6 +21,23 @@ import (
 // the OS-level lock (flock / LockFileEx) is the mutual-exclusion
 // primitive, never the file's bytes.
 const PhaseLockRelPath = ".mindspec/phase.lock"
+
+var lockHeld atomic.Int32
+var operationHook func(string, bool)
+
+// SetOperationHookForTest observes work and the phase lock. Use in serial tests.
+func SetOperationHookForTest(hook func(string, bool)) func() {
+	old := operationHook
+	operationHook = hook
+	return func() { operationHook = old }
+}
+
+// ObserveOperation marks work for the lock-scope test hook.
+func ObserveOperation(event string) {
+	if operationHook != nil {
+		operationHook(event, lockHeld.Load() > 0)
+	}
+}
 
 // phaseLockWait/phaseLockPollInterval are the bounded, poll-with-deadline
 // wait for lock acquisition and its poll granularity. Package-level VARS
@@ -259,7 +277,8 @@ func acquirePhaseLock(root string) (func(), error) {
 	if err != nil {
 		return nil, fmt.Errorf("phase: acquire write lock at %s: %w", path, err)
 	}
-	return unlock, nil
+	lockHeld.Add(1)
+	return func() { lockHeld.Add(-1); unlock() }, nil
 }
 
 // WithPhaseLock serializes a kernel operation with other phase writers.

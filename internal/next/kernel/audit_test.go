@@ -55,7 +55,7 @@ func TestS134Audit_TypedRecordsAndLocalJournal(t *testing.T) {
 	}
 	// Unrelated journal events and foreign metadata do not add counts.
 	events = append(events, journal.Record{EscapeHatch: "repair-phase"})
-	f.Fake.Records["foreign"] = kernel.Record{ID: "foreign", Parent: f.Epic, Status: "closed", Metadata: kernel.Metadata(kernel.KeyTake, kernel.TakeReason{Generation: 1})}
+	f.Seed(kernel.Record{ID: "foreign", Parent: f.Epic, Status: "closed", Metadata: kernel.Metadata(kernel.KeyTake, kernel.TakeReason{Generation: 1})})
 	lensCount, lensLines := lensRounds(t, f.State())
 	if lensCount == 0 {
 		t.Fatal("fixture has no lens step")

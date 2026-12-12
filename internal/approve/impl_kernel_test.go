@@ -160,7 +160,7 @@ func TestS134ImplApprove_RefusalTable(t *testing.T) {
 				repair = "bd delete " + r.ID
 			case "foreign-child-open":
 				id = "foreign-note"
-				f.Fake.Records[id] = kernel.Record{ID: id, Parent: f.Epic, Type: "task", Status: "open", Title: "note"}
+				f.Seed(kernel.Record{ID: id, Parent: f.Epic, Type: "task", Status: "open", Title: "note"})
 			}
 			before := kerneltest.Snapshot(t, f)
 			_, err := ApproveImpl(f.Root, f.SpecID, mock)

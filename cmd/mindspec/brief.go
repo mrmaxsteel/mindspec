@@ -18,7 +18,8 @@ var briefCmd = &cobra.Command{
 		return nil
 	},
 	RunE: func(cmd *cobra.Command, args []string) error {
-		s, err := kernelCommandState("", args[0])
+		spec, _ := cmd.Flags().GetString("spec")
+		s, err := kernelCommandState(spec, args[0])
 		if err != nil {
 			var failure termsafe.RecoveryFailure
 			if errors.As(err, &failure) {
@@ -36,6 +37,7 @@ var briefCmd = &cobra.Command{
 }
 
 func init() {
+	briefCmd.Flags().String("spec", "", "Select the owning spec")
 	briefCmd.SetFlagErrorFunc(func(_ *cobra.Command, err error) error {
 		return termsafe.NewWrappedFailure(err, "invalid brief flags: "+err.Error(), "mindspec brief <step>")
 	})

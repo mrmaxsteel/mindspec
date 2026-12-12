@@ -240,6 +240,7 @@ func TestS134Lease_AtomicCASAndForeignIsolation(t *testing.T) {
 	f.Must(f.Store.WriteMetadata(f.Epic, map[string]any{"mindspec_phase": "implement"}))
 	_, err := f.Store.Run("update", f.ID(id), "--claim")
 	f.Must(err) // raw claim, no kernel lease
+	f.Store.ResetIndex()
 	if actorRecord(t, f, id).Status != "in_progress" {
 		t.Fatal("fake raw claim did not claim")
 	}
@@ -257,6 +258,7 @@ func TestS134Lease_AtomicCASAndForeignIsolation(t *testing.T) {
 			f.Must(e)
 		}
 	}
+	f.Store.ResetIndex()
 	before, err := f.Store.All()
 	f.Must(err)
 	beforeLease := kerneltest.Snapshot(t, f)
@@ -384,7 +386,7 @@ func TestS134Submit_ImplementReceiptGoldenAndRetry(t *testing.T) {
 	f.Must(err)
 	for _, args := range f.Fake.Calls[calls:] {
 		if args[0] == "update" {
-			t.Fatal("idempotent retry wrote")
+			t.Fatalf("idempotent retry wrote: %v metadata=%v", args, f.Fake.MetadataWrites[len(f.Fake.Calls)-1])
 		}
 	}
 	after, err := f.Store.Run("show", f.ID(id), "--json")
@@ -568,11 +570,11 @@ func TestS134Submit_ReceiptBeforeCloseCrashAndCAS(t *testing.T) {
 				if strings.Contains(joined, "--if-status") {
 					closes++
 					r := f.Fake.Records[f.ID(id)]
-					if _, ok := r.Metadata[kernel.KeyClose]; !ok {
-						t.Fatal("close preceded receipt")
+					if _, ok := r.Metadata[kernel.KeyClose]; ok {
+						t.Fatal("receipt preceded close")
 					}
 					if mode == "crash" {
-						return errors.New("simulated kill after receipt")
+						return errors.New("simulated kill before receipt")
 					}
 					if mode == "always-conflict" || closes == 1 {
 						return kerneltest.ExitError(13)
@@ -582,17 +584,22 @@ func TestS134Submit_ReceiptBeforeCloseCrashAndCAS(t *testing.T) {
 			}
 			_, err := kernel.Submit(f.State(), o)
 			f.Fake.Hook = nil
-			receipt := actorReceipt(t, f, id)
-			if receipt.Commit != commit || writes != 1 {
-				t.Fatalf("receipt writes=%d receipt=%+v", writes, receipt)
-			}
+			blob, blobErr := f.Command("git", "rev-parse", commit+":proof.json")
+			f.Must(blobErr)
+			expected := kernel.Receipt{Kind: "passed", Path: "proof.json", Commit: commit, Blob: strings.TrimSpace(string(blob)), Generation: lease.Lease.Generation}
 			if mode == "first-conflict" {
+				if receipt := actorReceipt(t, f, id); writes != 2 || !reflect.DeepEqual(receipt, expected) {
+					t.Fatalf("receipt writes=%d receipt=%+v", writes, receipt)
+				}
 				if err != nil || closes != 2 || actorRecord(t, f, id).Status != "closed" {
 					t.Fatalf("retry failed: %v closes=%d", err, closes)
 				}
 			} else {
+				if _, has, decodeErr := kernel.Decode[kernel.Receipt](actorRecord(t, f, id).Metadata, kernel.KeyClose); decodeErr != nil || has || writes != 1 {
+					t.Fatalf("failed close wrote a receipt: writes=%d receipt=%t error=%v", writes, has, decodeErr)
+				}
 				if err == nil || actorRecord(t, f, id).Status == "closed" {
-					t.Fatal("fault did not leave open receipt")
+					t.Fatal("fault did not leave an open step without a receipt")
 				}
 				if mode == "always-conflict" && closes != 2 {
 					t.Fatal("unbounded retry")
@@ -614,7 +621,7 @@ func TestS134Submit_ReceiptBeforeCloseCrashAndCAS(t *testing.T) {
 				if passes != 1 {
 					t.Fatalf("receipt retry post-close passes=%d", passes)
 				}
-				if actorRecord(t, f, id).Status != "closed" || !reflect.DeepEqual(receipt, actorReceipt(t, f, id)) {
+				if actorRecord(t, f, id).Status != "closed" || !reflect.DeepEqual(expected, actorReceipt(t, f, id)) {
 					t.Fatal("receipt retry did not finish close")
 				}
 			}
@@ -629,14 +636,18 @@ func TestS134Submit_PassOnceAfterCloseAndError(t *testing.T) {
 			lease := leaseActor(t, f, id, deps)
 			commit := actorCommit(t, f, "proof.json", "{}", "bead/"+f.Items[0])
 			count := 0
+			before := kerneltest.Snapshot(t, f)
 			reg := kernel.NewRegistry("spy")
 			f.Must(reg.Register("spy", kernel.Ordinary, func(s kernel.State) (kernel.Changes, error) {
 				if _, exists := s.Records[id]; !exists {
 					return kernel.Changes{}, nil
 				}
 				count++
-				if s.Records[id].Status != "closed" || actorRecord(t, f, id).Status != "closed" {
+				if s.Records[id].Status != "closed" {
 					t.Fatal("pass preceded close")
+				}
+				if row := actorRecord(t, f, id); row.Status == "closed" || row.Metadata[kernel.KeyClose] != nil {
+					t.Fatal("prepared pass wrote before validation")
 				}
 				if fail {
 					return kernel.Changes{}, errors.New("test rule failed")
@@ -645,8 +656,15 @@ func TestS134Submit_PassOnceAfterCloseAndError(t *testing.T) {
 			}))
 			kerneltest.WithRules(t, reg)
 			_, err := kernel.Submit(f.State(), kernel.SubmitOptions{Step: id, Lease: lease.Token, Commit: commit})
-			if (err != nil) != fail || count != 1 || actorRecord(t, f, id).Status != "closed" || actorReceipt(t, f, id).Kind != "passed" {
+			if (err != nil) != fail || count != 1 {
 				t.Fatalf("pass err=%v count=%d", err, count)
+			}
+			if fail {
+				if kerneltest.Snapshot(t, f) != before {
+					t.Fatal("rule refusal changed the store")
+				}
+			} else if actorRecord(t, f, id).Status != "closed" || actorReceipt(t, f, id).Kind != "passed" {
+				t.Fatal("successful pass lost the close or receipt")
 			}
 		})
 	}
@@ -876,12 +894,12 @@ func TestS134Submit_HaltRetryFinishesPass(t *testing.T) {
 		return kernel.Changes{Writes: []kernel.Write{{Kind: "close", ID: id, Receipt: &kernel.Receipt{Kind: "halted", HaltAnswer: d}}}}, nil
 	}))
 	kerneltest.WithRules(t, reg)
+	before := kerneltest.Snapshot(t, f)
 	_, err := kernel.Answer(f.State(), d, "halt")
-	if err == nil || actorRecord(t, f, d).Status != "closed" || actorRecord(t, f, id).Status == "closed" {
-		t.Fatal("did not leave interrupted halt")
+	if err == nil || actorRecord(t, f, d).Status == "closed" || actorRecord(t, f, id).Status == "closed" || before != kerneltest.Snapshot(t, f) {
+		t.Fatal("failed halt validation changed the store")
 	}
 	fail = false
-	retry = true
 	out, err := kernel.Answer(f.State(), d, "halt")
 	f.Must(err)
 	if count != 2 || out.Status != "halted" || actorRecord(t, f, id).Status != "closed" || actorReceipt(t, f, id).Kind != "halted" {
@@ -1022,6 +1040,7 @@ func TestS134Submit_PassBeforeRefusal(t *testing.T) {
 					return kernel.Changes{}, nil
 				}))
 				kerneltest.WithRules(t, reg)
+				snapshot := kerneltest.Snapshot(t, f)
 				var err error
 				if verb == "submit" {
 					_, err = kernel.Submit(f.State(), kernel.SubmitOptions{Step: physical, Lease: lease.Token + "wrong", Commit: commit})
@@ -1041,8 +1060,11 @@ func TestS134Submit_PassBeforeRefusal(t *testing.T) {
 				if !reflect.DeepEqual(before, actorRecord(t, f, id)) {
 					t.Fatal("refusal touched named step")
 				}
-				if actorRecord(t, f, other).Metadata["pass_seen"] != true {
-					t.Fatal("refusal lost first pass write")
+				if actorRecord(t, f, other).Metadata["pass_seen"] != nil {
+					t.Fatal("refusal wrote the prepared first pass")
+				}
+				if kerneltest.Snapshot(t, f) != snapshot {
+					t.Fatal("refusal changed the store")
 				}
 			})
 		}

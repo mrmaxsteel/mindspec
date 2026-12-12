@@ -27,7 +27,11 @@ type Option func(*fixtureOptions)
 type fixtureOptions struct {
 	fake   bool
 	native bool
+	spec   string
 }
+
+// WithSpec selects the slug before the fixture creates its records.
+func WithSpec(spec string) Option { return func(o *fixtureOptions) { o.spec = spec } }
 
 func WithFake(native bool) Option {
 	return func(o *fixtureOptions) { o.fake = true; o.native = native }
@@ -41,6 +45,9 @@ func fixture(t testing.TB, enrolled bool, options ...Option) *Fixture {
 	f := &Fixture{SpecID: "001-x", t: t}
 	if !enrolled {
 		f.SpecID = "002-y"
+	}
+	if o.spec != "" {
+		f.SpecID = o.spec
 	}
 	var run kernel.Runner
 	if o.fake {
@@ -68,14 +75,15 @@ func fixture(t testing.TB, enrolled bool, options ...Option) *Fixture {
 	if enrolled {
 		phase = "plan"
 	}
-	epic := raw("create", "--title", fmt.Sprintf("[mindspec] [SPEC %s] kernel fixture", idrender.Spec(f.SpecID)), "--type", "epic", "--labels", "mindspec", "--metadata", fmt.Sprintf(`{"spec_id":%q,"mindspec_phase":%q}`, f.SpecID, phase), "--json")
+	epic := raw("create", "--title", fmt.Sprintf("[mindspec] [SPEC %s] kernel fixture", idrender.Spec(f.SpecID)), "--type", "epic", "--labels", "mindspec,spec:"+f.SpecID, "--metadata", fmt.Sprintf(`{"spec_id":%q,"mindspec_phase":%q}`, f.SpecID, phase), "--json")
 	f.Epic = epic.ID
 	f.Store = kernel.NewStore(f.Root, f.Epic, run)
+	f.Store.Spec = f.SpecID
 	if o.fake {
 		f.Store.NativeIDs = o.native
 	}
 	for i := 1; i <= 3; i++ {
-		r := raw("create", "--title", fmt.Sprintf("[mindspec] [%s] Bead %d: Item %d", idrender.Spec(f.SpecID), i, i), "--type", "task", "--labels", "mindspec", "--parent", f.Epic, "--description", EnrolmentBody(), "--metadata", fmt.Sprintf(`{"spec_id":%q,"file_paths":null}`, f.SpecID), "--json")
+		r := raw("create", "--title", fmt.Sprintf("[mindspec] [%s] Bead %d: Item %d", idrender.Spec(f.SpecID), i, i), "--type", "task", "--labels", "mindspec,spec:"+f.SpecID, "--parent", f.Epic, "--description", EnrolmentBody(), "--metadata", fmt.Sprintf(`{"spec_id":%q,"file_paths":null}`, f.SpecID), "--json")
 		f.Items = append(f.Items, r.ID)
 	}
 	links := kernel.Links{{ID: f.Items[0], Upstream: []string{}}, {ID: f.Items[1], Upstream: []string{f.Items[0]}}, {ID: f.Items[2], Upstream: []string{f.Items[0]}}}
@@ -122,6 +130,7 @@ func (f *Fixture) Must(err error) {
 }
 func (f *Fixture) State() kernel.State {
 	f.t.Helper()
+	f.Store.ResetIndex()
 	s, err := kernel.ReadState(f.Store, f.SpecID, f.SpecDir)
 	f.Must(err)
 	return s
@@ -153,13 +162,36 @@ func ID(t testing.TB, f *Fixture, computed string) string {
 }
 func (f *Fixture) ID(computed string) string { return ID(f.t, f, computed) }
 
+// FailCloseOnce models a tracker failure after prepared close writes reach disk.
+func FailCloseOnce(f *Fixture, step string, failure error) {
+	f.t.Helper()
+	id := f.ID(step)
+	prior := f.Fake.Hook
+	f.Fake.Hook = func(args []string) error {
+		if len(args) > 1 && args[0] == "update" && args[1] == id {
+			for i, arg := range args {
+				if arg == "--status" && i+1 < len(args) && args[i+1] == "closed" {
+					f.Fake.Hook = prior
+					return failure
+				}
+			}
+		}
+		if prior != nil {
+			return prior(args)
+		}
+		return nil
+	}
+	f.t.Cleanup(func() { f.Fake.Hook = prior })
+}
+
 // Snapshot captures raw store rows, dependency lists, refs and repository status.
 func Snapshot(t testing.TB, f *Fixture) string {
 	t.Helper()
-	records, err := f.Store.All()
-	f.Must(err)
+	f.Store.ResetIndex()
 	data, err := f.Store.Run("list", "--all", "--json", "-n", "0")
 	f.Must(err)
+	var records []kernel.Record
+	f.Must(json.Unmarshal(data, &records))
 	for _, record := range records {
 		if f.Fake == nil {
 			if err := idvalidate.BeadID(record.ID); err != nil {
@@ -210,4 +242,27 @@ func EnrolmentPlan(specID string, n int) string {
 func (f *Fixture) RecordFile(data []byte) (string, error) {
 	name := filepath.Join(f.t.TempDir(), "record.json")
 	return name, os.WriteFile(name, data, 0600)
+}
+
+// Seed creates a labelled row, then applies the foreign or malformed fixture shape.
+// Tests use this after creation; label-writer checks use Create directly.
+func (f *Fixture) Seed(r kernel.Record) {
+	f.t.Helper()
+	key := r.ID
+	if tuple, err := kernelid.Parse(key); err != nil || tuple.Epic != f.Epic {
+		key = f.Epic + ".final.r999.lens"
+	}
+	if existing, err := f.Store.Lookup(key); err == nil && existing != nil {
+		key = f.Epic + ".final.r999.lens"
+	}
+	created := f.Create(key, f.Epic)
+	r.Labels = nil
+	for _, label := range created.Labels {
+		if label != "mindspec-key:"+key || r.Key() == key {
+			r.Labels = append(r.Labels, label)
+		}
+	}
+	delete(f.Fake.Records, created.ID)
+	f.Fake.Records[r.ID] = r
+	f.Store.ResetIndex()
 }

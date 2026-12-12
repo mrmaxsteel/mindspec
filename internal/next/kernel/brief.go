@@ -8,6 +8,7 @@ import (
 
 	"github.com/mrmaxsteel/mindspec/internal/contextpack"
 	"github.com/mrmaxsteel/mindspec/internal/idvalidate/idrender"
+	"github.com/mrmaxsteel/mindspec/internal/phase"
 	"github.com/mrmaxsteel/mindspec/internal/rules"
 	"github.com/mrmaxsteel/mindspec/internal/termsafe"
 	"github.com/mrmaxsteel/mindspec/internal/workspace"
@@ -17,6 +18,7 @@ const briefRecovery = "mindspec next-action"
 
 // Brief renders an actor's durable inputs without running a reducer or writing files.
 func Brief(s State, step string) (body string, err error) {
+	phase.ObserveOperation("brief")
 	defer func() {
 		if err != nil {
 			err = pathFailure(err, "cannot render brief: ", briefRecovery)
@@ -136,7 +138,7 @@ func Brief(s State, step string) (body string, err error) {
 		b.WriteString("\nReturn carry-over with a reason, or re-panel with slot_count and paths covering every changed path. Include value, old_subject, and new_subject.\n")
 	}
 	if recordKind(t.Kind) {
-		lease, _, err := Decode[LeaseRecord](r.Metadata, KeyLease)
+		lease, _, err := CurrentLease(s, r)
 		if err != nil {
 			return "", err
 		}
@@ -152,6 +154,7 @@ func Brief(s State, step string) (body string, err error) {
 
 // ReviewSlotBody renders the shared round body. Prior asks come only from metadata.
 func ReviewSlotBody(s State, gate string) (body string, err error) {
+	phase.ObserveOperation("brief")
 	defer func() {
 		if err != nil {
 			err = pathFailure(err, "cannot render review brief: ", briefRecovery)
@@ -377,7 +380,7 @@ func briefBase(s State, item, subject string) (string, error) {
 		r := s.Records[id]
 		t, _, _ := r.Tuple()
 		if t.Kind == "implement" && t.WorkItem == item && passed(s, r) {
-			lease, has, err := Decode[LeaseRecord](r.Metadata, KeyLease)
+			lease, has, err := CurrentLease(s, r)
 			if err != nil {
 				return "", termsafe.NewWrappedFailure(err, "implementation claim lease is invalid", claimRecovery)
 			}

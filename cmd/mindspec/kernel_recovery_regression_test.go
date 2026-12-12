@@ -66,7 +66,7 @@ func TestS134PanelCreate_IgnoresOlderOpenSlots(t *testing.T) {
 	kernelPanelRequire(t, out, err)
 	old := gate + ".r1.R1"
 	// A foreign child keeps the old slot open even after the cleanup pass.
-	f.Fake.Records["foreign-slot-child"] = kernel.Record{ID: "foreign-slot-child", Parent: f.ID(old), Type: "task", Status: "open"}
+	f.Seed(kernel.Record{ID: "foreign-slot-child", Parent: f.ID(old), Type: "task", Status: "open"})
 	kernelPanelAuthorise(f, gate, head, 2, 2)
 	out, err = kernelPanelCreate(t, f, "1", "--round", "2")
 	kernelPanelRequire(t, out, err)

@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"encoding/json"
 	"fmt"
 	"os"
@@ -254,31 +255,15 @@ func TestS134SubmitCmd_RefusalProducers(t *testing.T) {
 			}
 			ioFault := producer == "recordCloseWrites.append" || producer == "recordCloseWrites.snapshot"
 			if ioFault {
-				dir := t.TempDir()
-				name := "dispositions.jsonl"
+				dir := filepath.Join(f.SpecDir, "reviews", "review")
+				path, mode := filepath.Join(dir, "dispositions.jsonl"), os.FileMode(0400)
 				if producer == "recordCloseWrites.snapshot" {
-					name = panel.FileName
+					path, mode = dir, 0500
 				}
-				t.Setenv("S134_FAULT_PATH", filepath.Join(f.SpecDir, "reviews", "review", name))
-				t.Setenv("S134_FAULT_BACKUP", filepath.Join(dir, "saved"))
-				t.Setenv("S134_FAULT_MARKER", filepath.Join(dir, "fired"))
-				script := fmt.Sprintf(`#!/bin/sh
-if [ "$1" = update ] && [ ! -e "$S134_FAULT_MARKER" ]; then
- for arg do
-  case "$arg" in
-   @*) if grep -q '"mindspec_closing"' "${arg#@}"; then
-    mv "$S134_FAULT_PATH" "$S134_FAULT_BACKUP"
-    mkdir "$S134_FAULT_PATH"
-    : > "$S134_FAULT_MARKER"
-    break
-   fi ;;
-  esac
- done
-fi
-exec '%s' "$@"
-`, fakeBDBinary(t))
-				f.Must(os.WriteFile(filepath.Join(dir, "bd"), []byte(script), 0700))
-				t.Setenv("PATH", dir+string(os.PathListSeparator)+os.Getenv("PATH"))
+				info, err := os.Stat(path)
+				f.Must(err)
+				f.Must(os.Chmod(path, mode))
+				t.Cleanup(func() { f.Must(os.Chmod(path, info.Mode().Perm())) })
 			}
 			returns := []kernel.VerifyReturn{ret}
 			if producer == "checkVerify.empty" {
@@ -296,12 +281,19 @@ exec '%s' "$@"
 			if producer != "Answer.store-update" {
 				args = append(args, "--record", file)
 			}
+			before, err := os.ReadFile(storePath)
+			f.Must(err)
 			raw, err := f.BinaryCommand(bin, args...)
 			if err == nil {
 				t.Fatal("binary accepted refusal fixture")
 			}
+			after, readErr := os.ReadFile(storePath)
+			f.Must(readErr)
+			if !bytes.Equal(before, after) {
+				t.Fatal("refusal changed the tracker store")
+			}
 			row := actorCmdRead(t, storePath, id)
-			if row.Status == "closed" || !ioFault && row.Metadata[kernel.KeyClosing] != nil || ioFault && row.Metadata[kernel.KeyClosing] == nil {
+			if row.Status == "closed" || row.Metadata[kernel.KeyClosing] != nil {
 				t.Fatalf("refused verify was closed or pinned: %+v", row)
 			}
 			text := string(raw)

@@ -8,6 +8,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/mrmaxsteel/mindspec/internal/idvalidate"
 	"github.com/mrmaxsteel/mindspec/internal/idvalidate/idrender"
 	"github.com/mrmaxsteel/mindspec/internal/next"
 	"github.com/mrmaxsteel/mindspec/internal/next/kernel"
@@ -20,45 +21,111 @@ import (
 var nextKernelStatesFn = readNextKernelStates
 var nextKernelOrphansFn = checkUnmergedBeads
 
-func readNextKernelStates(root, spec string) ([]kernel.State, error) {
+func readNextKernelStates(root, spec string, targets ...string) ([]kernel.State, error) {
 	if _, err := os.Stat(filepath.Join(root, ".beads")); os.IsNotExist(err) && os.Getenv("BEADS_DIR") == "" {
 		return nil, nil
 	}
+	states, _, err := probeKernelStates(root, spec, targetArgument(targets))
+	return states, err
+}
+
+func targetArgument(targets []string) string {
+	if len(targets) > 0 && idvalidate.BeadID(targets[0]) == nil {
+		return targets[0]
+	}
+	return ""
+}
+
+// probeKernelStates uses one discovery snapshot for all non-closed epics.
+func probeKernelStates(root, spec, target string) ([]kernel.State, bool, error) {
 	store := kernel.NewStore(root, "", nil)
-	rows, err := store.All()
+	cwd, err := os.Getwd()
 	if err != nil {
-		return nil, err
+		return nil, false, err
+	}
+	spec, err = kernel.ResolveScope(store, cwd, spec, target)
+	if err != nil && strings.HasPrefix(err.Error(), "target has no spec epic\n") {
+		return nil, false, nil
+	}
+	discovery := err != nil && target == "" && strings.Contains(err.Error(), "select a spec outside a spec worktree")
+	if err != nil && !discovery && !errors.Is(err, phase.ErrNoSpecID) {
+		return nil, false, err
+	}
+	if errors.Is(err, phase.ErrNoSpecID) {
+		epic, readErr := store.ReadKey(store.Epic)
+		if readErr != nil {
+			return nil, false, readErr
+		}
+		enrolled, readErr := store.EpicWitness(*epic, "")
+		if readErr != nil || !enrolled {
+			return nil, false, readErr
+		}
+		return nil, false, err
+	}
+	var rows []kernel.Record
+	if discovery {
+		rows, err = store.Discover()
+	} else {
+		rows, err = store.All()
+	}
+	if err != nil {
+		return nil, discovery, err
+	}
+	if store.Spec == "" && store.Epic != "" {
+		epic, e := store.ReadKey(store.Epic)
+		if e != nil {
+			return nil, false, e
+		}
+		rows = append(rows, *epic)
 	}
 	var states []kernel.State
 	for _, r := range rows {
-		if r.Type != "epic" || (spec == "" && r.Status == "closed") {
+		if r.Type != "epic" || discovery && r.Status == "closed" || store.Epic != "" && r.ID != store.Epic {
 			continue
 		}
-		id, err := phase.ResolveSpec(phase.EpicInfo{ID: r.ID, Title: r.Title, Metadata: r.Metadata})
-		if err != nil || (spec != "" && id != spec && !strings.HasPrefix(id, spec+"-")) {
-			continue
-		}
-		dir, err := workspace.SpecDir(root, id)
-		if err != nil {
-			return nil, err
-		}
-		s, err := kernel.ReadState(kernel.NewStore(root, r.ID, nil), id, dir)
-		if err != nil {
-			if spec != "" {
-				return nil, err
+		id, e := phase.ResolveSpec(phase.EpicInfo{ID: r.ID, Title: r.Title, Metadata: r.Metadata})
+		if e != nil {
+			enrolled, _ := kernel.EnrolmentWitness(r, rows, "")
+			if !enrolled {
+				continue
 			}
-			fmt.Fprintf(os.Stderr, "warning: cannot read spec %s: %s\n", idrender.Spec(id), termsafe.Escape(err.Error()))
+			return nil, discovery, e
+		}
+		if spec != "" && id != spec {
 			continue
 		}
-		if s.Enrolled {
-			states = append(states, s)
+		dir, e := workspace.SpecDir(root, id)
+		if e != nil {
+			return nil, discovery, e
+		}
+		if discovery {
+			enrolled, e := kernel.EnrolmentWitness(r, rows, dir)
+			if e != nil {
+				return nil, true, e
+			}
+			if enrolled {
+				states = append(states, kernel.State{Enrolled: true})
+			}
+			continue
+		}
+		candidate := *store
+		candidate.Epic = r.ID
+		state, e := kernel.ReadState(&candidate, id, dir)
+		if e != nil {
+			return nil, discovery, e
+		}
+		if state.Enrolled {
+			states = append(states, state)
 		}
 	}
-	return states, nil
+	if discovery && len(states) > 0 {
+		return nil, true, termsafe.NewFailure("select a spec outside a spec worktree", "rerun with --spec <id>")
+	}
+	return states, discovery, nil
 }
 
 func runKernelNext(cmd *cobra.Command, root, spec, name string, pick int, signals []string, flagGiven bool, evidence string) (bool, error) {
-	states, err := nextKernelStatesFn(root, spec)
+	states, err := nextKernelStatesFn(root, spec, name)
 	if err != nil {
 		return true, err
 	}
@@ -115,7 +182,7 @@ func runKernelNext(cmd *cobra.Command, root, spec, name string, pick int, signal
 		for _, item := range items {
 			step := kernel.ImplementationStep(s, item)
 			if step != "" && s.Records[step].Status != "closed" {
-				lease, _, err := kernel.Decode[kernel.LeaseRecord](s.Records[step].Metadata, kernel.KeyLease)
+				lease, _, err := kernel.CurrentLease(s, s.Records[step])
 				if err != nil {
 					return true, err
 				}
@@ -206,7 +273,7 @@ func liveLeaseRefusal(s kernel.State, step string) error {
 	if r.Status == "closed" {
 		return nil
 	}
-	lease, _, err := kernel.Decode[kernel.LeaseRecord](r.Metadata, kernel.KeyLease)
+	lease, _, err := kernel.CurrentLease(s, r)
 	if err != nil {
 		return err
 	}

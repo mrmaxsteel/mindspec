@@ -328,7 +328,8 @@ func ApprovePlan(root, specID, approvedBy string, exec executor.Executor) (*Plan
 		return nil, fmt.Errorf("misaligned plan: %w", err)
 	}
 	var metadata map[string]interface{}
-	if _, err := resolveTargetEpic(specID, &metadata); err != nil {
+	_, err = resolveTargetEpic(specID, &metadata)
+	if err != nil {
 		return nil, err
 	}
 	if err := checkPlanResolutions(worktree, specID, content, metadata, exec); err != nil {
@@ -513,6 +514,7 @@ func createBeadsFromParsed(specDir, specID, parentID, planContent string, sectio
 			"--title", title,
 			"--type", "task",
 			"--parent", parentID,
+			"--labels", "mindspec,spec:" + specID,
 			"--description", workChunk,
 			"--acceptance", beadAC,
 			"--design", design,
@@ -992,6 +994,7 @@ func evaluateChildProvenance(root, specBranch, beadID string) childProvenanceEvi
 // treats every non-in_progress/non-closed status as safe-to-supersede,
 // same as it always has.)
 func queryExistingChildren(parentID, specID string) ([]existingChildBead, error) {
+	// Supersede checks must include children created before spec labels existed.
 	out, err := planListJSONFn("--parent", parentID, "--all", "-n", "0")
 	if err != nil {
 		return nil, guard.NewFailure(

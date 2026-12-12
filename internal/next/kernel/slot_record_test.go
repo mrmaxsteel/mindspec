@@ -2,6 +2,7 @@ package kernel_test
 
 import (
 	"crypto/sha256"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
@@ -273,7 +274,9 @@ func failAfterSlotRecord(t *testing.T, f *kerneltest.Fixture, id string, lease k
 				}
 				m = string(raw)
 			}
-			if strings.Contains(m, `"`+kernel.KeyClose+`"`) {
+			var metadata map[string]any
+			f.Must(json.Unmarshal([]byte(m), &metadata))
+			if metadata[kernel.KeyClose] != nil {
 				return errors.New("killed after the record write")
 			}
 		}
@@ -291,6 +294,8 @@ func failAfterSlotRecord(t *testing.T, f *kerneltest.Fixture, id string, lease k
 	if _, has := r.Metadata[kernel.KeyClose]; has {
 		t.Fatal("failed submit wrote a receipt")
 	}
+	// The repair fixtures model a raw record write without a resumable command.
+	changeActorMetadata(t, f, id, "", kernel.KeyPending)
 }
 
 // Repair of a slot uses the stored record. A supplied record or artifact

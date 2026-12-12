@@ -5,7 +5,6 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
-	"os/exec"
 	"strings"
 	"time"
 
@@ -73,11 +72,12 @@ type Policy struct {
 var DefaultPolicy = Policy{RoundLimit: 5, LeaseTTL: "2h", Rules: "kernel-1"}
 
 type LeaseRecord struct {
-	Generation int       `json:"generation"`
-	Expires    time.Time `json:"expires"`
-	TokenHash  string    `json:"token_hash"`
-	ClaimBase  string    `json:"claim_base"`
-	Ended      string    `json:"ended,omitempty"`
+	Generation int        `json:"generation"`
+	Expires    time.Time  `json:"expires"`
+	TokenHash  string     `json:"token_hash"`
+	ClaimBase  string     `json:"claim_base"`
+	Ended      string     `json:"ended,omitempty"`
+	PausedAt   *time.Time `json:"paused_at,omitempty"`
 }
 type GateRound struct {
 	Round     int               `json:"round"`
@@ -277,20 +277,14 @@ func ValidReceipt(root string, r Receipt, metadata map[string]any) error {
 		if r.Path == "" || !objectID(r.Commit) || !objectID(r.Blob) {
 			return fmt.Errorf("receipt needs path, commit and blob")
 		}
-		cmd := exec.Command("git", "rev-parse", "--verify", r.Commit+"^{commit}")
-		cmd.Dir = root
-		if _, err := cmd.Output(); err != nil {
+		if _, err := kernelGit(root, "rev-parse", "--verify", r.Commit+"^{commit}"); err != nil {
 			return fmt.Errorf("receipt holding commit does not exist: %w", err)
 		}
-		cmd = exec.Command("git", "rev-parse", "--verify", r.Commit+":"+r.Path)
-		cmd.Dir = root
-		blob, err := cmd.Output()
+		blob, err := kernelGit(root, "rev-parse", "--verify", r.Commit+":"+r.Path)
 		if err != nil || strings.TrimSpace(string(blob)) != r.Blob {
 			return fmt.Errorf("receipt blob does not match holding commit")
 		}
-		cmd = exec.Command("git", "cat-file", "-t", r.Blob)
-		cmd.Dir = root
-		kind, err := cmd.Output()
+		kind, err := kernelGit(root, "cat-file", "-t", r.Blob)
 		if err != nil || strings.TrimSpace(string(kind)) != "blob" {
 			return fmt.Errorf("receipt artifact is not a blob")
 		}

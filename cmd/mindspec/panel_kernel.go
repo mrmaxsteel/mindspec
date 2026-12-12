@@ -1,6 +1,7 @@
 package main
 
 import (
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -79,7 +80,9 @@ func panelCountsDocumentRounds(root, specDir, spec string) bool {
 }
 
 // panelKernelStateFn resolves enrollment without changing the store.
-var panelKernelStateFn = func(root, spec string) (*kernel.State, error) {
+var panelKernelStateFn = readPanelKernelState
+
+func readPanelKernelState(root, spec string) (*kernel.State, error) {
 	available := os.Getenv("BEADS_DIR") != ""
 	for _, name := range []string{"config.yaml", "metadata.json", "dolt", "beads.db", "redirect"} {
 		if _, err := os.Stat(filepath.Join(root, ".beads", name)); err == nil {
@@ -94,39 +97,15 @@ var panelKernelStateFn = func(root, spec string) (*kernel.State, error) {
 		}
 		return nil, nil
 	}
-	store := kernel.NewStore(root, "", nil)
-	rows, err := store.All()
+	states, _, err := probeKernelStates(root, spec, "")
 	if err != nil {
+		var failure *termsafe.Failure
+		if errors.As(err, &failure) {
+			return nil, err
+		}
 		return nil, panelStoreFailure(err)
 	}
-	var states []kernel.State
-	for _, r := range rows {
-		if r.Type != "epic" {
-			continue
-		}
-		id, e := phase.ResolveSpec(phase.EpicInfo{ID: r.ID, Title: r.Title, Metadata: r.Metadata})
-		if e != nil {
-			continue
-		}
-		if spec != "" && id != spec && !strings.HasPrefix(id, spec+"-") {
-			continue
-		}
-		if spec == "" && r.Status == "closed" {
-			continue
-		}
-		dir, e := workspace.SpecDir(root, id)
-		if e != nil {
-			return nil, e
-		}
-		st := kernel.NewStore(root, r.ID, nil)
-		s, e := kernel.ReadState(st, id, dir)
-		if e != nil {
-			return nil, panelVerbFailure(e)
-		}
-		if s.Enrolled {
-			states = append(states, s)
-		}
-	}
+
 	if len(states) == 0 {
 		return nil, nil
 	}
@@ -238,7 +217,7 @@ func panelCreateKernelGate(root, slug, spec, target, item string) string {
 	for _, dir := range dirs {
 		if slug == filepath.Base(dir) {
 			s, err := panelKernelStateFn(root, slug)
-			if err == nil && s != nil && s.Enrolled && s.SpecID == slug {
+			if err != nil || s != nil && s.Enrolled && s.SpecID == slug {
 				return "final_review"
 			}
 		}
@@ -271,6 +250,9 @@ func tryKernelPanelCreate(cmd *cobra.Command, slug, spec, kind string) (bool, er
 		target, _ := cmd.Flags().GetString("target")
 		item, _ := cmd.Flags().GetString("bead")
 		kind = panelCreateKernelGate(root, slug, spec, target, item)
+		if kind == "final_review" && spec == "" {
+			spec = slug
+		}
 		if kind == "" {
 			return false, nil
 		}
@@ -285,7 +267,7 @@ func tryKernelPanelCreate(cmd *cobra.Command, slug, spec, kind string) (bool, er
 	if cmd.Flags().Changed("brief-file") {
 		return true, guard.NewFailure("--brief-file is not accepted for a kernel gate; the binary renders its brief", "rerun panel create without --brief-file")
 	}
-	return true, phase.WithPhaseLock(s.Root, func() error {
+	return true, func() error {
 		fresh, e := refreshPanelState(*s)
 		if e != nil {
 			return e
@@ -466,43 +448,57 @@ func tryKernelPanelCreate(cmd *cobra.Command, slug, spec, kind string) (bool, er
 		if e = panel.CheckCreate(dir, in); e != nil {
 			return panelCreateFailure(e, slug, in)
 		}
-		release, e := cleanupPriorRound(s.Root, dir, round.Round)
+		isolation, e := config.IsolationRootFor(s.Root)
 		if e != nil {
 			return e
 		}
-		defer release()
-		if e = panel.Create(dir, in); e != nil {
-			return panelCreateFailure(e, slug, in)
-		}
-		directories := []string{}
-		for _, path := range kernel.RegisteredPanelPaths(*s, gate) {
-			directories = append(directories, strings.TrimSuffix(path, "/"))
-		}
-		recordRoot := workspace.TreeRootForSpecDir(specDir)
-		if recordRoot == "" {
-			recordRoot = s.Root
-		}
-		rel, e := filepath.Rel(recordRoot, dir)
+		ignored := newExecutor(s.Root).CheckSlotIgnore(s.Root, isolation) == nil
+		e = phase.WithPhaseLock(s.Root, func() error {
+			if err := s.Store.CheckUnchanged(gate); err != nil {
+				return guard.NewFailure("panel inputs changed before the write", fmt.Sprintf("mindspec panel create %s --spec %s --gate %s", shellQuoteTarget(slug), shellQuoteTarget(idrender.Spec(s.SpecID)), p.Gate))
+			}
+			release, e := cleanupPriorRound(s.Root, dir, round.Round, ignored)
+			if e != nil {
+				return e
+			}
+			defer release()
+			if e = panel.Create(dir, in); e != nil {
+				return panelCreateFailure(e, slug, in)
+			}
+			directories := []string{}
+			for _, path := range kernel.RegisteredPanelPaths(*s, gate) {
+				directories = append(directories, strings.TrimSuffix(path, "/"))
+			}
+			recordRoot := workspace.TreeRootForSpecDir(specDir)
+			if recordRoot == "" {
+				recordRoot = s.Root
+			}
+			rel, e := filepath.Rel(recordRoot, dir)
+			if e != nil {
+				return e
+			}
+			directories = append(directories, filepath.ToSlash(rel))
+			sort.Strings(directories)
+			directories = slices.Compact(directories)
+			registration := kernel.RegistrationRecord{Slug: slug, Round: round.Round, Subject: round.Subject, Slots: slots, Directories: directories}
+			if e = s.Store.WriteMetadata(gate, kernel.Metadata(kernel.KeyRegistration, registration)); e != nil {
+				return e
+			}
+			return nil
+		})
 		if e != nil {
-			return e
-		}
-		directories = append(directories, filepath.ToSlash(rel))
-		sort.Strings(directories)
-		directories = slices.Compact(directories)
-		registration := kernel.RegistrationRecord{Slug: slug, Round: round.Round, Subject: round.Subject, Slots: slots, Directories: directories}
-		if e = s.Store.WriteMetadata(gate, kernel.Metadata(kernel.KeyRegistration, registration)); e != nil {
 			return e
 		}
 		fresh, e = refreshPanelState(*s)
 		if e != nil {
 			return e
 		}
-		if _, e = kernel.Pass(kernel.Rules(), fresh, true); e != nil {
+		if _, e = kernel.NextAction(fresh, true); e != nil {
 			return e
 		}
 		fmt.Fprintf(cmd.OutOrStdout(), "panel %s registered: round %d, %d expected reviewer(s), reviewed_head_sha %s\n", slug, round.Round, size, round.Subject)
 		return nil
-	})
+	}()
 }
 
 func withKernelPanelVerb(cmd *cobra.Command, slug string, rebind bool, mutate func() error) error {
@@ -520,7 +516,8 @@ func withKernelPanelVerb(cmd *cobra.Command, slug string, rebind bool, mutate fu
 	if s == nil {
 		return mutate()
 	}
-	return phase.WithPhaseLock(s.Root, func() error {
+	return kernel.WithWritePlan(*s, func(prepared kernel.State) error {
+		s = &prepared
 		fresh, e := refreshPanelState(*s)
 		if e != nil {
 			return e

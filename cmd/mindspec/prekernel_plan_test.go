@@ -1,6 +1,7 @@
 package main
 
 import (
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"strings"
@@ -9,6 +10,7 @@ import (
 	"github.com/mrmaxsteel/mindspec/internal/approve"
 	"github.com/mrmaxsteel/mindspec/internal/harness"
 	"github.com/mrmaxsteel/mindspec/internal/next/kernel"
+	"github.com/mrmaxsteel/mindspec/internal/next/kernel/kernelid"
 	"github.com/mrmaxsteel/mindspec/internal/phase"
 	"github.com/mrmaxsteel/mindspec/internal/workspace"
 )
@@ -64,11 +66,37 @@ func seedPreKernelPlan(t *testing.T, sb *harness.Sandbox, spec string) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	state, err := kernel.ReadState(kernel.NewStore(sb.Root, epic, run), spec, dir)
+
+	data, err = run("list", "--all", "--json", "-n", "0")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if state.Enrolled {
+	var rows []kernel.Record
+	if err := json.Unmarshal(data, &rows); err != nil {
+		t.Fatal(err)
+	}
+	witnesses := kernelid.Witnesses{Epic: epic}
+	subtree := kernel.Subtree(rows, epic)
+	found := false
+	for _, r := range rows {
+		if r.ID == epic {
+			found = true
+			_, witnesses.RunPresent = r.Metadata[kernel.KeyRun]
+		}
+		tuple, parseErr := kernelid.Parse(r.Key())
+		have, ok, tupleErr := r.Tuple()
+		if subtree[r.ID] && parseErr == nil && tuple.Epic == epic && tupleErr == nil && ok && have == tuple {
+			witnesses.Keys = append(witnesses.Keys, r.Key())
+		}
+	}
+	if !found {
+		t.Fatal("legacy fixture has no epic")
+	}
+	witnesses.Orchestrated, err = kernelid.PanelOrchestrated(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if enrolled, _ := kernelid.Enrolled(witnesses); enrolled {
 		t.Fatalf("legacy fixture enrolled %s", spec)
 	}
 }

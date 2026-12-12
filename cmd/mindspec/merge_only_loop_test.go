@@ -117,7 +117,8 @@ def expanded(issue):
 cmd=args[0]
 if cmd=="show": print(json.dumps([expanded(issues[args[1]])]))
 elif cmd in ("list","ready"):
- rows=list(issues.values())
+ labels=[args[i+1] for i,a in enumerate(args[:-1]) if a=="--label"]
+ rows=[r for r in issues.values() if all(l in r.get("labels",[]) for l in labels)]
  typ=value("--type"); parent=value("--parent"); status=value("--status")
  if typ: rows=[r for r in rows if r.get("issue_type")==typ]
  if parent: rows=[r for r in rows if r.get("parent")==parent]

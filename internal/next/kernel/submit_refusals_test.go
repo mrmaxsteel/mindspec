@@ -429,6 +429,7 @@ fi`)
 			case "phase.WithPhaseLock":
 				s.Root = filepath.Join(t.TempDir(), "file")
 				f.Must(os.WriteFile(s.Root, []byte("file"), 0600))
+				s.Store.Root = s.Root
 				message = "not a directory"
 			case "Submit.answer.raw":
 				options = kernel.SubmitOptions{Step: "foreign", Answer: "halt"}

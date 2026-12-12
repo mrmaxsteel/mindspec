@@ -43,17 +43,27 @@ func Lease(state State, options LeaseOptions, deps LeaseDeps) (LeaseResult, erro
 		return result, actorFailure("operation needs a store")
 	}
 	advancePhase := false
-	err := phase.WithPhaseWriteLock(state.Root, state.Epic, func(epic string, updates map[string]any) error {
-		// The actor claim is durable. A cache failure must not discard its token.
-		if err := state.Store.WriteMetadata(epic, updates); err != nil {
-			result.Warnings = append(result.Warnings, fmt.Sprintf("warning: could not update phase: %s\nrecovery: mindspec repair phase %s", termsafe.Escape(err.Error()), idrender.Spec(state.SpecID)))
+	cachePhase := false
+	staged, err := state.Store.Stage()
+	if err != nil {
+		return result, err
+	}
+	state.Store = staged
+	err = func() error {
+		epic, err := staged.Lookup(state.Epic)
+		if err != nil {
+			return err
 		}
-		return nil
-	}, func(stored string, present bool) (map[string]any, error) {
+		if epic == nil {
+			return actorFailure("epic is missing")
+		}
 		s := state
-		err := WithCASRetry(func() error {
+		err = WithCASRetry(func() error {
 			s, err := refreshActorState(s)
 			if err != nil {
+				return err
+			}
+			if err = syncLeaseClock(&s); err != nil {
 				return err
 			}
 			r, t, err := actorRecord(s, options.Step, false)
@@ -82,7 +92,7 @@ func Lease(state State, options LeaseOptions, deps LeaseDeps) (LeaseResult, erro
 			if err != nil || ttl <= 0 {
 				return actorFailure("pinned lease duration is invalid")
 			}
-			lease, _, err := Decode[LeaseRecord](r.Metadata, KeyLease)
+			lease, _, err := CurrentLease(s, r)
 			if err != nil {
 				return err
 			}
@@ -176,26 +186,40 @@ func Lease(state State, options LeaseOptions, deps LeaseDeps) (LeaseResult, erro
 			return nil
 		})
 		if err != nil {
-			return nil, err
+			return err
 		}
-		if advancePhase && (stored == "plan" || (stored == "" && !present)) {
-			return map[string]any{"mindspec_phase": "implement", phase.PhaseSemanticsV2MarkerKey: phase.PhaseSemanticsV2Value}, nil
-		}
-		return nil, nil
-	}, func() (string, bool, error) {
-		epic, err := state.Store.Lookup(state.Epic)
-		if err != nil {
-			return "", false, err
-		}
-		if epic == nil {
-			return "", false, actorFailure("epic is missing")
-		}
-		raw, present := epic.Metadata["mindspec_phase"]
-		stored, _ := raw.(string)
-		return stored, present, nil
-	})
+		cachePhase = advancePhase
+		return nil
+	}()
+	if err == nil {
+		err = staged.Commit()
+	}
 	if err != nil {
 		return LeaseResult{}, err
+	}
+	if cachePhase {
+		// The claim is durable. A cache failure must preserve its token.
+		source := staged.stage.source
+		cacheErr := phase.WithPhaseWriteLock(state.Root, state.Epic, source.WriteMetadata, func(stored string, present bool) (map[string]any, error) {
+			if stored == "plan" || (stored == "" && !present) {
+				return map[string]any{"mindspec_phase": "implement", "mindspec_phase_semantics": "v2"}, nil
+			}
+			return nil, nil
+		}, func() (string, bool, error) {
+			if err := source.CheckUnchanged(state.Epic); err != nil {
+				return "", false, err
+			}
+			epic, err := source.Lookup(state.Epic)
+			if err != nil || epic == nil {
+				return "", false, actorFailure("epic is missing")
+			}
+			raw, present := epic.Metadata["mindspec_phase"]
+			stored, _ := raw.(string)
+			return stored, present, nil
+		})
+		if cacheErr != nil {
+			result.Warnings = append(result.Warnings, fmt.Sprintf("phase cache update failed: %s\nrecovery: mindspec repair phase %s", termsafe.Escape(cacheErr.Error()), idrender.Spec(state.SpecID)))
+		}
 	}
 	return result, nil
 }
@@ -227,15 +251,27 @@ func withActorLock(s State, fn func(State) error) error {
 	if s.Store == nil {
 		return actorFailure("operation needs a store")
 	}
-	return phase.WithPhaseLock(s.Root, func() error {
-		fresh, err := refreshActorState(s)
-		if err != nil {
-			return err
-		}
-		return fn(fresh)
-	})
+	staged, err := s.Store.Stage()
+	if err != nil {
+		return err
+	}
+	s.Store = staged
+	fresh, err := refreshActorState(s)
+	if err != nil {
+		return err
+	}
+	if err = syncLeaseClock(&fresh); err != nil {
+		return err
+	}
+	if err = fn(fresh); err != nil {
+		return err
+	}
+	return staged.Commit()
 }
-func refreshActorState(s State) (State, error) { return ReadState(s.Store, s.SpecID, s.SpecDir) }
+
+// WithWritePlan validates work before a short, keyed compare-and-write lock.
+func WithWritePlan(s State, fn func(State) error) error { return withActorLock(s, fn) }
+func refreshActorState(s State) (State, error)          { return ReadState(s.Store, s.SpecID, s.SpecDir) }
 func actorRecord(s State, id string, decision bool) (Record, Tuple, error) {
 	r, ok := s.Records[id]
 	if !ok {
@@ -285,7 +321,7 @@ func actorBlockers(s State, target Record) error {
 	var visit func(Record, bool) error
 	visit = func(r Record, upstream bool) error {
 		held := r.Status == "blocked" || r.Status == "deferred" || r.Status == "on_hold"
-		lease, _, e := Decode[LeaseRecord](r.Metadata, KeyLease)
+		lease, _, e := CurrentLease(s, r)
 		if e != nil {
 			return e
 		}
@@ -311,7 +347,12 @@ func actorBlockers(s State, target Record) error {
 			if d.Type == "blocks" {
 				up, ok := records[id]
 				if !ok {
-					return actorFailure("cannot read blocker " + id)
+					found, err := s.Store.ReadKey(id)
+					if err != nil || found == nil {
+						return actorFailure("cannot read blocker " + id)
+					}
+					up = *found
+					records[id] = up
 				}
 				if e = visit(up, true); e != nil {
 					return e
@@ -321,7 +362,12 @@ func actorBlockers(s State, target Record) error {
 		if parent != "" {
 			p, ok := records[parent]
 			if !ok {
-				return actorFailure("cannot read ancestor " + parent)
+				found, err := s.Store.ReadKey(parent)
+				if err != nil || found == nil {
+					return actorFailure("cannot read ancestor " + parent)
+				}
+				p = *found
+				records[parent] = p
 			}
 			if e = visit(p, false); e != nil {
 				return e

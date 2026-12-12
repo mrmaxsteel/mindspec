@@ -126,7 +126,7 @@ func TestS134Halt_OpenBlockersKeepRecordsOpen(t *testing.T) {
 					t.Fatal("halt closed work item")
 				}
 			}
-			if record(t, f, bug.ID).Status != "open" {
+			if f.Fake.Records[bug.ID].Status != "open" {
 				t.Fatal("halt closed foreign blocker")
 			}
 			before := kerneltest.Snapshot(t, f)

@@ -323,8 +323,19 @@ func WriteSnapshot(dir string, p Panel) error {
 	return os.Rename(f.Name(), filepath.Join(dir, FileName))
 }
 
+// CheckRecords checks a batch against the ledger without writing it.
+// AppendRecords repeats these checks under the disposition lock.
+func CheckRecords(dir string, records ...[]byte) error {
+	return checkRecords(dir, false, records...)
+}
+
 // appendRecordsLocked requires the caller to hold the panel ledger lock.
 func appendRecordsLocked(dir string, records ...[]byte) error {
+	return checkRecords(dir, true, records...)
+}
+
+// checkRecords requires the panel ledger lock when appendData is true.
+func checkRecords(dir string, appendData bool, records ...[]byte) error {
 	existing, err := ReadLedger(dir)
 	if err != nil {
 		return err
@@ -373,7 +384,7 @@ func appendRecordsLocked(dir string, records ...[]byte) error {
 		pending.Write(line.Bytes())
 		pending.WriteByte('\n')
 	}
-	if pending.Len() == 0 {
+	if pending.Len() == 0 || !appendData {
 		return nil
 	}
 	return appendDispositionLine(filepath.Join(dir, dispositionsFileName), pending.Bytes())
