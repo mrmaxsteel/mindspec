@@ -336,8 +336,11 @@ func prepareSubmit(target SubmitTarget, data []byte, resolve SubmitResolver, isS
 		if boundAttempt > 0 && boundAttempt < latestAttempt {
 			return submitRefusal(fmt.Sprintf("submission token: attempt %d was superseded by %d", boundAttempt, latestAttempt), recovery)
 		}
-		if !target.Repair && (!TokenMatches(target.Token, launch.TokenSHA256) || latestAttempt == 0 || boundAttempt != latestAttempt ||
-			(target.Step != "" && (launch.Step != target.Step || launch.Generation != target.Generation))) {
+		// Repair keeps the dispatch binding after the lease changes or expires.
+		if latestAttempt == 0 || boundAttempt != latestAttempt ||
+			(target.Step != "" && launch.Step != target.Step) ||
+			(!target.Repair && (!TokenMatches(target.Token, launch.TokenSHA256) ||
+				(target.Step != "" && launch.Generation != target.Generation))) {
 			return submitRefusal("submission token is invalid or the attempt is no longer current", recovery)
 		}
 		if !sameResult && landed {

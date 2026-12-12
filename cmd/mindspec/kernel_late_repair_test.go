@@ -319,6 +319,25 @@ func binaryRepairSlot(t *testing.T, bin string) {
 	v.Model = "test-model"
 	data := paneltest.Bytes(t, v)
 	f.Must(os.WriteFile(file, data, 0644))
+	layout, err := panel.NewSlotLayout(f.Root, ".mindspec-scratch", f.SpecID, "review", 1, "R1")
+	f.Must(err)
+	for _, attempt := range []int{999, 2} {
+		artifact := filepath.Join(layout.Dir, fmt.Sprintf("attempt-%d", attempt), "verdict.json")
+		f.Must(os.MkdirAll(filepath.Dir(artifact), 0755))
+		f.Must(os.WriteFile(artifact, data, 0644))
+		beforeStore, err := os.ReadFile(store)
+		f.Must(err)
+		beforePanel := s135PanelSnapshot(t, filepath.Dir(file))
+		raw, refusal := f.BinaryCommand(bin, "submit", id, "--repair", "--reason", "raw close", "--artifact", artifact)
+		if refusal == nil || !strings.Contains(string(raw), "submission token is invalid or the attempt is no longer current") {
+			t.Fatalf("repair accepted attempt %d: %v %s", attempt, refusal, raw)
+		}
+		afterStore, err := os.ReadFile(store)
+		f.Must(err)
+		if string(beforeStore) != string(afterStore) || beforePanel != s135PanelSnapshot(t, filepath.Dir(file)) {
+			t.Fatal("refusal changed the store or panel")
+		}
+	}
 	lease.Lease.Expires = time.Now().UTC().Add(-time.Hour)
 	f.Must(f.Store.WriteMetadata(id, kernel.Metadata(kernel.KeyLease, lease.Lease)))
 	store = actorCmdStore(t, f)
