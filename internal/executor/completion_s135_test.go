@@ -48,3 +48,17 @@ func TestS135ResolveMergeReuse(t *testing.T) {
 		t.Fatalf("missing content tree: %s %v", tree, err)
 	}
 }
+
+func TestS135PublishAbsentExport(t *testing.T) {
+	g, _, root := newRepoExecutor(t)
+	if err := g.PublishBeadClose(root, []string{beadsExportPath}); err != nil {
+		t.Fatalf("absent export blocked publication: %v", err)
+	}
+	if err := g.PublishBeadClose(root, []string{beadsExportPath, "missing-ledger"}); err == nil {
+		t.Fatal("publication ignored another git error")
+	}
+	// An invalid repository must still fail even when the export is absent.
+	if err := g.PublishBeadClose(t.TempDir(), []string{beadsExportPath}); err == nil {
+		t.Fatal("publication ignored the export index read error")
+	}
+}

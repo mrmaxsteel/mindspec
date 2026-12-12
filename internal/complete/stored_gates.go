@@ -58,20 +58,30 @@ func resumeStoredCompletion(root, beadID, specID, epicID string, gates CompleteG
 	if err != nil {
 		return nil, err
 	}
-	if closed && gates.Finalized && len(rows) == 1 && rows[0].Parents[1] == gates.Commit {
+	tip, tipErr := exec.RevParseRef(root, branch)
+	if tipErr != nil && (len(rows) == 0 || !exec.IsRefNotFound(tipErr)) {
+		return nil, completionFailure(beadID, opts, "reading gated branch", tipErr)
+	}
+	if len(rows) > 0 {
+		if len(rows) != 1 || rows[0].Parents[1] != gates.Commit {
+			return nil, guard.NewFailure("expected one merge of the gated bead", completionCommand(beadID, opts))
+		}
+		if tipErr == nil && tip != gates.Commit {
+			base, err := exec.MergeBase(tip, target)
+			if err != nil {
+				return nil, completionFailure(beadID, opts, "checking landed branch tip", err)
+			}
+			if base != tip {
+				return nil, guard.NewFailure("the bead branch has commits that have not landed", "land the extra commits on the spec branch, then retry completion")
+			}
+		}
+	} else if tip != gates.Commit {
+		return nil, guard.NewFailure("bead changed after its completion gates passed", "run completion again without --resolve-merge to check the new commits")
+	}
+	if closed && gates.Finalized && len(rows) == 1 {
 		return &Result{BeadID: beadID, BeadClosed: true, AlreadyMerged: true, NextSpec: specID}, nil
 	}
 	gatedRef := gates.Commit
-	if len(rows) == 0 {
-		tip, err := exec.RevParseRef(root, branch)
-		if err != nil {
-			return nil, completionFailure(beadID, opts, "reading gated branch", err)
-		}
-		if tip != gates.Commit {
-			return nil, guard.NewFailure("bead changed after its completion gates passed", "mindspec complete "+beadID)
-		}
-		gatedRef = tip
-	}
 	tree, err := exec.TreeSHA(root, gatedRef)
 	if err != nil {
 		return nil, err

@@ -2880,18 +2880,30 @@ func (g *MindspecExecutor) CleanupBead(beadID, specBranch string) error {
 // path: a repo that ignores the export does not publish it. Empty paths are
 // a no-op, because CommitPaths with no paths would commit the whole index.
 func (g *MindspecExecutor) PublishBeadClose(workdir string, paths []string) error {
-	if len(paths) == 0 {
-		return nil
-	}
+	var publish []string
 	for _, p := range paths {
 		if p == beadsExportPath {
 			if err := execBeadExportFn(workdir); err != nil {
 				return err
 			}
-			break
+			if _, err := os.Stat(filepath.Join(workdir, p)); os.IsNotExist(err) {
+				tracked, err := g.LsFiles(workdir, p)
+				if err != nil {
+					return err
+				}
+				if !tracked {
+					continue
+				}
+			} else if err != nil {
+				return err
+			}
 		}
+		publish = append(publish, p)
 	}
-	return gitutil.CommitPaths(workdir, "chore: publish bead close", paths)
+	if len(publish) == 0 {
+		return nil
+	}
+	return gitutil.CommitPaths(workdir, "chore: publish bead close", publish)
 }
 
 func finalizeCandidatePaths(entries []bead.WorktreeListEntry) []string {

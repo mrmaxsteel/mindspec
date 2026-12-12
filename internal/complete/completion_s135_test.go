@@ -12,6 +12,7 @@ import (
 	"github.com/mrmaxsteel/mindspec/internal/gitutil"
 	"github.com/mrmaxsteel/mindspec/internal/next/kernel"
 	"github.com/mrmaxsteel/mindspec/internal/panel"
+	"github.com/mrmaxsteel/mindspec/internal/phase"
 	"github.com/mrmaxsteel/mindspec/internal/validate"
 )
 
@@ -208,5 +209,70 @@ func TestS135ResolveMergeFinalWriteRetry(t *testing.T) {
 	_, err = f.run(CompleteOpts{ResolveMerge: true})
 	if err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestS135ResolveMergeLateCommit(t *testing.T) {
+	f := s135Conflict(t, "")
+	s135Resolve(t, f)
+	closeFn := closeBeadFn
+	closeBeadFn = func(...string) error { return errors.New("close unavailable") }
+	if _, err := f.run(CompleteOpts{ResolveMerge: true}); err == nil || f.closed {
+		t.Fatalf("expected failed close: %v", err)
+	}
+	closeBeadFn = closeFn
+	writeFile(t, f.beadWT, "late.txt", "late work\n")
+	gitRun(t, f.beadWT, "add", "late.txt")
+	gitRun(t, f.beadWT, "commit", "-qm", "late work")
+	head, meta, writes := gateRevParse(t, f.specWT, "HEAD"), fmtMetadata(f.meta), 0
+	writer := completeMergeMetadataFn
+	completeMergeMetadataFn = func(id string, updates map[string]any) error { writes++; return writer(id, updates) }
+	_, err := f.run(CompleteOpts{ResolveMerge: true})
+	if err == nil || !strings.Contains(err.Error(), "land the extra commits on the spec branch") || f.closed || f.closeCalls != 0 || writes != 0 || meta != fmtMetadata(f.meta) || head != gateRevParse(t, f.specWT, "HEAD") {
+		t.Fatalf("unlanded tip was not refused before mutation: closed=%v writes=%d err=%v", f.closed, writes, err)
+	}
+	// Apply the recovery. A separate merge lands the new tip without a second naming merge.
+	gitRun(t, f.specWT, "merge", "--no-ff", "-m", "land extra work", "bead/"+closingBead)
+	if _, err := f.run(CompleteOpts{ResolveMerge: true}); err != nil || !f.closed {
+		t.Fatalf("recovery did not converge: %v", err)
+	}
+}
+
+func TestS135OverrideStoredReason(t *testing.T) {
+	f, _ := s133CheckFixture(t, "enforce", "adr")
+	f.meta[kernel.KeyADROverride] = "stored reason"
+	f.registerLedger()
+	head, meta, writes := gateRevParse(t, f.specWT, "HEAD"), fmtMetadata(f.meta), 0
+	writer := completeMergeMetadataFn
+	completeMergeMetadataFn = func(id string, updates map[string]any) error { writes++; return writer(id, updates) }
+	_, err := f.run(CompleteOpts{OverrideADR: "different reason"})
+	if err == nil || !strings.Contains(err.Error(), "already has an override reason") || writes != 0 || f.closed || meta != fmtMetadata(f.meta) || head != gateRevParse(t, f.specWT, "HEAD") {
+		t.Fatalf("changed override was not refused before mutation: writes=%d err=%v", writes, err)
+	}
+	if _, err := f.run(CompleteOpts{OverrideADR: "stored reason"}); err != nil || !f.closed {
+		t.Fatalf("equal override failed: %v", err)
+	}
+}
+
+func TestS135ResolveMergeAfterPlainClose(t *testing.T) {
+	f := s135Conflict(t, "")
+	s135Resolve(t, f)
+	gitRun(t, f.specWT, "commit", "-qm", "Merge bead/"+closingBead+" into spec/"+closingSpec+" ("+closingBead+")")
+	r, err := f.run(CompleteOpts{})
+	if err != nil || r == nil || !f.closed {
+		t.Fatalf("plain completion failed: %+v %v", r, err)
+	}
+	head, meta, calls, writes := gateRevParse(t, f.specWT, "HEAD"), fmtMetadata(f.meta), f.closeCalls, 0
+	writer := completeMergeMetadataFn
+	completeMergeMetadataFn = func(id string, updates map[string]any) error { writes++; return writer(id, updates) }
+	children := completeFetchChildrenFn
+	defer func() { completeFetchChildrenFn = children }()
+	completeFetchChildrenFn = func(string) ([]phase.ChildInfo, error) {
+		t.Fatal("second completion tried to advance mode")
+		return nil, nil
+	}
+	r, err = f.run(CompleteOpts{ResolveMerge: true})
+	if err != nil || r == nil || !r.AlreadyMerged || r.NextMode != "" || writes != 0 || meta != fmtMetadata(f.meta) || calls != f.closeCalls || head != gateRevParse(t, f.specWT, "HEAD") {
+		t.Fatalf("second completion changed state or mode: %+v writes=%d err=%v", r, writes, err)
 	}
 }

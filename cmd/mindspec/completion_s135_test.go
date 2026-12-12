@@ -5,6 +5,7 @@ import (
 	"errors"
 	"github.com/mrmaxsteel/mindspec/internal/validate/readiness"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -95,13 +96,28 @@ func TestS135CheckOverrideNoWrite(t *testing.T) {
 		}
 		return string(tracker) + string(index) + s133CLIGit(t, root, "for-each-ref") + s133CLIGit(t, root, "status", "--porcelain")
 	}
+	shim, err := exec.LookPath("bd")
+	if err != nil {
+		t.Fatal(err)
+	}
+	script, err := os.ReadFile(shim)
+	if err != nil {
+		t.Fatal(err)
+	}
+	attempts := filepath.Join(t.TempDir(), "writes")
+	t.Setenv("S135_WRITES", attempts)
+	script = []byte(strings.Replace(string(script), "*) echo", `*) echo write >> "$S135_WRITES"; echo`, 1))
+	if err := os.WriteFile(shim, script, 0755); err != nil {
+		t.Fatal(err)
+	}
 	before := snapshot()
 	out, err := runBinary(t, bin, root, "complete", "bead-1", "--spec", "999-check", "--check")
 	if err == nil || !strings.Contains(out, "adr-divergence") {
 		t.Fatalf("negative control needs the override: %s %v", out, err)
 	}
 	out, err = runBinary(t, bin, root, "complete", "bead-1", "--spec", "999-check", "--check", "--override-adr", "intentional divergence")
-	if err != nil || !strings.Contains(out, "Content gates passed") || before != snapshot() {
+	_, writeErr := os.Stat(attempts)
+	if err != nil || !strings.Contains(out, "Content gates passed") || before != snapshot() || !os.IsNotExist(writeErr) {
 		t.Fatalf("override check wrote state or failed: %s %v", out, err)
 	}
 }

@@ -594,12 +594,21 @@ func Run(root, beadID, specIDHint, commitMsg string, exec executor.Executor, opt
 	}
 
 	if !opts.Check {
+		defer func() {
+			if retErr == nil && retResult != nil && retResult.BeadClosed {
+				retErr = finalizeGateRecord(beadID)
+			}
+		}()
 		meta, err := completeGetMetadataFn(beadID)
 		if err != nil {
 			return nil, completionFailure(beadID, opts, "reading completion metadata", err)
 		}
+		prior, _ := meta[kernel.KeyADROverride].(string)
+		if prior != "" && opts.OverrideADR != "" && opts.OverrideADR != prior {
+			return nil, guard.NewFailure("this work item already has an override reason", "use its stored reason when you retry the check")
+		}
 		if opts.OverrideADR == "" {
-			opts.OverrideADR, _ = meta[kernel.KeyADROverride].(string)
+			opts.OverrideADR = prior
 		}
 		gates, has, err := kernel.Decode[CompleteGates](meta, completeGatesKey)
 		if err != nil {
@@ -1285,12 +1294,6 @@ func Run(root, beadID, specIDHint, commitMsg string, exec executor.Executor, opt
 		if err := completeMergeMetadataFn(beadID, updates); err != nil {
 			return nil, completionFailure(beadID, opts, "recording passed gates", err)
 		}
-		defer func() {
-			if retErr == nil && retResult != nil && retResult.BeadClosed && kernelState == nil {
-				gates.Finalized = true
-				retErr = completeMergeMetadataFn(beadID, map[string]any{completeGatesKey: gates})
-			}
-		}()
 		if err := exec.MergeBead(beadID, specBranch, opts.AllowNetDeletion, false, executor.MergeBeadOptions{}); err != nil {
 			if guard.HasFinalRecoveryLine(err.Error()) {
 				return nil, err
