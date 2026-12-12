@@ -233,10 +233,14 @@ func TestS134Closes_RepairPinNeedsRetry(t *testing.T) {
 }
 
 func TestS134Submit_LateLeaseAndReceiptTogether(t *testing.T) {
-	f, id, _, subject := slotFixture(t)
+	f, id, first, subject := slotFixture(t)
 	current, err := testLease(t, f, kernel.LeaseOptions{Step: id, Take: true, Reason: "replace"}, kernel.LeaseDeps{})
 	f.Must(err)
 	actorCommit(t, f, "verdict.json", verdictBytes(subject, "R1"), "")
+	actorRefusal(t, f, func() error {
+		_, err := submitActor(t, f, kernel.SubmitOptions{Step: id, Token: first.SubmissionToken, Payload: []byte(verdictBytes(subject, "R1"))})
+		return err
+	}, "submission token")
 	before := actorRecord(t, f, id)
 	run := f.Store.Run
 	f.Store.Run = func(args ...string) ([]byte, error) {

@@ -65,16 +65,18 @@ func TestS134PanelSubmit_WrongAndOldLease(t *testing.T) {
 			f.Must(os.WriteFile(file, paneltest.Bytes(t, v), 0644))
 			actorCmdGit(t, f, "add", ".")
 			actorCmdGit(t, f, "-c", "user.name=Test", "-c", "user.email=test@example.invalid", "commit", "-qm", "verdict")
+			before := kerneltest.Snapshot(t, f)
 			out, err = kernelPanelRun(t, panelSubmitCmd, "1", "--spec", f.SpecID, "--slot", "R1", "--round", "1", "--file", file, "--token", token)
 			if old {
-				kernelPanelRequire(t, out, err)
-				receipt, _, e := kernel.Decode[kernel.Receipt](kernelPanelRecord(t, f, id).Metadata, kernel.KeyClose)
-				f.Must(e)
-				current, _, e := kernel.Decode[kernel.LeaseRecord](kernelPanelRecord(t, f, id).Metadata, kernel.KeyLease)
-				f.Must(e)
-				if receipt.Generation != 1 || receipt.SupersededGeneration != 2 || current.Ended != "superseded" {
-					t.Fatalf("late panel submit lost its generation: receipt=%+v lease=%+v", receipt, current)
+				kernelPanelRefusal(t, out, err, "submission token")
+				kernelPanelRefusal(t, out, err, "no longer current")
+				if before != kerneltest.Snapshot(t, f) {
+					t.Fatal("refused old token changed the step or lease")
 				}
+				if strings.Contains(out+err.Error(), token) || strings.Contains(out+err.Error(), lease.Token) {
+					t.Fatal("refusal contains token bytes")
+				}
+				kernelPanelAssertUnpublished(t, f, id, filepath.Dir(file))
 			} else {
 				kernelPanelRefusal(t, out, err, "submission token")
 				kernelPanelAssertUnpublished(t, f, id, filepath.Dir(file))
