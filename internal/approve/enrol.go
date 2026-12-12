@@ -68,7 +68,7 @@ func approveEnrolment(root, specID, approvedBy, specDir, planPath string, result
 		enrolled := runPresent
 		if !runPresent || !alreadyApproved {
 			read := store.All
-			if !runPresent {
+			if !runPresent && !alreadyApproved {
 				read = store.EnrolmentRecords
 			}
 			records, err = read()

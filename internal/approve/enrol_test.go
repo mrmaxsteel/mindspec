@@ -912,3 +912,24 @@ func TestS135SelectedSpecPlanRead(t *testing.T) {
 	_, err := ApprovePlan(f.Root, f.SpecID, "operator", e)
 	f.Must(err)
 }
+
+func TestS135PlanPartialLabels(t *testing.T) {
+	f := enrolFixture(t)
+	_, err := enrolApprove(f)
+	f.Must(err)
+	delete(f.Fake.Records[f.Epic].Metadata, kernel.KeyRun)
+	for id, r := range f.Fake.Records {
+		if id != f.Epic {
+			r.Labels = nil
+			f.Fake.Records[id] = r
+		}
+	}
+	before := enrolSnap(t, f)
+	_, err = enrolApprove(f)
+	if err == nil || !strings.Contains(err.Error(), "no epic found for spec "+f.SpecID) || !strings.Contains(err.Error(), "recovery:") {
+		t.Fatalf("partial labels passed as legacy: %v", err)
+	}
+	if enrolSnap(t, f) != before {
+		t.Fatal("refusal changed records")
+	}
+}

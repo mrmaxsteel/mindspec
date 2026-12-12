@@ -26,7 +26,7 @@ func s135Probe(t *testing.T, enrolled bool) (*kerneltest.Fixture, string) {
 	fake := filepath.Join(strings.Split(os.Getenv("PATH"), string(os.PathListSeparator))[0], "bd")
 	dir := t.TempDir()
 	log := filepath.Join(dir, "calls")
-	script := fmt.Sprintf("#!/bin/sh\necho \"$*\" >> %q\nif [ \"$1\" = list ] && [ \"$PROBE_FAIL\" = yes ]; then echo scoped-fault >&2; exit 1; fi\nif [ \"$3\" = closed ] && [ \"$PROBE_CLOSED_FAIL\" = yes ]; then echo closed-fault >&2; exit 1; fi\ncase \"$PROBE_BOUNDED:$*\" in yes:list*) case \"$*\" in *\"--label spec:\"*|*\"--type epic\"*) ;; *) echo refused-list >&2; exit 1;; esac;; esac\nexec %q \"$@\"\n", log, fake)
+	script := fmt.Sprintf("#!/bin/sh\necho \"$*\" >> %q\nif [ \"$1\" = list ] && [ \"$PROBE_FAIL\" = yes ]; then echo scoped-fault >&2; exit 1; fi\nif [ \"$3\" = closed ] && [ \"$PROBE_CLOSED_FAIL\" = yes ]; then echo closed-fault >&2; exit 1; fi\ncase \"$PROBE_BOUNDED:$*\" in yes:list*) case \"$*\" in *\"--label spec:\"*|*\"--type epic\"*|*\"--parent \"*) ;; *) echo refused-list >&2; exit 1;; esac;; esac\nexec %q \"$@\"\n", log, fake)
 	f.Must(os.WriteFile(filepath.Join(dir, "bd"), []byte(script), 0700))
 	t.Setenv("PATH", dir+string(os.PathListSeparator)+os.Getenv("PATH"))
 	return f, log
@@ -302,7 +302,7 @@ func TestS135SelectedSpec(t *testing.T) {
 				}
 				reads := 1
 				if !enrolled {
-					reads = 2
+					reads = 6
 				}
 				if !closed && len(f.Fake.Calls) != reads {
 					t.Errorf("All reads: %v", f.Fake.Calls)
@@ -337,7 +337,7 @@ func TestS135SelectedSpec(t *testing.T) {
 				if !closed && strings.Count(string(calls), "list ") != 2*reads {
 					t.Errorf("next and panel must each make %d reads: %s", reads, calls)
 				}
-				if !closed && strings.Count(string(calls), "--type epic") != 2*(reads-1) {
+				if !closed && strings.Count(string(calls), "--type epic") != 2*min(reads-1, 1) {
 					t.Errorf("wrong epic read count: %s", calls)
 				}
 				for _, call := range strings.Split(strings.TrimSpace(string(calls)), "\n") {
@@ -357,10 +357,10 @@ func TestS135SelectedSpecUnlabelled(t *testing.T) {
 	old := nextKernelOrphansFn
 	nextKernelOrphansFn = func(string) error { return nil }
 	t.Cleanup(func() { nextKernelOrphansFn = old })
-	for _, mode := range []string{"open-stray", "closed-stray", "open-orchestrated-stray", "closed-orchestrated-stray", "open-orchestrated-stray-only", "closed-orchestrated-stray-only", "foreign-panel", "foreign-enrolled"} {
+	for _, mode := range []string{"open-stray", "closed-stray", "open-orchestrated-stray", "closed-orchestrated-stray", "open-orchestrated-stray-only", "closed-orchestrated-stray-only", "foreign-panel", "foreign-enrolled", "partial-labels"} {
 		for _, cwd := range []bool{false, true} {
 			t.Run(fmt.Sprintf("%s/cwd=%v", mode, cwd), func(t *testing.T) {
-				enrolled := strings.Contains(mode, "stray")
+				enrolled := strings.Contains(mode, "stray") || mode == "partial-labels"
 				f, log := s135Probe(t, enrolled)
 				actorCmdGit(t, f, "branch", "spec/"+f.SpecID)
 				for id, r := range f.Fake.Records {
@@ -369,7 +369,20 @@ func TestS135SelectedSpecUnlabelled(t *testing.T) {
 						r.Status = "closed"
 						delete(r.Metadata, kernel.KeyRun)
 					}
+					if mode == "partial-labels" && id == f.Epic {
+						r.Labels = []string{"spec:" + f.SpecID}
+						delete(r.Metadata, kernel.KeyRun)
+					}
 					f.Fake.Records[id] = r
+				}
+				if mode == "partial-labels" {
+					var rows []kernel.Record
+					for _, r := range f.Fake.Records {
+						rows = append(rows, r)
+					}
+					if proved, err := kernel.EnrolmentWitness(f.Fake.Records[f.Epic], rows, ""); err != nil || !proved {
+						t.Fatalf("raw records must prove enrolment: %v, %v", proved, err)
+					}
 				}
 				other := kernel.Record{ID: "other", Type: "epic", Status: "open", Metadata: map[string]any{"spec_id": "777-other"}}
 				if enrolled {
@@ -390,13 +403,15 @@ func TestS135SelectedSpecUnlabelled(t *testing.T) {
 				if strings.HasSuffix(mode, "-only") {
 					clear(f.Fake.Records)
 				}
-				f.Fake.Records[other.ID] = other
+				if mode != "partial-labels" {
+					f.Fake.Records[other.ID] = other
+				}
 				path := os.Getenv("PATH")
 				actorCmdStore(t, f)
 				t.Setenv("PATH", path)
 				check := func(route string, err error) {
 					t.Helper()
-					if enrolled && (err == nil || !strings.Contains(err.Error(), "no epic found for spec "+f.SpecID)) || !enrolled && err != nil {
+					if enrolled && (err == nil || !strings.Contains(err.Error(), "no epic found for spec "+f.SpecID) || !strings.Contains(err.Error(), "recovery: finish the spec with the release that started it")) || !enrolled && err != nil {
 						t.Errorf("%s: %v", route, err)
 					}
 				}
@@ -425,7 +440,7 @@ func TestS135SelectedSpecUnlabelled(t *testing.T) {
 				calls, err := os.ReadFile(log)
 				f.Must(err)
 				t.Logf("next and panel reads:\n%s", calls)
-				reads := map[string]int{"open-stray": 2, "closed-stray": 3, "foreign-panel": 6, "foreign-enrolled": 6}[mode]
+				reads := map[string]int{"open-stray": 3, "closed-stray": 4, "foreign-panel": 6, "foreign-enrolled": 6, "partial-labels": 3}[mode]
 				if strings.Contains(mode, "orchestrated") {
 					reads = 2
 				}
