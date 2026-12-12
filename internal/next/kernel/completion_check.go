@@ -176,7 +176,11 @@ func runCompletionChecks(s State) ([]Flag, error) {
 				gateBase = t.WorkItem + ".review"
 			}
 			gate := activeGate(s, gateBase)
-			round := max(1, t.Round+1)
+			started, err := completionStartedRound(s, gate)
+			if err != nil {
+				return nil, err
+			}
+			round := max(1, t.Round+1, started+1)
 			for {
 				check.Fix = fmt.Sprintf("%s.r%d.fix", gateBase, round)
 				existing, exists := s.Records[check.Fix]
@@ -202,11 +206,28 @@ func runCompletionChecks(s State) ([]Flag, error) {
 	return flags, nil
 }
 
-func completionFixForRound(s State, gate string, round int) bool {
+// completionStartedRound counts registrations and existing reviewer slots.
+func completionStartedRound(s State, gate string) (int, error) {
+	reg, _, err := Decode[RegistrationRecord](s.Records[gate].Metadata, KeyRegistration)
+	if err != nil {
+		return 0, err
+	}
+	t, _, _ := s.Records[gate].Tuple()
+	started := reg.Round
+	for _, id := range s.Steps {
+		st, _, _ := s.Records[id].Tuple()
+		if st.Kind == "review-slot" && st.Gate == t.Gate {
+			started = max(started, st.Round)
+		}
+	}
+	return started, nil
+}
+
+func completionFixAtOrAfterRound(s State, gate string, round int) bool {
 	for _, id := range s.Steps {
 		r := s.Records[id]
 		t, _, _ := r.Tuple()
-		if t.Kind != "fix" || t.Gate != gate || t.Round != round || !passed(s, r) {
+		if t.Kind != "fix" || t.Gate != gate || t.Round < round || !passed(s, r) {
 			continue
 		}
 		from, _, _ := Decode[From](r.Metadata, KeyFrom)
@@ -317,7 +338,7 @@ func recordUnverified(s State, cause error) error {
 	return staged.Commit()
 }
 
-// completionHoldsGate keeps review behind all submitted content checks.
+// completionHoldsGate holds round authorization and gate pass on failed checks.
 func completionHoldsGate(s State, item string) bool {
 	var settled func(string, map[string]bool) bool
 	settled = func(id string, seen map[string]bool) bool {

@@ -404,6 +404,9 @@ func judgeCreate(s State) (Changes, error) {
 		if err != nil {
 			return c, err
 		}
+		if completionHoldsGate(s, t.WorkItem) || completionFixAtOrAfterRound(s, t.Gate, round.Round+1) {
+			continue
+		}
 		if gate != activeGate(s, t.Gate) || (!frozen && !openTallyDue(s, gate, round) && !scopedPending(g, round)) {
 			continue
 		}

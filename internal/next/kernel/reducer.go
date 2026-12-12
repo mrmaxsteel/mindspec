@@ -234,11 +234,23 @@ func roundOpen(s State) (Changes, error) {
 			}
 			round = GateRound{Round: wanted, Subject: head, SlotCount: n, Slots: []string{}}
 			if has {
-				if (!registered || reg.Round != prior.Round) && completionFixForRound(s, t.Gate, wanted) {
+				started, err := completionStartedRound(s, gate)
+				if err != nil {
+					return c, err
+				}
+				if started < prior.Round && completionFixAtOrAfterRound(s, t.Gate, wanted) {
 					// A content-check fix can replace a draft before its panel opens.
 					round.Prior = prior.Prior
 				} else {
-					prior, err = roundPrior(s, gate, prior)
+					reviewed := false
+					for _, slot := range prior.Slots {
+						reviewed = reviewed || passed(s, s.Records[slot])
+					}
+					if !completionFixAtOrAfterRound(s, t.Gate, wanted) || (registered && reg.Round == prior.Round && reviewed) {
+						prior, err = roundPrior(s, gate, prior)
+					} else {
+						prior.Prior = nil
+					}
 					if err != nil {
 						return c, err
 					}
@@ -511,6 +523,10 @@ func completeEntry(s State) (Changes, error) {
 // gatePassEvidence is the common evidence check for gate writers and readers.
 // A close reason alone cannot replace a registered, fully receipted passing panel.
 func gatePassEvidence(s State, gate Record) (string, bool, error) {
+	tuple, _, _ := gate.Tuple()
+	if completionHoldsGate(s, tuple.WorkItem) {
+		return "", false, nil
+	}
 	round, has, err := Decode[GateRound](gate.Metadata, KeyRound)
 	if err != nil || !has {
 		return "", false, err
@@ -525,7 +541,6 @@ func gatePassEvidence(s State, gate Record) (string, bool, error) {
 	if verifyPassed(s, round) {
 		return reviewSubject(round), true, nil
 	}
-	tuple, _, _ := gate.Tuple()
 	for i, id := range round.Slots {
 		slot, ok, err := s.Records[id].Tuple()
 		if err != nil || !ok || slot.Gate != tuple.Gate || slot.Round != round.Round || slot.Slot != i+1 || reg.Slots[i] != fmt.Sprintf("R%d", i+1) {

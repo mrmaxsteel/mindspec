@@ -337,3 +337,122 @@ func TestS135KernelCheckFinalFix(t *testing.T) {
 		t.Fatalf("final fix escaped the check: %+v", check)
 	}
 }
+
+func TestS135KernelCheckStartedRound(t *testing.T) {
+	for _, started := range []string{"registered", "slots", "reviewed"} {
+		t.Run(started, func(t *testing.T) {
+			f, id, commit := s135Completion(t, "note.txt")
+			gate := f.Items[0] + ".review"
+			if started == "reviewed" {
+				kerneltest.PassGate(f, gate, commit)
+				f.Must(f.Store.SetStatusIf(gate, "closed", "open"))
+				f.Must(f.Store.WriteMetadata(gate, kernel.Metadata(kernel.KeyClose, nil)))
+			} else if started == "registered" {
+				kerneltest.Register(f, gate, kernel.RegistrationRecord{Slug: "review", Round: 1, Subject: commit, Slots: []string{"R1", "R2", "R3", "R4"}})
+			} else {
+				f.Create(gate+".r1.R1", gate)
+				f.Must(f.Store.WriteMetadata(gate+".r1.R1", kernel.Metadata(kernel.KeySubject, kernel.Subject{Commit: commit})))
+			}
+			f.Store.CompletionChecker = func(kernel.State, string, string) (string, error) { return "update the content", nil }
+			_, err := kernel.NextAction(f.State(), true)
+			f.Must(err)
+			check := s135CheckRecord(t, f, id)
+			if check.Status != "FAIL" || check.Fix == "" {
+				t.Fatalf("check did not fail: %+v", check)
+			}
+			lease := leaseActor(t, f, check.Fix, kernel.LeaseDeps{})
+			fixed := actorCommit(t, f, "note2.txt", "fixed\n", "bead/"+f.Items[0])
+			_, err = kernel.Submit(f.State(), kernel.SubmitOptions{Step: check.Fix, Token: lease.SubmissionToken, Commit: fixed})
+			f.Must(err)
+			f.Store.CompletionChecker = func(kernel.State, string, string) (string, error) { return "", nil }
+			_, err = kernel.NextAction(f.State(), true)
+			f.Must(err)
+			round := tallyRound(t, f, gate)
+			if started == "reviewed" && (round.Prior == nil || len(round.Prior.Read) == 0) {
+				t.Fatalf("reviewed prior lost its frozen read set: %+v prior=%+v", round, round.Prior)
+			}
+			if s135CheckRecord(t, f, check.Fix).Status != "PASS" || round.Round != 2 || round.Subject != fixed || round.Prior == nil || round.Prior.Round != 1 || round.Prior.Subject != commit {
+				t.Fatalf("passing fix did not replace the started round and keep its prior: %+v", round)
+			}
+		})
+	}
+}
+
+func TestS135KernelCheckHoldsPassingRound(t *testing.T) {
+	for _, route := range []string{"tally", "verify"} {
+		for _, status := range []string{"UNVERIFIED", "FAIL"} {
+			t.Run(route+"/"+status, func(t *testing.T) {
+				f, id, commit := s135Completion(t, "note.txt")
+				gate := f.Items[0] + ".review"
+				kerneltest.PassGate(f, gate, commit)
+				if route == "verify" {
+					finding := kernel.Finding{Slot: "R1", Round: 1, Finding: "ccr[0]", FindingSHA256: strings.Repeat("a", 64), Text: "check the content"}
+					ret := kernel.VerifyReturn{Slot: finding.Slot, Round: 1, Finding: finding.Finding, FindingSHA256: finding.FindingSHA256, Return: "refuted", Evidence: commit}
+					kerneltest.Verify(f, gate, kernel.VerifyRecord{Step: gate + ".r1.verify", Subject: commit, Returns: []kernel.VerifyReturn{ret}}, []kernel.Finding{finding}, map[string]string{})
+					reg := kernel.NewRegistry("verify-apply", "complete-entry")
+					for _, name := range []string{"verify-apply", "complete-entry"} {
+						f.Must(reg.Register(name, kernel.Ordinary, kernel.RuleForTest(name)))
+					}
+					kerneltest.WithRules(t, reg)
+				}
+				f.Must(f.Store.SetStatusIf(gate, "closed", "open"))
+				f.Must(f.Store.WriteMetadata(gate, kernel.Metadata(kernel.KeyClose, nil)))
+				calls := 0
+				f.Store.CompletionChecker = func(kernel.State, string, string) (string, error) {
+					calls++
+					if calls > 1 {
+						return "", nil
+					}
+					if status == "UNVERIFIED" {
+						return "", errors.New("check unavailable")
+					}
+					return "update the content", nil
+				}
+				if status == "FAIL" {
+					lease, _, err := kernel.Decode[kernel.LeaseRecord](actorRecord(t, f, id).Metadata, kernel.KeyLease)
+					f.Must(err)
+					f.Must(f.Store.WriteMetadata(id, kernel.Metadata(kernel.KeyCompletionCheck, kernel.CompletionCheck{Status: status, Commit: commit, Generation: lease.Generation})))
+				}
+				out, err := kernel.NextAction(f.State(), true)
+				f.Must(err)
+				check := s135CheckRecord(t, f, id)
+				if check.Status != status {
+					t.Fatalf("wrong check: %+v", check)
+				}
+				if f.State().Records[gate].Status != "open" || hasRun(out, "mindspec", "complete", f.Items[0]) || kernel.CheckPassedGate(f.State(), gate) == nil {
+					t.Errorf("%s released the gate: %+v", status, out.Run)
+				}
+				// A stored close receipt must not bypass the same hold.
+				f.Must(f.Store.WriteReceipt(gate, kernel.Receipt{Kind: "passed", Subject: commit, Retally: "passing-tally"}))
+				f.Must(f.Store.SetStatusIf(gate, f.State().Records[gate].Status, "closed"))
+				out, err = kernel.NextAction(f.State(), false)
+				f.Must(err)
+				if kernel.CheckPassedGate(f.State(), gate) == nil || hasRun(out, "mindspec", "complete", f.Items[0]) {
+					t.Errorf("%s passed through stored evidence", status)
+				}
+				f.Must(f.Store.SetStatusIf(gate, "closed", "open"))
+				f.Must(f.Store.WriteMetadata(gate, kernel.Metadata(kernel.KeyClose, nil)))
+				if status == "FAIL" {
+					// A matching recheck result replaces the failure without changing its binding.
+					check.Status = "PASS"
+					f.Must(f.Store.WriteMetadata(id, kernel.Metadata(kernel.KeyCompletionCheck, check)))
+				}
+				out, err = kernel.NextAction(f.State(), true)
+				f.Must(err)
+				if s135CheckRecord(t, f, id).Status != "PASS" || f.State().Records[gate].Status != "closed" || !hasRun(out, "mindspec", "complete", f.Items[0]) || kernel.CheckPassedGate(f.State(), gate) != nil {
+					t.Fatalf("matching pass did not release the gate: %+v", out)
+				}
+				if route == "verify" {
+					receipt, _, err := kernel.Decode[kernel.Receipt](f.State().Records[gate].Metadata, kernel.KeyClose)
+					f.Must(err)
+					if receipt.Retally != "verify" {
+						t.Fatalf("verify did not close the gate: %+v", receipt)
+					}
+				}
+				if status == "UNVERIFIED" && calls != 2 {
+					t.Fatalf("unverified check did not retry: %d", calls)
+				}
+			})
+		}
+	}
+}

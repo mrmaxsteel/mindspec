@@ -535,6 +535,9 @@ func verifyApply(s State) (Changes, error) {
 			}
 		}
 		if len(reproduced) == 0 {
+			if completionHoldsGate(s, t.WorkItem) {
+				continue
+			}
 			if !hasOpenChild(s, gate) && round.Judged != nil && round.Judged.Value == "re-panel" {
 				writes, err := scopedRoundWrites(s, gate, round)
 				if err != nil {
