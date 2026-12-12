@@ -48,7 +48,7 @@ func setupPlanDeferral(t *testing.T, policy, gate string, v2 ...bool) (string, s
 				v.Verdict = panel.VerdictRequestChanges
 				v.ConcreteChangesRequired = []panel.ChangeRequired{{Text: "missing test", Basis: "traced"}, {Text: "second ask", Basis: "traced"}}
 			}
-			if _, err := panel.Submit(panel.SubmitTarget{Dir: dir, Slot: s.Slot, Round: 1}, paneltest.Bytes(t, v), paneltest.Resolve); err != nil {
+			if _, err := panel.Submit(panel.SubmitTarget{Dir: dir, Slot: s.Slot, Round: 1, Token: paneltest.Dispatch(t, dir, s.Slot, "", 0)}, paneltest.Bytes(t, v), paneltest.Resolve); err != nil {
 				t.Fatal(err)
 			}
 		}

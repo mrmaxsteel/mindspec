@@ -55,14 +55,15 @@ func TestS134Brief_ActorRules(t *testing.T) {
 		if findingAt := strings.Index(body, "reproduced finding"); findingAt < 0 || findingAt > rulesAt {
 			t.Fatalf("%s fix brief puts rules before the findings: %s", gate, body)
 		}
-		if gate == f.Items[0]+".review" && !strings.HasSuffix(body, "mindspec complete '"+f.Items[0]+"' --check\n") {
+		if gate == f.Items[0]+".review" && !strings.Contains(body, "mindspec complete '"+f.Items[0]+"' --check\n") {
 			t.Fatalf("fix brief does not end with the check: %s", body)
 		}
 	}
 	briefImpl(t, f, gateHead(t, f, f.Items[0]+".review"))
 	body, err := kernel.Brief(f.State(), f.Items[0]+".impl.a1")
 	f.Must(err)
-	if got, want := briefSection(t, body, "Rules (implementer)"), "\n"+briefRuleRows(t, implementer...); got != want {
+	section, _, _ := strings.Cut(briefSection(t, body, "Rules (implementer)"), "\nSubmit with")
+	if got, want := section, "\n"+briefRuleRows(t, implementer...); got != want {
 		t.Fatalf("implement brief rules:\n%s\nwant:\n%s", got, want)
 	}
 }

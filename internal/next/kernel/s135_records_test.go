@@ -32,7 +32,7 @@ func TestS135ReceiptMatchesRecord(t *testing.T) {
 			}
 			data := paneltest.Bytes(t, v)
 			file := attemptVerdict(t, f, "R1", string(data))
-			_, err := kernel.Submit(f.State(), kernel.SubmitOptions{Step: id, Lease: lease.Token, Artifact: file})
+			_, err := submitActor(t, f, kernel.SubmitOptions{Step: id, Token: lease.SubmissionToken, Artifact: file})
 			f.Must(err)
 			row := actorRecord(t, f, id)
 			receipt := actorReceipt(t, f, id)
@@ -93,7 +93,7 @@ func TestS135VetoIdentity(t *testing.T) {
 					want = digestOf(wantText)
 				}
 				data := paneltest.Bytes(t, v)
-				_, err := panel.Submit(panel.SubmitTarget{Dir: dir, Slot: v.Slot, Round: 1}, data, verifyResolution)
+				_, err := panel.Submit(authorisePanelTest(t, panel.SubmitTarget{Dir: dir, Slot: v.Slot, Round: 1}), data, verifyResolution)
 				f.Must(err)
 				stored, err := os.ReadFile(filepath.Join(dir, v.Slot+"-round-1.json"))
 				f.Must(err)
@@ -188,7 +188,7 @@ func TestS135NormaliseGrowth(t *testing.T) {
 	_, err := panel.ParseVerdictV2(raw)
 	f.Must(err)
 	file := attemptVerdict(t, f, "R1", string(raw))
-	_, err = kernel.Submit(f.State(), kernel.SubmitOptions{Step: id, Lease: lease.Token, Artifact: file})
+	_, err = submitActor(t, f, kernel.SubmitOptions{Step: id, Token: lease.SubmissionToken, Artifact: file})
 	f.Must(err)
 	row, receipt := actorRecord(t, f, id), actorReceipt(t, f, id)
 	stored, err := kernel.ReceiptBytes(row, receipt)
@@ -202,7 +202,7 @@ func TestS135NormaliseGrowth(t *testing.T) {
 		t.Fatal("kernel shortened blocking text")
 	}
 	// An identical retry reads and validates the stored record.
-	_, err = kernel.Submit(f.State(), kernel.SubmitOptions{Step: id, Lease: lease.Token, Artifact: file})
+	_, err = submitActor(t, f, kernel.SubmitOptions{Step: id, Token: lease.SubmissionToken, Artifact: file})
 	f.Must(err)
 }
 
@@ -223,7 +223,7 @@ func TestS135RepairStoredGrowth(t *testing.T) {
 			f.Must(err)
 			file := filepath.Join(f.Root, path)
 			target := panel.SubmitTarget{Dir: filepath.Dir(file), Slot: "R1", Round: 1}
-			_, err = panel.Submit(target, raw, verifyResolution)
+			_, err = panel.Submit(authorisePanelTest(t, target), raw, verifyResolution)
 			f.Must(err)
 			published, err := os.ReadFile(file)
 			f.Must(err)
@@ -233,7 +233,7 @@ func TestS135RepairStoredGrowth(t *testing.T) {
 			if artifact == "changed" || artifact == "stale" {
 				if artifact == "stale" {
 					v.Rationale = "later submission"
-					_, err = panel.Submit(target, paneltest.Bytes(t, v), verifyResolution)
+					_, err = panel.Submit(authorisePanelTest(t, target), paneltest.Bytes(t, v), verifyResolution)
 					f.Must(err)
 				} else {
 					stored = append(stored, ' ')
@@ -256,7 +256,7 @@ func TestS135RepairStoredGrowth(t *testing.T) {
 				incoming := attemptVerdict(t, f, "R1", string(stored))
 				f.Must(os.Rename(incoming, incoming+".incoming"))
 				f.Must(os.Symlink(file, incoming))
-				_, err = kernel.Submit(f.State(), kernel.SubmitOptions{Step: id, Repair: true, Reason: "recover raw close", Artifact: incoming})
+				_, err = submitActor(t, f, kernel.SubmitOptions{Step: id, Repair: true, Reason: "recover raw close", Artifact: incoming})
 				if err == nil || !strings.Contains(err.Error(), "verdict file is larger than") {
 					t.Fatalf("attempt file bypassed incoming limit: %v", err)
 				}
@@ -274,7 +274,7 @@ func TestS135RepairStoredGrowth(t *testing.T) {
 			if artifact == "explicit" {
 				o.Artifact = file
 			}
-			_, err = kernel.Submit(f.State(), o)
+			_, err = submitActor(t, f, o)
 			f.Must(err)
 			row, receipt := actorRecord(t, f, id), actorReceipt(t, f, id)
 			got, err := kernel.ReceiptBytes(row, receipt)
@@ -299,7 +299,7 @@ func TestS135RepairIncomingLimit(t *testing.T) {
 			f.Must(os.WriteFile(file, raw, 0600))
 			state, err := kernel.ReadState(f.Store, f.SpecID, f.SpecDir)
 			f.Must(err)
-			_, err = kernel.Submit(state, kernel.SubmitOptions{Step: id, Lease: lease.Token, Artifact: file})
+			_, err = kernel.Submit(state, kernel.SubmitOptions{Step: id, Token: lease.SubmissionToken, Artifact: file})
 			if err == nil || !strings.Contains(err.Error(), "verdict file is larger than") {
 				t.Fatalf("normal submit accepted oversized input: %v", err)
 			}
@@ -349,7 +349,7 @@ func TestS135RepairStoredNormalise(t *testing.T) {
 				if artifact == "explicit" {
 					opts.Artifact = file
 				}
-				_, err = kernel.Submit(f.State(), opts)
+				_, err = submitActor(t, f, opts)
 				f.Must(err)
 				row, receipt := actorRecord(t, f, id), actorReceipt(t, f, id)
 				stored, err := kernel.ReceiptBytes(row, receipt)
@@ -406,15 +406,7 @@ func TestS135StateOversizeSlotRecovery(t *testing.T) {
 				v = paneltest.Verdict("APPROVE")
 				v.Model, v.ReviewedSHA = "test-model", subject
 				incoming := attemptVerdict(t, f, "R1", string(paneltest.Bytes(t, v)))
-				target := panel.SubmitTarget{Dir: filepath.Dir(file), Slot: "R1", Round: 1}
-				_, err = kernel.Submit(state, kernel.SubmitOptions{Step: id, Lease: lease.Token, Artifact: incoming, BeforeClose: func(fresh kernel.State, receipt kernel.Receipt) error {
-					stored, err := kernel.ReceiptBytes(fresh.Records[id], receipt)
-					if err != nil {
-						return err
-					}
-					_, err = panel.SubmitStored(target, stored, verifyResolution)
-					return err
-				}})
+				_, err = kernel.Submit(state, kernel.SubmitOptions{Step: id, Token: lease.SubmissionToken, Artifact: incoming})
 				f.Must(err)
 				_, err = kernel.ReadState(f.Store, f.SpecID, f.SpecDir)
 				f.Must(err)
@@ -427,14 +419,14 @@ func TestS135StateOversizeSlotRecovery(t *testing.T) {
 }
 
 func TestS135StateGrownResubmitRecovery(t *testing.T) {
-	f, id, lease, subject := slotRecordFixture(t)
+	f, id, _, subject := slotRecordFixture(t)
 	path, err := kernel.SlotVerdictPath(f.State(), id)
 	f.Must(err)
 	file := filepath.Join(f.Root, path)
 	target := panel.SubmitTarget{Dir: filepath.Dir(file), Slot: "R1", Round: 1}
 	v := paneltest.Verdict("REQUEST_CHANGES")
 	v.Model, v.ReviewedSHA, v.Rationale = "test-model", subject, strings.Repeat("/tmp/ ", 70000)
-	_, err = panel.Submit(target, paneltest.Bytes(t, v), verifyResolution)
+	_, err = panel.Submit(authorisePanelTest(t, target), paneltest.Bytes(t, v), verifyResolution)
 	f.Must(err)
 	old, err := os.ReadFile(file)
 	f.Must(err)
@@ -444,7 +436,7 @@ func TestS135StateGrownResubmitRecovery(t *testing.T) {
 	v.Rationale += "changed"
 	raw := paneltest.Bytes(t, v)
 	target.AfterAppend = func() error { return fmt.Errorf("injected append failure") }
-	_, err = panel.Submit(target, raw, verifyResolution)
+	_, err = panel.Submit(authorisePanelTest(t, target), raw, verifyResolution)
 	if err == nil || !strings.Contains(err.Error(), "injected append failure") {
 		t.Fatalf("append seam did not fail: %v", err)
 	}
@@ -452,14 +444,7 @@ func TestS135StateGrownResubmitRecovery(t *testing.T) {
 	f.Must(err)
 	incoming := attemptVerdict(t, f, "R1", string(raw))
 	target.AfterAppend = nil
-	_, err = kernel.Submit(state, kernel.SubmitOptions{Step: id, Lease: lease.Token, Artifact: incoming, BeforeClose: func(fresh kernel.State, receipt kernel.Receipt) error {
-		stored, err := kernel.ReceiptBytes(fresh.Records[id], receipt)
-		if err != nil {
-			return err
-		}
-		_, err = panel.SubmitStored(target, stored, verifyResolution)
-		return err
-	}})
+	_, err = kernel.Submit(state, kernel.SubmitOptions{Step: id, Token: fixtureTokens[f][id], Artifact: incoming})
 	f.Must(err)
 	_, err = kernel.ReadState(f.Store, f.SpecID, f.SpecDir)
 	f.Must(err)

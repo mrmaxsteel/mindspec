@@ -151,9 +151,10 @@ func TestCeremonyNonInflation_HelpFlags(t *testing.T) {
 		// The spec selector is an explicit brief and next-action surface.
 		{name: "mindspec brief", path: []string{"brief"}, want: setOf("--help", "--spec", "--trace")},
 		{name: "mindspec next-action", path: []string{"next-action"}, want: setOf("--apply", "--json", "--help", "--spec", "--trace")},
-		{name: "mindspec lease", path: []string{"lease"}, want: setOf("--renew", "--release", "--take", "--reason", "--help", "--trace")},
-		{name: "mindspec panel submit", path: []string{"panel", "submit"}, want: setOf("--lease", "--file", "--slot", "--round", "--spec", "--help", "--trace")},
-		{name: "mindspec submit", path: []string{"submit"}, want: setOf("--lease", "--record", "--artifact", "--commit", "--answer", "--repair", "--reason", "--help", "--trace")},
+		// Slot-bound submission needs lease input, tool binding and submission token flags.
+		{name: "mindspec lease", path: []string{"lease"}, want: setOf("--lease", "--lease-file", "--tool-binding", "--renew", "--release", "--take", "--reason", "--help", "--trace")},
+		{name: "mindspec panel submit", path: []string{"panel", "submit"}, want: setOf("--token", "--lease", "--file", "--slot", "--round", "--spec", "--help", "--trace")},
+		{name: "mindspec submit", path: []string{"submit"}, want: setOf("--token", "--lease-file", "--lease", "--record", "--artifact", "--commit", "--answer", "--repair", "--reason", "--help", "--trace")},
 		{
 			name: "mindspec validate",
 			path: []string{"validate"},

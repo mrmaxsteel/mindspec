@@ -10,7 +10,7 @@ func submissionIdentity(options SubmitOptions, record string) string {
 		Step, Lease, Record, Commit, Answer, Reason string
 		RecordFile, ArtifactFile                    bool
 		Repair                                      bool
-	}{options.Step, tokenHash(options.Lease), recordDigest([]byte(record)), options.Commit, options.Answer, options.Reason, options.Record != "", options.Artifact != "", options.Repair}
+	}{options.Step, tokenHash(options.Token + options.Lease), recordDigest([]byte(record)), options.Commit, options.Answer, options.Reason, options.Record != "", options.Artifact != "", options.Repair}
 	data, _ := json.Marshal(value)
 	return recordDigest(data)
 }
@@ -51,7 +51,9 @@ func resumeSubmission(s State, options SubmitOptions) (bool, Output, error) {
 		return true, Output{}, actorFailure("pending submission has another target")
 	}
 	record := ""
-	if options.Record != "" {
+	if options.Payload != nil {
+		record = string(options.Payload)
+	} else if options.Record != "" {
 		record, err = readRecordFile(s, r.Key(), options.Record)
 	} else if options.Artifact != "" {
 		t, _, e := r.Tuple()
@@ -75,30 +77,6 @@ func resumeSubmission(s State, options SubmitOptions) (bool, Output, error) {
 			message = "mindspec_closing differs from this submission"
 		}
 		return true, Output{}, actorFailure(message)
-	}
-	if options.Answer == "" && !options.Repair {
-		lease, _, err := CurrentLease(s, *r)
-		if err != nil {
-			return true, Output{}, err
-		}
-		var result Receipt
-		last := pending.Writes[len(pending.Writes)-1]
-		result, _, err = Decode[Receipt](last.Metadata, KeyClose)
-		if err != nil {
-			return true, Output{}, err
-		}
-		pendingRecord := *r
-		if pendingRecord.Status == "closed" && pendingRecord.Metadata[KeyClose] == nil {
-			// The matching continuation proves this close belongs to this submit.
-			pendingRecord.Status = "in_progress"
-		}
-		generation, err := submitGeneration(pendingRecord, lease, options.Lease, Receipt{}, false)
-		if err != nil {
-			return true, Output{}, err
-		}
-		if generation != result.Generation {
-			return true, Output{}, actorFailure("pending submission belongs to another lease generation")
-		}
 	}
 	// Resolve the metadata directory before the phase lock.
 	if s.Store.metadataDir == "" {

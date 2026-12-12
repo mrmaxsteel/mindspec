@@ -152,6 +152,12 @@ func checkoutOK(t *testing.T, args ...string) string {
 	if err != nil {
 		t.Fatalf("checkout %v: %v\n%s", args, err, out)
 	}
+	for _, arg := range args {
+		if arg == "--dispatch" {
+			rememberDispatch(t, out)
+			break
+		}
+	}
 	return out
 }
 func checkoutRefused(t *testing.T, want string, args ...string) string {
@@ -166,7 +172,7 @@ func seedSlotFinal(t *testing.T, f slotFixture, verdict string) {
 	t.Helper()
 	v := paneltest.Verdict(verdict)
 	v.ReviewedSHA = f.p.ReviewedHeadSHA
-	_, err := panel.Submit(panel.SubmitTarget{Dir: f.dir, Panel: "p", Slot: "R1", Round: 1}, paneltest.Bytes(t, v), paneltest.Resolve)
+	_, err := panel.Submit(panel.SubmitTarget{Token: paneltest.Dispatch(t, f.dir, "R1", "", 0), Dir: f.dir, Panel: "p", Slot: "R1", Round: 1}, paneltest.Bytes(t, v), paneltest.Resolve)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -529,7 +535,7 @@ func TestPanelCheckout_HarnessDispatched(t *testing.T) {
 		}
 		checkoutOK(t, "--slot", "R1", "--dispatch")
 		events, err := panel.SlotAttempts(f.dir, 1)
-		if err != nil || len(events["R1"]) != 1 || events["R1"][0].Status != "dispatched" {
+		if err != nil || len(events["R1"]) != 3 || events["R1"][2].Status != "dispatched" || events["R1"][2].Attempt != 2 {
 			t.Fatalf("dispatch after final VOID: %+v %v", events, err)
 		}
 	})

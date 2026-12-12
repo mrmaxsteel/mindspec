@@ -29,7 +29,7 @@ func assertProducerRecovery(t *testing.T, err error, message, recovery string) {
 func TestPanelSubmit_ProducerRecoveryThroughCheckoutError(t *testing.T) {
 	f := newCLIV2(t)
 	_, err := panel.Submit(f.target("R1"), paneltest.Bytes(t, f.verdict()), func(panel.Panel, panel.RosterSlot) (panel.SubmitResolution, error) {
-		return panel.SubmitResolution{Family: "harness", Model: "m", RunnerKind: "harness", Landed: true}, nil
+		return panel.SubmitResolution{Family: "harness", Model: "m", RunnerKind: "harness", RunnerSource: "default", Landed: true}, nil
 	})
 	assertProducerRecovery(t, checkoutError(err, "generic recovery"), "panel round has landed", "mindspec panel create 'p' --round 2")
 }

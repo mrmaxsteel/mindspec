@@ -65,7 +65,7 @@ func judgeSubmit(t *testing.T, f *kerneltest.Fixture, gate string, j kernel.Judg
 	reg, _, err := kernel.Decode[kernel.RegistrationRecord](f.State().Records[gate].Metadata, kernel.KeyRegistration)
 	f.Must(err)
 	artifact := judgeArtifact(t, f, j, reg.Slug)
-	out, err := kernel.Submit(f.State(), kernel.SubmitOptions{Step: id, Lease: lease.Token, Record: artifact})
+	out, err := submitActor(t, f, kernel.SubmitOptions{Step: id, Token: lease.SubmissionToken, Record: artifact})
 	f.Must(err)
 	return out
 }
@@ -105,7 +105,7 @@ func TestS134Judge_CreateSupersedeAndStaleSubmit(t *testing.T) {
 		t.Fatalf("judge attempts: %v subject %+v", s.Steps, sub)
 	}
 	artifact := judgeArtifact(t, f, kernel.Judgement{Value: "carry-over", OldSubject: old, NewSubject: newest, Reason: "same result"})
-	_, err = kernel.Submit(f.State(), kernel.SubmitOptions{Step: id, Lease: lease.Token, Record: artifact})
+	_, err = submitActor(t, f, kernel.SubmitOptions{Step: id, Token: lease.SubmissionToken, Record: artifact})
 	if err == nil {
 		t.Fatal("stale judge submit succeeded")
 	}
@@ -228,7 +228,7 @@ func TestS134Judge_RePanelValidationAndScope(t *testing.T) {
 				f.Must(f.Store.WriteReceipt(gate, kernel.Receipt{Kind: "passed"}))
 			}
 			before := kerneltest.Snapshot(t, f)
-			_, err := kernel.Submit(f.State(), kernel.SubmitOptions{Step: id, Lease: lease.Token, Record: artifact})
+			_, err := submitActor(t, f, kernel.SubmitOptions{Step: id, Token: lease.SubmissionToken, Record: artifact})
 			assertSubmitRefusal(t, err, "", "mindspec next-action")
 			if err == nil || actorRecord(t, f, id).Status != "in_progress" {
 				t.Fatalf("invalid judgement accepted: %v", err)
@@ -451,7 +451,7 @@ func TestS134Judge_SubmitPreservesForeignRecords(t *testing.T) {
 	refsBefore := reducerGit(t, f, "for-each-ref")
 	statusBefore := reducerGit(t, f, "status", "--porcelain")
 	foreignBefore := kerneltest.Snapshot(t, f)
-	_, err := kernel.Submit(before, kernel.SubmitOptions{Step: gate + ".judge.a1", Lease: lease.Token, Record: artifact})
+	_, err := kernel.Submit(before, kernel.SubmitOptions{Step: gate + ".judge.a1", Token: lease.SubmissionToken, Record: artifact})
 	f.Must(err)
 	after := f.State()
 	if !reflect.DeepEqual(before.Refs, after.Refs) || refsBefore != reducerGit(t, f, "for-each-ref") || statusBefore != reducerGit(t, f, "status", "--porcelain") {
@@ -531,7 +531,7 @@ func TestS134Judge_ResumeReceiptedSubmit(t *testing.T) {
 			}
 			artifact := judgeArtifact(t, f, j)
 			restore := kernel.ReplaceRulesForTest(kernel.NewRegistry())
-			_, err := kernel.Submit(f.State(), kernel.SubmitOptions{Step: id, Lease: lease.Token, Record: artifact})
+			_, err := submitActor(t, f, kernel.SubmitOptions{Step: id, Token: lease.SubmissionToken, Record: artifact})
 			restore()
 			f.Must(err)
 			if actorRecord(t, f, id).Status != "closed" {
@@ -588,7 +588,7 @@ func TestS134Judge_HighestGateAndSeparateAttempts(t *testing.T) {
 	}
 	lease := leaseActor(t, f, id, kernel.LeaseDeps{})
 	artifact := judgeArtifact(t, f, kernel.Judgement{Value: "re-panel", OldSubject: newest, NewSubject: latest, SlotCount: 3, Paths: []string{".mindspec/config.yaml"}})
-	_, err = kernel.Submit(f.State(), kernel.SubmitOptions{Step: id, Lease: lease.Token, Record: artifact})
+	_, err = submitActor(t, f, kernel.SubmitOptions{Step: id, Token: lease.SubmissionToken, Record: artifact})
 	if err == nil {
 		t.Fatal("successor passing-round ceiling ignored")
 	}
@@ -607,7 +607,7 @@ func TestS134Judge_SecondRePanel(t *testing.T) {
 	id := gate + ".judge.a2"
 	lease := leaseActor(t, f, id, kernel.LeaseDeps{})
 	artifact := judgeArtifact(t, f, kernel.Judgement{Value: "re-panel", OldSubject: newest, NewSubject: latest, SlotCount: 2, Paths: []string{".mindspec/config.yaml"}})
-	if _, err := kernel.Submit(f.State(), kernel.SubmitOptions{Step: id, Lease: lease.Token, Record: artifact}); err != nil {
+	if _, err := submitActor(t, f, kernel.SubmitOptions{Step: id, Token: lease.SubmissionToken, Record: artifact}); err != nil {
 		t.Fatalf("second re-panel refused: %v", err)
 	}
 	reduce(t, f, true)
@@ -629,7 +629,7 @@ func TestS134Judge_ResumeReceiptBeforeNewCommit(t *testing.T) {
 	lease := leaseActor(t, f, id, kernel.LeaseDeps{})
 	artifact := judgeArtifact(t, f, kernel.Judgement{Value: "carry-over", OldSubject: old, NewSubject: newest, Reason: "review result"})
 	restore := kernel.ReplaceRulesForTest(kernel.NewRegistry())
-	_, err := kernel.Submit(f.State(), kernel.SubmitOptions{Step: id, Lease: lease.Token, Record: artifact})
+	_, err := submitActor(t, f, kernel.SubmitOptions{Step: id, Token: lease.SubmissionToken, Record: artifact})
 	restore()
 	f.Must(err)
 	later := judgeCommit(t, f, "later.go", "package app\n")
@@ -739,7 +739,7 @@ func TestS134Judge_RePanelCrashRecovery(t *testing.T) {
 		}
 		return nil
 	}
-	_, err := kernel.Submit(f.State(), kernel.SubmitOptions{Step: id, Lease: lease.Token, Record: artifact})
+	_, err := submitActor(t, f, kernel.SubmitOptions{Step: id, Token: lease.SubmissionToken, Record: artifact})
 	if !errors.Is(err, crash) {
 		t.Fatalf("crash point not reached: %v", err)
 	}
@@ -822,7 +822,7 @@ func TestS134Judge_OutsidePanelLocation(t *testing.T) {
 	judgeCommit(t, f, "other.json", string(data))
 	f.Root = mainRoot
 	before := kerneltest.Snapshot(t, f)
-	_, err = kernel.Submit(f.State(), kernel.SubmitOptions{Step: id, Lease: lease.Token, Record: filepath.Join(wt, "other.json")})
+	_, err = submitActor(t, f, kernel.SubmitOptions{Step: id, Token: lease.SubmissionToken, Record: filepath.Join(wt, "other.json")})
 	if err == nil || !strings.Contains(err.Error(), "outside every worktree") {
 		t.Fatalf("location refusal: %v", err)
 	}
@@ -854,13 +854,13 @@ func TestS134Judge_PassingRoundCeiling(t *testing.T) {
 			id := gate + ".judge.a1"
 			lease := leaseActor(t, f, id, kernel.LeaseDeps{})
 			artifact := judgeArtifact(t, f, kernel.Judgement{Value: "re-panel", OldSubject: old, NewSubject: newest, SlotCount: 4, Paths: []string{"app.go"}}, reg.Slug)
-			_, err = kernel.Submit(f.State(), kernel.SubmitOptions{Step: id, Lease: lease.Token, Record: artifact})
+			_, err = submitActor(t, f, kernel.SubmitOptions{Step: id, Token: lease.SubmissionToken, Record: artifact})
 			if err == nil || !strings.Contains(err.Error(), "re-panel slot_count 4 is outside 2..3") || strings.Contains(err.Error(), "subject") {
 				t.Fatalf("passing-round ceiling refusal does not name slot_count: %v", err)
 			}
 			// The gate's frozen roster also allows valid scope without a snapshot.
 			artifact = judgeArtifact(t, f, kernel.Judgement{Value: "re-panel", OldSubject: old, NewSubject: newest, SlotCount: 3, Paths: []string{".mindspec/config.yaml"}}, reg.Slug)
-			_, err = kernel.Submit(f.State(), kernel.SubmitOptions{Step: id, Lease: lease.Token, Record: artifact})
+			_, err = submitActor(t, f, kernel.SubmitOptions{Step: id, Token: lease.SubmissionToken, Record: artifact})
 			f.Must(err)
 		})
 	}
@@ -885,7 +885,7 @@ func TestS134Judge_LegacyPanelDirectory(t *testing.T) {
 	reducerGit(t, f, "add", "--", filepath.Join("review", "panel", "panel.json"), filepath.Join("review", "panel", "dispositions.jsonl"))
 	path := filepath.Join(t.TempDir(), "judgement.json")
 	f.Must(os.WriteFile(path, data, 0600))
-	_, err = kernel.Submit(f.State(), kernel.SubmitOptions{Step: id, Lease: lease.Token, Record: path})
+	_, err = submitActor(t, f, kernel.SubmitOptions{Step: id, Token: lease.SubmissionToken, Record: path})
 	f.Must(err)
 	accepted, err := kernel.AcceptedSubject(f.State(), gate)
 	f.Must(err)
@@ -904,7 +904,7 @@ func TestS134Judge_PreviouslyJudgedSubject(t *testing.T) {
 	id := gate + ".judge.a2"
 	lease := leaseActor(t, f, id, kernel.LeaseDeps{})
 	artifact := judgeArtifact(t, f, kernel.Judgement{Value: "carry-over", OldSubject: first, NewSubject: second, Reason: "checked second subject"})
-	_, err := kernel.Submit(f.State(), kernel.SubmitOptions{Step: id, Lease: lease.Token, Record: artifact})
+	_, err := submitActor(t, f, kernel.SubmitOptions{Step: id, Token: lease.SubmissionToken, Record: artifact})
 	f.Must(err)
 	// A branch can return to a commit whose judgement is already durable.
 	reducerGit(t, f, "update-ref", "refs/heads/bead/"+f.Items[0], first)

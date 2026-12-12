@@ -11,6 +11,7 @@ import (
 	"github.com/mrmaxsteel/mindspec/internal/bead"
 	"github.com/mrmaxsteel/mindspec/internal/idvalidate"
 	"github.com/mrmaxsteel/mindspec/internal/next/kernel/kernelid"
+	"github.com/mrmaxsteel/mindspec/internal/panel"
 	"github.com/mrmaxsteel/mindspec/internal/phase"
 	"github.com/mrmaxsteel/mindspec/internal/termsafe"
 )
@@ -75,6 +76,10 @@ type Store struct {
 	keyed       map[string]*Record
 	stage       *writeStage
 	metadataDir string
+	submitCheck func() error
+	submitStore func() error
+	submitKeys  []string
+	submitView  *panel.PreparedSubmission
 }
 
 func NewStore(root, epic string, run Runner) *Store {

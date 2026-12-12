@@ -230,14 +230,16 @@ func TestPanelSubmit_OversizeInputParity(t *testing.T) {
 				rootCmd.SetIn(strings.NewReader(string(data)))
 				t.Cleanup(func() { rootCmd.SetIn(nil) })
 			}
-			_, err := runPanelVerbCmd(f.args(file)...)
-			if err == nil || !strings.Contains(err.Error(), "/: file exceeds 1 MiB") || !strings.Contains(err.Error(), "recovery:") {
+			// No credential is needed to reach the payload size check.
+			_, err := runPanelVerbCmd("submit", "p", "--slot", "R1", "--round", "1", "--file", file)
+			want := "/: file exceeds 1 MiB"
+			if err == nil || !strings.Contains(err.Error(), want) || !strings.Contains(err.Error(), "recovery:") {
 				t.Fatalf("oversize input needs validator pointer and recovery: %v", err)
 			}
 			messages = append(messages, err.Error())
 		})
 	}
-	if len(messages) == 2 && messages[0] != messages[1] {
+	if len(messages) != 2 || messages[0] != messages[1] {
 		t.Fatalf("file and stdin messages differ: %q", messages)
 	}
 }

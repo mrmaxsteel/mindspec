@@ -172,7 +172,7 @@ func TestGate_SubjectTreeStaleness(t *testing.T) {
 					if err != nil {
 						t.Fatal(err)
 					}
-					if _, err := Submit(SubmitTarget{Dir: dir, Slot: v.Slot, Round: 1}, raw, gateV2Resolve); err != nil {
+					if _, err := Submit(authoriseSubmitTarget(t, SubmitTarget{Dir: dir, Slot: v.Slot, Round: 1}, false), raw, gateV2Resolve); err != nil {
 						t.Fatal(err)
 					}
 				}

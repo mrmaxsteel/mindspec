@@ -58,11 +58,17 @@ func kernelCommandState(spec, target string) (kernel.State, error) {
 	if err != nil {
 		return kernel.State{}, err
 	}
-	store := kernel.NewStore(root, "", kernelStoreRunner)
 	cwd, err := os.Getwd()
 	if err != nil {
 		return kernel.State{}, err
 	}
+	return kernelCommandStateAt(root, cwd, spec, target)
+}
+
+// kernelCommandStateAt keeps a host-bound server independent of its working directory.
+func kernelCommandStateAt(root, cwd, spec, target string) (kernel.State, error) {
+	store := kernel.NewStore(root, "", kernelStoreRunner)
+	var err error
 	spec, err = kernel.ResolveScope(store, cwd, spec, target)
 	if err != nil {
 		return kernel.State{}, err

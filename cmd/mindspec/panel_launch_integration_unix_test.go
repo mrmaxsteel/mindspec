@@ -56,7 +56,7 @@ func newLaunchFixture(t *testing.T) launchFixture {
 	l.runner(t, "", 0)
 	other := v
 	other.Slot = "R2"
-	if _, err := panel.Submit(panel.SubmitTarget{Dir: f.dir, Panel: "run", Slot: "R2", Round: 1}, paneltest.Bytes(t, other), paneltest.Resolve); err != nil {
+	if _, err := panel.Submit(panel.SubmitTarget{Token: paneltest.Dispatch(t, f.dir, "R2", "", 0), Dir: f.dir, Panel: "run", Slot: "R2", Round: 1}, paneltest.Bytes(t, other), paneltest.Resolve); err != nil {
 		t.Fatal(err)
 	}
 	return l
@@ -409,18 +409,25 @@ func TestPanelLaunch_IdenticalResubmit(t *testing.T) {
 		slotWrite(t, filepath.Join(f.root, ".mindspec/config.local.yaml"), "panel: {runners: [{family: a, kind: harness}]}\n")
 		config.ResetCache()
 		for k := 1; k <= 2; k++ {
-			if out, e := runPanelCmd("checkout", "run", "--slot", "R1", "--dispatch"); e != nil {
-				t.Fatalf("dispatch %v %s", e, out)
+			out, e := runPanelCmd("checkout", "run", "--slot", "R1", "--dispatch")
+			if e != nil {
+				t.Fatalf("dispatch %v", e)
 			}
+			lines := strings.Split(strings.TrimSpace(out), "\n")
+			if len(lines) != 2 {
+				t.Fatal("dispatch did not print token")
+			}
+			token := lines[1]
 			file := filepath.Join(f.layout(t).AttemptDir(k), "verdict.json")
 			slotWrite(t, file, string(paneltest.Bytes(t, f.v)))
-			if out, e := runPanelVerbCmd("submit", "--file", file); e != nil {
+			if out, e := s135RunInput(t, panelSubmitCmd, token+"\n", "--token", "-", "--file", file); e != nil {
 				t.Fatalf("submit %v %s", e, out)
 			}
 			f.status(t, "draft")
 		}
-		if f.latest(t).Seq != 1 || f.events(t)[3].Seq != 1 {
-			t.Fatal("harness draft rerun did not close the new attempt")
+		events := f.events(t)
+		if f.latest(t).Seq != 2 || f.latest(t).Attempt != 2 || len(events) != 3 || events[1].Status != "launch_failed" || events[2].Status != "dispatched" {
+			t.Fatal("harness draft rerun did not bind the new current attempt")
 		}
 	})
 	for _, kind := range []string{"draft", "void"} {
@@ -440,7 +447,7 @@ func TestPanelLaunch_IdenticalResubmit(t *testing.T) {
 				}
 				f.status(t, "no_result")
 			}
-			if f.latest(t).Seq != 1 || f.events(t)[3].Seq != 0 || f.events(t)[3].Attempt != 2 || f.events(t)[3].Status != "no_result" {
+			if f.latest(t).Seq != 2 || f.events(t)[3].Seq != 0 || f.events(t)[3].Attempt != 2 || f.events(t)[3].Status != "no_result" {
 				t.Fatal("identical unusable result did not end the new attempt with no result")
 			}
 		})
@@ -525,9 +532,10 @@ func TestPanelDispatch_IdenticalFinalReplacement(t *testing.T) {
 	f := newLaunchFixture(t)
 	f.configure(t, "stdout", "", "")
 	raw := paneltest.Bytes(t, f.v)
+	token := paneltest.Dispatch(t, f.dir, "R1", "", 0)
 	submit := func() {
 		t.Helper()
-		if _, e := panel.Submit(panel.SubmitTarget{Dir: f.dir, Panel: "run", Slot: "R1", Round: 1}, raw, paneltest.Resolve); e != nil {
+		if _, e := panel.Submit(panel.SubmitTarget{Token: token, Dir: f.dir, Panel: "run", Slot: "R1", Round: 1}, raw, paneltest.Resolve); e != nil {
 			t.Fatal(e)
 		}
 	}
@@ -540,10 +548,15 @@ func TestPanelDispatch_IdenticalFinalReplacement(t *testing.T) {
 			_ = flag.Value.Set(flag.DefValue)
 			flag.Changed = false
 		}
-		_, e := runPanelCmd("checkout", "run", "--slot", "R1", "--dispatch", "--replace")
+		out, e := runPanelCmd("checkout", "run", "--slot", "R1", "--dispatch", "--replace")
 		if e != nil {
 			t.Fatal(e)
 		}
+		lines := strings.Split(strings.TrimSpace(out), "\n")
+		if len(lines) != 2 {
+			t.Fatal("dispatch did not print token")
+		}
+		token = lines[1]
 		if i == 0 {
 			f.status(t, "running")
 		} else {
@@ -551,7 +564,8 @@ func TestPanelDispatch_IdenticalFinalReplacement(t *testing.T) {
 			f.status(t, "final")
 		}
 	}
-	if f.latest(t).Seq != 1 || f.events(t)[3].Seq != 1 {
+	events := f.events(t)
+	if f.latest(t).Seq != 2 || events[len(events)-1].Seq != 2 || events[len(events)-1].Attempt != 3 {
 		t.Fatalf("events=%+v", f.events(t))
 	}
 }
@@ -596,14 +610,18 @@ func TestPanelLaunch_QuotaHandoffE2E(t *testing.T) {
 	if e != nil || slots[0].Kind != "harness" || !slots[0].HandoffPending || panel.VerifyExitCode(slots) != 1 {
 		t.Fatalf("handoff %+v %v", slots, e)
 	}
-	_, e = runPanelCmd("checkout", "run", "--slot", "R1", "--dispatch")
+	dispatch, e := runPanelCmd("checkout", "run", "--slot", "R1", "--dispatch")
 	if e != nil {
 		t.Fatal(e)
+	}
+	lines := strings.Split(strings.TrimSpace(dispatch), "\n")
+	if len(lines) != 2 {
+		t.Fatal("dispatch did not print token")
 	}
 	f.v.Model = "b"
 	path := filepath.Join(f.layout(t).AttemptDir(2), "verdict.json")
 	slotWrite(t, path, string(paneltest.Bytes(t, f.v)))
-	if out, e := runPanelVerbCmd("submit", "--file", path); e != nil {
+	if out, e := s135RunInput(t, panelSubmitCmd, lines[1]+"\n", "--token", "-", "--file", path); e != nil {
 		t.Fatalf("submit %v %s", e, out)
 	}
 	f.status(t, "final")
@@ -650,7 +668,7 @@ func TestPanelLaunch_AdapterE2E(t *testing.T) {
 	}
 	other := f.v
 	other.Slot = "R2"
-	if _, err := panel.Submit(panel.SubmitTarget{Dir: f.dir, Panel: "adapter", Slot: "R2", Round: 1}, paneltest.Bytes(t, other), paneltest.Resolve); err != nil {
+	if _, err := panel.Submit(panel.SubmitTarget{Token: paneltest.Dispatch(t, f.dir, "R2", "", 0), Dir: f.dir, Panel: "adapter", Slot: "R2", Round: 1}, paneltest.Bytes(t, other), paneltest.Resolve); err != nil {
 		t.Fatal(err)
 	}
 	f.runner(t, `test "$(cat tree/README.md)" = hello

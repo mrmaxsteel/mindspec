@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 
 	"github.com/mrmaxsteel/mindspec/internal/config"
+	"github.com/mrmaxsteel/mindspec/internal/next/kernel"
 	"github.com/mrmaxsteel/mindspec/internal/panel"
 	"github.com/spf13/cobra"
 )
@@ -38,6 +39,32 @@ func init() {
 type commandToolBackend struct{ root string }
 
 func (b commandToolBackend) SubmitSlot(t panel.ToolTarget, token string, payload json.RawMessage) (any, error) {
+	reg := panel.Registration{Dir: t.Dir}
+	registration, err := os.ReadFile(filepath.Join(t.Dir, panel.FileName))
+	if err != nil {
+		return nil, err
+	}
+	if err := json.Unmarshal(registration, &reg.Panel); err != nil {
+		return nil, err
+	}
+	if reg.Panel.KernelGate != "" {
+		state, err := panelKernelStateFn(b.root, reg.Panel.Spec)
+		if err != nil {
+			return nil, err
+		}
+		if state == nil {
+			return nil, checkoutFailure("slot has no kernel state", "run mindspec next-action")
+		}
+		step, err := kernelSlotStep(*state, reg.Panel, t.Slot)
+		if err != nil {
+			return nil, err
+		}
+		if _, err := kernel.Submit(*state, kernel.SubmitOptions{Step: step, Token: token, Payload: payload, Target: &t}); err != nil {
+			return nil, err
+		}
+		latest, err := panel.LatestSubmissions(reg.Dir, t.Round)
+		return latest[t.Slot], err
+	}
 	backend := panel.SlotToolBackend{Resolve: func(p panel.Panel, slot panel.RosterSlot) (panel.SubmitResolution, error) {
 		cfg, err := config.Load(b.root)
 		if err != nil {
@@ -52,5 +79,24 @@ func (b commandToolBackend) SubmitSlot(t panel.ToolTarget, token string, payload
 	return backend.SubmitSlot(t, token, payload)
 }
 func (b commandToolBackend) SubmitStep(t panel.ToolTarget, token string, payload json.RawMessage) (any, error) {
-	return (panel.SlotToolBackend{}).SubmitStep(t, token, payload)
+	read := func() (kernel.State, error) { return kernelCommandState("", t.Step) }
+	if b.root != "" {
+		read = func() (kernel.State, error) { return kernelCommandStateAt(b.root, b.root, "", t.Step) }
+	}
+	state, err := read()
+	if err != nil {
+		return nil, err
+	}
+	if _, err := kernel.StepToolSubmit(state, t, token, payload); err != nil {
+		return nil, err
+	}
+	record, err := state.Store.Lookup(t.Step)
+	if err != nil {
+		return nil, err
+	}
+	if record == nil {
+		return nil, checkoutFailure("step is absent", "run mindspec next-action")
+	}
+	receipt, _, err := kernel.Decode[kernel.Receipt](record.Metadata, kernel.KeyClose)
+	return receipt, err
 }

@@ -40,7 +40,7 @@ func recoveryMovedHead(t *testing.T) (*kerneltest.Fixture, string, string, kerne
 		t.Fatalf("setup: %+v", old)
 	}
 	r2 := gate + ".r1.R2"
-	lease, err := kernel.Lease(f.State(), kernel.LeaseOptions{Step: r2}, kernel.LeaseDeps{})
+	lease, err := testLease(t, f, kernel.LeaseOptions{Step: r2}, kernel.LeaseDeps{})
 	f.Must(err)
 	artifact := recoveryVerdict(t, f, "R2", 1, old.Subject, "verdict-1-R2.json")
 	head := beadCommit(t, f, "bead/"+f.Items[0])
@@ -103,7 +103,7 @@ func TestS134Halt_OpenBlockersKeepRecordsOpen(t *testing.T) {
 				r.Dependencies = append(r.Dependencies, dep)
 				f.Fake.Records[r.ID] = r
 			}
-			out, err := kernel.Submit(f.State(), kernel.SubmitOptions{Step: d, Answer: "halt"})
+			out, err := submitActor(t, f, kernel.SubmitOptions{Step: d, Answer: "halt"})
 			f.Must(err)
 			if kernel.OutputExitCode(out) != 4 {
 				t.Fatalf("halt exit: %+v", out)
@@ -130,7 +130,7 @@ func TestS134Halt_OpenBlockersKeepRecordsOpen(t *testing.T) {
 				t.Fatal("halt closed foreign blocker")
 			}
 			before := kerneltest.Snapshot(t, f)
-			out, err = kernel.Submit(f.State(), kernel.SubmitOptions{Step: d, Answer: "halt"})
+			out, err = submitActor(t, f, kernel.SubmitOptions{Step: d, Answer: "halt"})
 			f.Must(err)
 			if kernel.OutputExitCode(out) != 4 || before != kerneltest.Snapshot(t, f) {
 				t.Fatal("halt retry wrote or lost halt exit")

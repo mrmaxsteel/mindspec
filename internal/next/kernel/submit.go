@@ -1,6 +1,7 @@
 package kernel
 
 import (
+	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
@@ -16,14 +17,18 @@ import (
 )
 
 type SubmitOptions struct {
-	Step     string
-	Lease    string
-	Artifact string
-	Record   string
-	Commit   string
-	Answer   string
-	Repair   bool
-	Reason   string
+	existingResult bool
+	Token          string
+	Payload        []byte
+	Target         *panel.ToolTarget
+	Step           string
+	Lease          string
+	Artifact       string
+	Record         string
+	Commit         string
+	Answer         string
+	Repair         bool
+	Reason         string
 	// BeforeClose publishes validated evidence before the receipt and final
 	// reduction. In its state, the step record holds the stored
 	// mindspec_record; ReceiptBytes gives its bytes.
@@ -58,6 +63,16 @@ func init() {
 }
 
 func Submit(state State, options SubmitOptions) (Output, error) {
+	for retry := 0; retry < 16; retry++ {
+		out, err := submitOnce(state, options)
+		if !errors.Is(err, panel.ErrSubmissionChanged) {
+			return out, err
+		}
+	}
+	return Output{}, termsafe.NewFailure("panel changed during submission", "submit the same result again")
+}
+
+func submitOnce(state State, options SubmitOptions) (Output, error) {
 	if !state.Enrolled {
 		return Output{}, ErrPreKernel
 	}
@@ -71,13 +86,30 @@ func Submit(state State, options SubmitOptions) (Output, error) {
 		output, err := Answer(state, options.Step, options.Answer)
 		return output, pathFailure(err, "", "mindspec next-action")
 	}
+	if state.Store == nil {
+		return Output{}, actorFailure("operation needs a store")
+	}
+	fresh, err := refreshActorState(state)
+	if err != nil {
+		return Output{}, pathFailure(err, "", "mindspec next-action")
+	}
+	state = fresh
+	prepared, undo, err := prepareSubmission(state, options)
+	if err != nil {
+		return Output{}, pathFailure(err, "", "correct the record, then submit it again")
+	}
+	defer undo()
+	options = prepared
 	if resumed, out, err := resumeSubmission(state, options); resumed || err != nil {
 		return out, pathFailure(err, "", "mindspec next-action")
 	}
 	var output Output
-	err := withActorLock(state, func(s State) error {
+	err = withActorLock(state, func(s State) error {
 		var record string
-		if options.Record != "" {
+		if options.Payload != nil {
+			record = string(options.Payload)
+		}
+		if options.Record != "" && options.Payload == nil {
 			recordStep := options.Step
 			if r, _, err := actorRecord(s, recordStep, false); err == nil {
 				recordStep = r.Key()
@@ -89,6 +121,9 @@ func Submit(state State, options SubmitOptions) (Output, error) {
 			}
 		}
 		if err := refuseHalt(s); err != nil {
+			return err
+		}
+		if err := stageSlotRegistration(s, options.Step); err != nil {
 			return err
 		}
 		if _, err := passExcept(Rules(), s, true, options.Step); err != nil {
@@ -121,7 +156,9 @@ func Submit(state State, options SubmitOptions) (Output, error) {
 			generation := lease.Generation
 			slot := tuple.Kind == "review-slot"
 			stored := recordKind(tuple.Kind) || slot
-			if slot && options.Artifact != "" {
+			if slot && options.Payload != nil {
+				record = string(options.Payload)
+			} else if slot && options.Artifact != "" {
 				read := slotRecord
 				if options.Repair {
 					read = slotRepairRecord
@@ -176,7 +213,7 @@ func Submit(state State, options SubmitOptions) (Output, error) {
 					}
 				}
 			} else {
-				generation, err = submitGeneration(r, lease, options.Lease, old, valid)
+				generation = lease.Generation
 				if err != nil {
 					return err
 				}
@@ -211,6 +248,15 @@ func Submit(state State, options SubmitOptions) (Output, error) {
 					}
 				}
 			}
+			if !slot {
+				raw := []byte(record)
+				if !stored {
+					raw, _ = json.Marshal(map[string]string{"step": r.Key(), "commit": options.Commit})
+				}
+				if err := panel.HygienePredicate(raw); err != nil {
+					return err
+				}
+			}
 			var receipt Receipt
 			if stored {
 				receipt = Receipt{Kind: "passed", RecordSHA256: recordDigest([]byte(record))}
@@ -240,7 +286,7 @@ func Submit(state State, options SubmitOptions) (Output, error) {
 					return nil
 				}
 			} else {
-				if !options.Repair && generation == lease.Generation && !lease.Expires.After(s.At) {
+				if !options.Repair && generation == lease.Generation && !options.existingResult && !lease.Expires.After(s.At) {
 					return actorFailure("lease has expired")
 				}
 				if stored {

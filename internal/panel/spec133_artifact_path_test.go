@@ -101,8 +101,7 @@ func TestS133ArtifactPath_RoundTreeAndDischarges(t *testing.T) {
 	}
 	v = paneltest.Verdict(panel.VerdictApprove)
 	v.Slot = "R2"
-	target := f.Target()
-	target.Slot = "R2"
+	target := f.TargetFor("R2")
 	if _, err := panel.Submit(target, paneltest.Bytes(t, v), paneltest.Resolve); err != nil {
 		t.Fatal(err)
 	}
@@ -207,8 +206,10 @@ func TestS133ArtifactPath_NoFieldKeepsDecision(t *testing.T) {
 			for _, slot := range []string{"R1", "R2"} {
 				v := paneltest.Verdict(verdict)
 				v.Slot = slot
-				target := f.Target()
-				target.Slot = slot
+				target := f.TargetFor(slot)
+				if verdict == panel.VerdictRequestChanges {
+					target.Token = paneltest.Dispatch(t, f.Dir, slot, "", 0)
+				}
 				if _, err := panel.Submit(target, paneltest.Bytes(t, v), paneltest.Resolve); err != nil {
 					t.Fatal(err)
 				}

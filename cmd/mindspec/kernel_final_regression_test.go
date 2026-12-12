@@ -281,7 +281,7 @@ func TestS134Final_CheckAndPrintedSubmit(t *testing.T) {
 		argv := append([]string{}, action.Submit[1:]...)
 		for i, arg := range argv {
 			switch arg {
-			case "<token>":
+			case "<token>", "-":
 				argv[i] = token
 			case "<commit>":
 				argv[i] = head

@@ -56,8 +56,7 @@ func promptShellQuote(s string) string { return "'" + strings.ReplaceAll(s, "'",
 // RenderSlotPrompt renders without writes or process calls.
 func RenderSlotPrompt(in PromptInput) string {
 	var b strings.Builder
-	// Keep stored printable text unchanged. Escape any added control bytes.
-	b.WriteString(escapeBriefText(in.Brief))
+	b.WriteString(escapeBriefText(slotModeBrief(in.Brief, in.Kind)))
 	b.WriteString("\n\n## Slot\n\n")
 	fmt.Fprintf(&b, "Slot: %s\nFamily: %s\nModel (the verdict model value): %s\nLens: %s\nFocus: %s\n",
 		termsafe.Escape(in.Slot), termsafe.Escape(in.Family), termsafe.Escape(in.Model), termsafe.Escape(in.Lens), termsafe.Escape(in.Focus))
@@ -74,12 +73,8 @@ func RenderSlotPrompt(in PromptInput) string {
 			b.WriteString("Cannot render the submission command: the verdict path contains a non-printable character or invalid UTF-8.\n")
 		} else {
 			b.WriteString("Submit the verdict JSON through this command:\n")
-			if in.LeaseStep != "" {
-				b.WriteString("mindspec panel submit --file " + promptShellQuote(verdictPath) + " --lease <token>\n")
-				b.WriteString("Replace <token> with the token that mindspec lease " + promptShellQuote(termsafe.Escape(in.LeaseStep)) + " printed.\n")
-			} else {
-				b.WriteString("mindspec panel submit --file " + promptShellQuote(verdictPath) + "\n")
-			}
+			b.WriteString("mindspec panel submit --file " + promptShellQuote(verdictPath) + " --token -\n")
+			b.WriteString("Send the submission token from panel checkout --dispatch on stdin. Or call the " + SubmitTool + " tool with token, target and payload.\n")
 		}
 	} else if in.Checkout != "" && in.Prompt != "" {
 		b.WriteString("Make the slot attempt through this command:\n" + termsafe.Escape(in.Checkout) + "\n")
@@ -102,6 +97,26 @@ func RenderSlotPrompt(in PromptInput) string {
 	}
 	b.WriteString("\nWrite scratch only in the slot directory. Use absolute paths within it.\n")
 	return b.String()
+}
+
+// slotModeBrief changes only managed guidance. Quoted source stays unchanged.
+func slotModeBrief(brief, kind string) string {
+	if kind != "process" {
+		return brief
+	}
+	for _, region := range []string{"conduct", "verdict-contract"} {
+		open, close := "<!-- mindspec:"+region+" -->", "<!-- /mindspec:"+region+" -->"
+		before, rest, found := strings.Cut(brief, open)
+		body, after, closed := strings.Cut(rest, close)
+		if !found || !closed {
+			continue
+		}
+		for _, line := range []string{"Use mindspec panel submit with --token - or the slot submit tool.", "Use mindspec panel submit with --token - or the slot submit tool, as the slot prompt directs."} {
+			body = strings.ReplaceAll(body, line, "Call the "+SubmitTool+" tool with the verdict JSON in payload.")
+		}
+		brief = before + open + body + close + after
+	}
+	return brief
 }
 
 // PriorRoundItems selects N-1 before reading any submission or verdict. A file

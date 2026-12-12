@@ -42,7 +42,7 @@ func lensCLIFixture(t *testing.T, bin string) *lensCLI {
 }
 func (c *lensCLI) run(args ...string) (string, error) {
 	c.t.Helper()
-	raw, err := c.f.BinaryCommand(c.bin, args...)
+	raw, err := tokenBinaryIn(c.t, c.f, c.f.Root, c.bin, args...)
 	data, e := os.ReadFile(c.store)
 	c.f.Must(e)
 	c.f.Must(json.Unmarshal(data, &c.f.Fake.Records))
@@ -61,10 +61,10 @@ func (c *lensCLI) lease(id string, extra ...string) string {
 	c.t.Helper()
 	raw := c.ok(append([]string{"lease", id}, extra...)...)
 	fields := strings.Fields(raw)
-	if len(fields) != 3 || fields[0] != "generation" {
+	if len(fields) != 4 || fields[0] != "generation" {
 		c.t.Fatal("invalid lease response", raw)
 	}
-	return fields[2]
+	return fields[3]
 }
 func (c *lensCLI) record(id, text string) kernel.LensRecord {
 	c.t.Helper()
@@ -371,7 +371,7 @@ func TestS134PanelCreate_LensRepairAndRetry(t *testing.T) {
 			if stored {
 				file := lensRecordFile(t, f, record)
 				kerneltest.FailCloseOnce(f, id, errors.New("crash before receipt"))
-				_, err = kernel.Submit(f.State(), kernel.SubmitOptions{Step: id, Lease: lease.Token, Record: file})
+				_, err = kernel.Submit(f.State(), kernel.SubmitOptions{Step: id, Token: lease.SubmissionToken, Record: file})
 				if err == nil {
 					t.Fatal("fault did not fire")
 				}
@@ -379,7 +379,7 @@ func TestS134PanelCreate_LensRepairAndRetry(t *testing.T) {
 			f.Must(f.Store.SetStatusIf(id, "in_progress", "closed"))
 			c := &lensCLI{t: t, f: f, bin: bin, gate: gate, id: id, store: actorCmdStore(t, f)}
 			if stored {
-				c.ok("submit", id, "--repair", "--reason", "recover close")
+				c.ok("submit", id, "--repair", "--reason", "recover close", "--token", lease.SubmissionToken)
 			} else {
 				c.ok("next-action", f.SpecID, "--apply")
 				round, _, err := kernel.Decode[kernel.GateRound](f.State().Records[gate].Metadata, kernel.KeyRound)
@@ -404,7 +404,7 @@ func TestS134PanelCreate_LensCrashTake(t *testing.T) {
 	first, err := kernel.Lease(f.State(), kernel.LeaseOptions{Step: id}, kernel.LeaseDeps{})
 	f.Must(err)
 	l1 := kernel.LensRecord{Step: id, Lenses: []kernel.SlotLens{{Slot: "R1", Lens: "L1 one"}, {Slot: "R2", Lens: "L1 two"}}}
-	_, err = kernel.Submit(f.State(), kernel.SubmitOptions{Step: id, Lease: first.Token, Record: lensRecordFile(t, f, l1), BeforeClose: func(kernel.State, kernel.Receipt) error { return errors.New("crash before receipt") }})
+	_, err = kernel.Submit(f.State(), kernel.SubmitOptions{Step: id, Token: first.SubmissionToken, Record: lensRecordFile(t, f, l1), BeforeClose: func(kernel.State, kernel.Receipt) error { return errors.New("crash before receipt") }})
 	if err == nil {
 		t.Fatal("fault did not fire")
 	}

@@ -47,14 +47,14 @@ func submitVerify(t *testing.T, f *kerneltest.Fixture, v kernel.VerifyRecord, le
 	t.Helper()
 	data, err := json.Marshal(v)
 	f.Must(err)
-	return kernel.Submit(f.State(), kernel.SubmitOptions{Step: v.Step, Lease: lease.Token, Record: recordFile(t, string(data)), BeforeClose: before})
+	return submitActor(t, f, kernel.SubmitOptions{Step: v.Step, Token: lease.SubmissionToken, Record: recordFile(t, string(data)), BeforeClose: before})
 }
 
 func reproduceVerify(t *testing.T, f *kerneltest.Fixture, gate string) kernel.Output {
 	t.Helper()
 	reduce(t, f, true)
 	step, v := verifyRecord(t, f, gate, int(^uint(0)>>1))
-	lease, err := kernel.Lease(f.State(), kernel.LeaseOptions{Step: step}, kernel.LeaseDeps{})
+	lease, err := testLease(t, f, kernel.LeaseOptions{Step: step}, kernel.LeaseDeps{})
 	f.Must(err)
 	out, err := submitVerify(t, f, v, lease, nil)
 	f.Must(err)
@@ -84,7 +84,7 @@ func TestS134Verify_Outcomes(t *testing.T) {
 					count, err := kernel.RoundsForGate(f.State(), gate)
 					f.Must(err)
 					id, v := verifyRecord(t, f, gate, reproduced)
-					lease, err := kernel.Lease(f.State(), kernel.LeaseOptions{Step: id}, kernel.LeaseDeps{})
+					lease, err := testLease(t, f, kernel.LeaseOptions{Step: id}, kernel.LeaseDeps{})
 					f.Must(err)
 					out, err := submitVerify(t, f, v, lease, nil)
 					f.Must(err)
@@ -145,7 +145,7 @@ func TestS134Verify_VetoFiles(t *testing.T) {
 				}
 				v.Slot, v.ReviewedSHA, v.Model = fmt.Sprintf("R%d", i), gateHead(t, f, gate), "test-model"
 				data := paneltest.Bytes(t, v)
-				_, err := panel.Submit(panel.SubmitTarget{Dir: dir, Spec: f.SpecID, Panel: "review", Slot: v.Slot, Round: 1}, data, verifyResolution)
+				_, err := panel.Submit(authorisePanelTest(t, panel.SubmitTarget{Dir: dir, Spec: f.SpecID, Panel: "review", Slot: v.Slot, Round: 1}), data, verifyResolution)
 				f.Must(err)
 				closeSlotPass(t, f, gate+".r1."+v.Slot, data)
 			}
@@ -174,7 +174,7 @@ func TestS134Verify_VetoFiles(t *testing.T) {
 			if findings[0].FindingSHA256 != wantDigest {
 				t.Fatal("veto digest does not pin its redacted text or unparseable bytes")
 			}
-			lease, err := kernel.Lease(f.State(), kernel.LeaseOptions{Step: id}, kernel.LeaseDeps{})
+			lease, err := testLease(t, f, kernel.LeaseOptions{Step: id}, kernel.LeaseDeps{})
 			f.Must(err)
 			bad := v
 			bad.Returns = append([]kernel.VerifyReturn{}, v.Returns...)
@@ -216,7 +216,7 @@ func TestS134Verify_VetoFiles(t *testing.T) {
 				v := paneltest.Verdict(panel.VerdictApprove)
 				v.Slot, v.ReviewedSHA, v.Model = fmt.Sprintf("R%d", i), gateHead(t, f, gate), "test-model"
 				data := paneltest.Bytes(t, v)
-				_, err := panel.Submit(panel.SubmitTarget{Dir: dir, Spec: f.SpecID, Panel: "review", Slot: v.Slot, Round: 1}, data, verifyResolution)
+				_, err := panel.Submit(authorisePanelTest(t, panel.SubmitTarget{Dir: dir, Spec: f.SpecID, Panel: "review", Slot: v.Slot, Round: 1}), data, verifyResolution)
 				f.Must(err)
 				closeSlotPass(t, f, gate+".r1."+v.Slot, data)
 			}
@@ -229,7 +229,7 @@ func TestS134Verify_VetoFiles(t *testing.T) {
 			if !reflect.DeepEqual(findings, []kernel.Finding{want}) {
 				t.Fatalf("empty veto must name its missing reason and keep the file digest: got %+v want %+v", findings, want)
 			}
-			lease, err := kernel.Lease(f.State(), kernel.LeaseOptions{Step: id}, kernel.LeaseDeps{})
+			lease, err := testLease(t, f, kernel.LeaseOptions{Step: id}, kernel.LeaseDeps{})
 			f.Must(err)
 			_, err = submitVerify(t, f, v, lease, nil)
 			f.Must(err)
@@ -250,7 +250,7 @@ func TestS134Verify_VetoFiles(t *testing.T) {
 			v := paneltest.Verdict(panel.VerdictApprove)
 			v.Slot, v.ReviewedSHA, v.Model = fmt.Sprintf("R%d", i), gateHead(t, f, gate), "test-model"
 			data := paneltest.Bytes(t, v)
-			_, err := panel.Submit(panel.SubmitTarget{Dir: dir, Spec: f.SpecID, Panel: "review", Slot: v.Slot, Round: 1}, data, verifyResolution)
+			_, err := panel.Submit(authorisePanelTest(t, panel.SubmitTarget{Dir: dir, Spec: f.SpecID, Panel: "review", Slot: v.Slot, Round: 1}), data, verifyResolution)
 			f.Must(err)
 			closeSlotPass(t, f, gate+".r1."+v.Slot, data)
 		}
@@ -267,7 +267,7 @@ func TestS134Verify_VetoFiles(t *testing.T) {
 		if len(findings) != 1 || findings[0].Slot != "R9" || findings[0].Finding != "veto" || findings[0].Text != "stray malformed request" {
 			t.Fatalf("malformed off-roster REQUEST_CHANGES must give exactly one veto: %+v", findings)
 		}
-		lease, err := kernel.Lease(f.State(), kernel.LeaseOptions{Step: id}, kernel.LeaseDeps{})
+		lease, err := testLease(t, f, kernel.LeaseOptions{Step: id}, kernel.LeaseDeps{})
 		f.Must(err)
 		out, err := submitVerify(t, f, v, lease, nil)
 		f.Must(err)
@@ -311,12 +311,12 @@ func TestS134Verify_CrashAndConflict(t *testing.T) {
 			approval := paneltest.Verdict(panel.VerdictApprove)
 			approval.Slot, approval.ReviewedSHA, approval.Model = "R3", gateHead(t, f, gate), "test-model"
 			data := paneltest.Bytes(t, approval)
-			_, err := panel.Submit(panel.SubmitTarget{Dir: filepath.Join(f.SpecDir, "reviews", "review"), Spec: f.SpecID, Panel: "review", Slot: "R3", Round: 1}, data, verifyResolution)
+			_, err := panel.Submit(authorisePanelTest(t, panel.SubmitTarget{Dir: filepath.Join(f.SpecDir, "reviews", "review"), Spec: f.SpecID, Panel: "review", Slot: "R3", Round: 1}), data, verifyResolution)
 			f.Must(err)
 			kerneltest.SlotReceipt(f, gate+".r1.R3", data)
 			reduce(t, f, true)
 			id, v := verifyRecord(t, f, gate, 0)
-			lease, err := kernel.Lease(f.State(), kernel.LeaseOptions{Step: id}, kernel.LeaseDeps{})
+			lease, err := testLease(t, f, kernel.LeaseOptions{Step: id}, kernel.LeaseDeps{})
 			f.Must(err)
 			killed := errors.New("killed after close writes")
 			kerneltest.FailCloseOnce(f, id, killed)
@@ -342,7 +342,7 @@ func TestS134Verify_CrashAndConflict(t *testing.T) {
 					reducerGit(t, f, "-c", "user.name=Kernel Test", "-c", "user.email=kernel@example.invalid", "commit", "-qm", "persist crash-era panel evidence")
 				}
 				if conflict == "take" {
-					lease, err = kernel.Lease(f.State(), kernel.LeaseOptions{Step: id, Take: true, Reason: "retry after crash"}, kernel.LeaseDeps{})
+					lease, err = testLease(t, f, kernel.LeaseOptions{Step: id, Take: true, Reason: "retry after crash"}, kernel.LeaseDeps{})
 					f.Must(err)
 				}
 			}
@@ -397,7 +397,7 @@ func TestS134Verify_CrashAndConflict(t *testing.T) {
 				if kernel.FilterDispositions(f.State(), gate, res).PassRule(true) {
 					t.Fatal("unfinished retired verify discharged findings")
 				}
-				lease, err = kernel.Lease(f.State(), kernel.LeaseOptions{Step: next.Key()}, kernel.LeaseDeps{})
+				lease, err = testLease(t, f, kernel.LeaseOptions{Step: next.Key()}, kernel.LeaseDeps{})
 				f.Must(err)
 				v.Step = next.Key()
 				_, err = submitVerify(t, f, v, lease, nil)
@@ -441,7 +441,7 @@ func TestS134Verify_FilterTimesAndCopy(t *testing.T) {
 	refusedPanel(t, f, gate, "review", 1, panel.VerdictRequestChanges)
 	reduce(t, f, true)
 	id, v := verifyRecord(t, f, gate, 1)
-	lease, err := kernel.Lease(f.State(), kernel.LeaseOptions{Step: id}, kernel.LeaseDeps{})
+	lease, err := testLease(t, f, kernel.LeaseOptions{Step: id}, kernel.LeaseDeps{})
 	f.Must(err)
 	_, err = submitVerify(t, f, v, lease, nil)
 	f.Must(err)
@@ -487,7 +487,7 @@ func TestS134Verify_Incomplete(t *testing.T) {
 				v := paneltest.Verdict(word)
 				v.Slot, v.ReviewedSHA, v.Model = fmt.Sprintf("R%d", i), head, "test-model"
 				data := paneltest.Bytes(t, v)
-				_, err := panel.Submit(panel.SubmitTarget{Dir: dir, Spec: f.SpecID, Panel: "review", Slot: v.Slot, Round: 1}, data, verifyResolution)
+				_, err := panel.Submit(authorisePanelTest(t, panel.SubmitTarget{Dir: dir, Spec: f.SpecID, Panel: "review", Slot: v.Slot, Round: 1}), data, verifyResolution)
 				f.Must(err)
 				closeSlotPass(t, f, gate+".r1."+v.Slot, data)
 				if i == 1 && bad != "VOID" {
@@ -509,15 +509,15 @@ func TestS134Verify_Incomplete(t *testing.T) {
 			}
 			v := paneltest.Verdict(panel.VerdictApprove)
 			v.ReviewedSHA, v.Model = head, "test-model"
-			_, err := panel.Submit(panel.SubmitTarget{Dir: dir, Spec: f.SpecID, Panel: "review", Slot: "R1", Round: 1}, paneltest.Bytes(t, v), verifyResolution)
+			_, err := panel.Submit(authorisePanelTest(t, panel.SubmitTarget{Dir: dir, Spec: f.SpecID, Panel: "review", Slot: "R1", Round: 1}), paneltest.Bytes(t, v), verifyResolution)
 			f.Must(err)
 			id := gate + ".r1.R1.a2"
-			lease, err := kernel.Lease(f.State(), kernel.LeaseOptions{Step: id}, kernel.LeaseDeps{})
+			lease, err := testLease(t, f, kernel.LeaseOptions{Step: id}, kernel.LeaseDeps{})
 			f.Must(err)
 			reducerGit(t, f, "symbolic-ref", "HEAD", "refs/heads/bead/"+f.Items[0])
 			reducerGit(t, f, "add", "-f", "--", dir)
 			reducerGit(t, f, "-c", "user.name=Kernel Test", "-c", "user.email=kernel@example.invalid", "commit", "-qm", "replacement approval")
-			_, err = kernel.Submit(f.State(), kernel.SubmitOptions{Step: id, Lease: lease.Token, Artifact: filepath.Join(dir, "R1-round-1.json")})
+			_, err = submitActor(t, f, kernel.SubmitOptions{Step: id, Token: lease.SubmissionToken, Artifact: filepath.Join(dir, "R1-round-1.json")})
 			f.Must(err)
 			f.Must(kernel.CheckPassedGate(f.State(), gate))
 		})
@@ -532,7 +532,7 @@ func TestS134Verify_ChangedBeforeApply(t *testing.T) {
 	id, v := verifyRecord(t, f, gate, 0)
 	// Commit names accepted by panel refute are accepted by verify too.
 	v.Returns[0].Evidence = "HEAD"
-	lease, err := kernel.Lease(f.State(), kernel.LeaseOptions{Step: id}, kernel.LeaseDeps{})
+	lease, err := testLease(t, f, kernel.LeaseOptions{Step: id}, kernel.LeaseDeps{})
 	f.Must(err)
 	_, err = submitVerify(t, f, v, lease, func(kernel.State, kernel.Receipt) error {
 		for i := 1; i <= 3; i++ {
@@ -540,7 +540,7 @@ func TestS134Verify_ChangedBeforeApply(t *testing.T) {
 			verdict := paneltest.Verdict(panel.VerdictApprove)
 			verdict.Slot, verdict.ReviewedSHA, verdict.Model = slot, v.Subject, "test-model"
 			data := paneltest.Bytes(t, verdict)
-			_, err := panel.Submit(panel.SubmitTarget{Dir: filepath.Join(f.SpecDir, "reviews", "review"), Spec: f.SpecID, Panel: "review", Slot: slot, Round: 1}, data, verifyResolution)
+			_, err := panel.Submit(authorisePanelTest(t, panel.SubmitTarget{Dir: filepath.Join(f.SpecDir, "reviews", "review"), Spec: f.SpecID, Panel: "review", Slot: slot, Round: 1}), data, verifyResolution)
 			f.Must(err)
 			kerneltest.SlotReceipt(f, gate+".r1."+slot, data)
 		}
@@ -566,7 +566,7 @@ func TestS134Verify_Frozen(t *testing.T) {
 	refusedPanel(t, f, gate, "review", 1, panel.VerdictRequestChanges)
 	reproduceVerify(t, f, gate)
 	fix := gate + ".r2.fix"
-	lease, err := kernel.Lease(f.State(), kernel.LeaseOptions{Step: fix}, kernel.LeaseDeps{})
+	lease, err := testLease(t, f, kernel.LeaseOptions{Step: fix}, kernel.LeaseDeps{})
 	f.Must(err)
 	before := record(t, f, fix).Metadata[kernel.KeyReproduced]
 	dir := filepath.Join(f.SpecDir, "reviews", "review")
@@ -580,7 +580,7 @@ func TestS134Verify_Frozen(t *testing.T) {
 	f.Create(extra, gate)
 	reducerGit(t, f, "symbolic-ref", "HEAD", "refs/heads/bead/"+f.Items[0])
 	commit := actorCommit(t, f, "fixed.txt", "fixed", "bead/"+f.Items[0])
-	_, err = kernel.Submit(f.State(), kernel.SubmitOptions{Step: fix, Lease: lease.Token, Commit: commit})
+	_, err = submitActor(t, f, kernel.SubmitOptions{Step: fix, Token: lease.SubmissionToken, Commit: commit})
 	f.Must(err)
 	round, _, _ := kernel.Decode[kernel.GateRound](record(t, f, gate).Metadata, kernel.KeyRound)
 	receipt, _, err := kernel.Decode[kernel.Receipt](record(t, f, extra).Metadata, kernel.KeyClose)
@@ -596,7 +596,7 @@ func TestS134Verify_RetiredAttempt(t *testing.T) {
 	refusedPanel(t, f, gate, "review", 1, panel.VerdictRequestChanges)
 	reduce(t, f, true)
 	id, v := verifyRecord(t, f, gate, 0)
-	lease, err := kernel.Lease(f.State(), kernel.LeaseOptions{Step: id}, kernel.LeaseDeps{})
+	lease, err := testLease(t, f, kernel.LeaseOptions{Step: id}, kernel.LeaseDeps{})
 	f.Must(err)
 	newSubject := ""
 	_, err = submitVerify(t, f, v, lease, func(kernel.State, kernel.Receipt) error {
@@ -621,7 +621,7 @@ func TestS134Verify_RetiredAttempt(t *testing.T) {
 	if next != id+".a2" || v2.Subject != newSubject {
 		t.Fatalf("judged subject did not retire the old verify: %+v", v2)
 	}
-	lease, err = kernel.Lease(f.State(), kernel.LeaseOptions{Step: next}, kernel.LeaseDeps{})
+	lease, err = testLease(t, f, kernel.LeaseOptions{Step: next}, kernel.LeaseDeps{})
 	f.Must(err)
 	_, err = submitVerify(t, f, v2, lease, nil)
 	f.Must(err)
@@ -669,7 +669,7 @@ func TestS134Verify_MetadataBound(t *testing.T) {
 			v.ConcreteChangesRequired = append(v.ConcreteChangesRequired, panel.ChangeRequired{Text: strings.Repeat("x", 4096), Basis: "traced"})
 		}
 		data := paneltest.Bytes(t, v)
-		_, err := panel.Submit(panel.SubmitTarget{Dir: dir, Spec: f.SpecID, Panel: "review", Slot: slot, Round: 1}, data, verifyResolution)
+		_, err := panel.Submit(authorisePanelTest(t, panel.SubmitTarget{Dir: dir, Spec: f.SpecID, Panel: "review", Slot: slot, Round: 1}), data, verifyResolution)
 		f.Must(err)
 		closeSlotPass(t, f, ids[i], data)
 	}
@@ -685,7 +685,7 @@ func TestS134Verify_MetadataBound(t *testing.T) {
 			t.Fatalf("stored finding was shortened: %d", len(finding.Text))
 		}
 	}
-	lease, err := kernel.Lease(f.State(), kernel.LeaseOptions{Step: id}, kernel.LeaseDeps{})
+	lease, err := testLease(t, f, kernel.LeaseOptions{Step: id}, kernel.LeaseDeps{})
 	f.Must(err)
 	// Keep the full continuation within the bound, then decode it on retry.
 	run := f.Store.Run
@@ -741,7 +741,7 @@ func TestS134SeedMatch_Verify(t *testing.T) {
 	// Tokens are the sole random fields; retain all other lease values.
 	al, _, _ := kernel.Decode[kernel.LeaseRecord](a.Metadata, kernel.KeyLease)
 	bl, _, _ := kernel.Decode[kernel.LeaseRecord](b.Metadata, kernel.KeyLease)
-	al.TokenHash = bl.TokenHash
+	al.TokenHash, al.SubmissionSHA256 = bl.TokenHash, bl.SubmissionSHA256
 	a.Metadata[kernel.KeyLease] = al
 	if !jsonEqual(a, b) {
 		t.Fatalf("verify seeder differs from real close: real=%+v seed=%+v", a, b)
@@ -879,7 +879,7 @@ func TestS134Verify_CrashRetiredDeferrals(t *testing.T) {
 	t.Setenv("S134_VERIFY_FOLLOW_UP", path)
 	f.Must(os.WriteFile(filepath.Join(fake, "bd"), []byte("#!/bin/sh\nif [ \"$1\" != show ] || [ \"$2\" != follow-up ]; then exit 1; fi\ncat \"$S134_VERIFY_FOLLOW_UP\"\n"), 0700))
 	t.Setenv("PATH", fake+string(os.PathListSeparator)+os.Getenv("PATH"))
-	lease, err := kernel.Lease(f.State(), kernel.LeaseOptions{Step: id}, kernel.LeaseDeps{})
+	lease, err := testLease(t, f, kernel.LeaseOptions{Step: id}, kernel.LeaseDeps{})
 	f.Must(err)
 	killed := errors.New("stopped after deferral close writes")
 	kerneltest.FailCloseOnce(f, id, killed)
@@ -916,7 +916,7 @@ func TestS134Verify_CrashRetiredDeferrals(t *testing.T) {
 	}
 	assertFiltered()
 	kerneltest.SetClock(t, fixedTime.Add(time.Second))
-	lease, err = kernel.Lease(f.State(), kernel.LeaseOptions{Step: id, Take: true, Reason: "retry after crash"}, kernel.LeaseDeps{})
+	lease, err = testLease(t, f, kernel.LeaseOptions{Step: id, Take: true, Reason: "retry after crash"}, kernel.LeaseDeps{})
 	f.Must(err)
 	v.Returns[0].Return, v.Returns[0].Target, v.Returns[0].Reason = "reproduced", "", ""
 	beforeRetry := kerneltest.Snapshot(t, f)
@@ -972,7 +972,7 @@ func TestS134Verify_CrashMatchingDeferrals(t *testing.T) {
 	t.Setenv("S134_VERIFY_FOLLOW_UP", path)
 	f.Must(os.WriteFile(filepath.Join(fake, "bd"), []byte("#!/bin/sh\nif [ \"$1\" != show ] || [ \"$2\" != follow-up ]; then exit 1; fi\ncat \"$S134_VERIFY_FOLLOW_UP\"\n"), 0700))
 	t.Setenv("PATH", fake+string(os.PathListSeparator)+os.Getenv("PATH"))
-	lease, err := kernel.Lease(f.State(), kernel.LeaseOptions{Step: id}, kernel.LeaseDeps{})
+	lease, err := testLease(t, f, kernel.LeaseOptions{Step: id}, kernel.LeaseDeps{})
 	f.Must(err)
 	killed := errors.New("stopped after deferral close writes")
 	kerneltest.FailCloseOnce(f, id, killed)

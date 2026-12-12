@@ -11,6 +11,7 @@ import (
 	"github.com/mrmaxsteel/mindspec/internal/config"
 	"github.com/mrmaxsteel/mindspec/internal/executor"
 	"github.com/mrmaxsteel/mindspec/internal/panel"
+	"github.com/mrmaxsteel/mindspec/internal/panel/paneltest"
 )
 
 func TestS133PanelTarget_RefusesCommitForEveryGate(t *testing.T) {
@@ -94,7 +95,7 @@ func TestS133PanelDigest_CreateRebindVerify(t *testing.T) {
 				for _, slot := range reg.Panel.Roster {
 					v := panel.VerdictV2{Schema: 2, Slot: slot.Slot, Round: 1, ReviewedSHA: reg.Panel.ReviewedHeadSHA, Status: "final", Verdict: "APPROVE", Model: slot.Model, Rationale: "reviewed", ConcreteChangesRequired: []panel.ChangeRequired{}, CommandsRun: []panel.CommandRun{}}
 					raw := mustJSONS133(t, v)
-					if _, err := panel.Submit(panel.SubmitTarget{Dir: reg.Dir, Slot: slot.Slot, Round: 1}, raw, func(_ panel.Panel, s panel.RosterSlot) (panel.SubmitResolution, error) {
+					if _, err := panel.Submit(panel.SubmitTarget{Dir: reg.Dir, Slot: slot.Slot, Round: 1, Token: paneltest.Dispatch(t, reg.Dir, slot.Slot, "", 0)}, raw, func(_ panel.Panel, s panel.RosterSlot) (panel.SubmitResolution, error) {
 						return panel.SubmitResolution{Family: s.Family, Model: s.Model, RunnerKind: "harness", RunnerSource: "default"}, nil
 					}); err != nil {
 						t.Fatal(err)

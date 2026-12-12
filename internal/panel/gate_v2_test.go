@@ -19,7 +19,7 @@ func gateV2Fixture(t *testing.T) (string, SubmitTarget, VerdictV2) {
 		t.Fatal(err)
 	}
 	v := VerdictV2{Schema: 2, Slot: "R1", Round: 1, ReviewedSHA: in.ReviewedHeadSHA, Status: "final", Verdict: "APPROVE", Model: "m", Rationale: "reviewed", ConcreteChangesRequired: []ChangeRequired{}, CommandsRun: []CommandRun{}}
-	target := SubmitTarget{Dir: dir, Panel: "p", Spec: "test", Slot: "R1", Round: 1}
+	target := authoriseSubmitTarget(t, SubmitTarget{Dir: dir, Panel: "p", Spec: "test", Slot: "R1", Round: 1}, false)
 	other := v
 	for _, slot := range in.Roster[1:] {
 		other.Slot = slot.Slot
@@ -37,6 +37,16 @@ func gateV2Submit(t *testing.T, target SubmitTarget, v VerdictV2) SubmissionReco
 	if err != nil {
 		t.Fatal(err)
 	}
+	latest, err := LatestSubmissions(target.Dir, target.Round)
+	if err != nil {
+		t.Fatal(err)
+	}
+	normal, _, err := NormaliseVerdict(raw, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	prior := latest[target.Slot]
+	target = authoriseSubmitTarget(t, target, prior.Seq > 0 && prior.FileSHA256 != findingHash(normal))
 	sub, err := Submit(target, raw, gateV2Resolve)
 	if err != nil {
 		t.Fatal(err)
@@ -102,9 +112,9 @@ func TestTally_DirectCallerCountsOnlyInSlots(t *testing.T) {
 				gateV2Submit(t, target, v)
 			default:
 				gateV2Submit(t, target, v)
-				seedTestRecords(t, dir, submitLaunch(1, 1, "dispatched"))
+				seedTestRecords(t, dir, submitLaunch(1, 2, "dispatched"))
 				if state == "failed" {
-					seedTestRecords(t, dir, submitLaunch(1, 1, "launch_failed"))
+					seedTestRecords(t, dir, submitLaunch(1, 2, "launch_failed"))
 				}
 			}
 			gateV2AssertOut(t, dir, state == "unsubmitted")
@@ -264,12 +274,12 @@ func TestGateV2_LaterAttemptSubmissionSequence(t *testing.T) {
 			old := gateV2Submit(t, target, v)
 			v.Rationale = "replacement"
 			latest := gateV2Submit(t, target, v)
-			outcome := submitLaunch(1, 1, "submitted")
+			outcome := submitLaunch(1, 3, "submitted")
 			outcome.Seq = old.Seq
 			if matching {
 				outcome.Seq = latest.Seq
 			}
-			seedTestRecords(t, dir, submitLaunch(1, 1, "dispatched"), outcome)
+			seedTestRecords(t, dir, submitLaunch(1, 3, "dispatched"), outcome)
 			r := gateV2Read(t, dir)
 			if r.Complete() != matching || r.PassRule(true) != matching {
 				t.Fatalf("submitted seq %d, latest seq %d: complete=%v pass=%v", outcome.Seq, latest.Seq, r.Complete(), r.PassRule(true))
@@ -300,9 +310,9 @@ func TestGateV2_SubmittedOutcomeUsesNamedSubmission(t *testing.T) {
 			}
 			// Submit cannot close a later attempt with an older sequence.
 			// Seed this valid record sequence to test the reader directly.
-			outcome := submitLaunch(1, 1, "submitted")
+			outcome := submitLaunch(1, 3, "submitted")
 			outcome.Seq = named.Seq
-			seedTestRecords(t, dir, submitLaunch(1, 1, "dispatched"), outcome)
+			seedTestRecords(t, dir, submitLaunch(1, 3, "dispatched"), outcome)
 			r := gateV2Read(t, dir)
 			slots, err := ReadSlotStatuses(r, nil, time.Now())
 			if err != nil {
@@ -574,7 +584,7 @@ func TestGateV2_OversizeVerdictWithoutSubmission(t *testing.T) {
 }
 
 func TestGateV2_OversizeVerdictAfterClosedFinal(t *testing.T) {
-	target, data, resolve := submitFixture(t)
+	target, data, resolve := authorisedSubmitFixture(t)
 	if _, err := Submit(target, data, resolve); err != nil {
 		t.Fatal(err)
 	}
@@ -594,7 +604,7 @@ func TestGateV2_UnreadableVerdictStatusOrder(t *testing.T) {
 	} {
 		t.Run(tc.state, func(t *testing.T) {
 			state := tc.state
-			target, data, resolve := submitFixture(t)
+			target, data, resolve := authorisedSubmitFixture(t)
 			var v VerdictV2
 			if err := json.Unmarshal(data, &v); err != nil {
 				t.Fatal(err)
@@ -614,9 +624,9 @@ func TestGateV2_UnreadableVerdictStatusOrder(t *testing.T) {
 				t.Fatal(err)
 			}
 			if strings.HasPrefix(state, "replacement_") {
-				seedTestRecords(t, target.Dir, submitLaunch(1, 1, "dispatched"))
+				seedTestRecords(t, target.Dir, submitLaunch(1, 2, "dispatched"))
 				if state == "replacement_failed" {
-					seedTestRecords(t, target.Dir, submitLaunch(1, 1, "launch_failed"))
+					seedTestRecords(t, target.Dir, submitLaunch(1, 2, "launch_failed"))
 				}
 			}
 			createWrite(t, target.Dir, "R1-round-1.json", strings.Repeat("x", MaxStoredVerdictBytes+1))

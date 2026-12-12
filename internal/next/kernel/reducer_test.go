@@ -24,7 +24,7 @@ func reducerFixture(t *testing.T) *kerneltest.Fixture {
 	put(t, filepath.Join(f.Root, ".beads", "config.yaml"), "types.custom: gate,step\n")
 	put(t, filepath.Join(f.Root, ".gitignore"), ".mindspec/phase.lock\n")
 	// Pin three review slots explicitly. The product's default roster remains configurable.
-	put(t, filepath.Join(f.Root, ".mindspec", "config.yaml"), "panel:\n  reviewers:\n    - family: harness\n      count: 3\n")
+	put(t, filepath.Join(f.Root, ".mindspec", "config.yaml"), "panel:\n  reviewers:\n    - family: harness\n      model: test-model\n      count: 3\n")
 	tree := reducerGit(t, f, "rev-parse", "HEAD^{tree}")
 	commitPath := filepath.Join(f.Root, "initial-commit")
 	put(t, commitPath, "tree "+tree+"\nauthor Kernel Test <kernel@example.invalid> 1760000000 +0000\ncommitter Kernel Test <kernel@example.invalid> 1760000000 +0000\n\ninitial\n")
@@ -434,7 +434,7 @@ func passingPanel(t *testing.T, f *kerneltest.Fixture) {
 		v.ReviewedSHA = head
 		v.Model = "test-model"
 		data := paneltest.Bytes(t, v)
-		_, err := panel.Submit(panel.SubmitTarget{Dir: dir, Spec: f.SpecID, Panel: "panel", Slot: slot, Round: 1}, data, func(panel.Panel, panel.RosterSlot) (panel.SubmitResolution, error) {
+		_, err := panel.Submit(authorisePanelTest(t, panel.SubmitTarget{Dir: dir, Spec: f.SpecID, Panel: "panel", Slot: slot, Round: 1}), data, func(panel.Panel, panel.RosterSlot) (panel.SubmitResolution, error) {
 			return panel.SubmitResolution{Family: "harness", Model: "test-model", RunnerKind: "harness", RunnerSource: "default"}, nil
 		})
 		f.Must(err)

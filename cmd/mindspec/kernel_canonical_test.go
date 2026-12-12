@@ -73,8 +73,13 @@ func TestS134Final_CanonicalLayout(t *testing.T) {
 				e.cwd = original
 			}
 			slot := fmt.Sprintf("R%d", count+1)
-			e.ok("panel", "checkout", reg.Slug, "--spec", f.SpecID, "--slot", slot, "--dispatch")
-			token := e.lease(a.Step)
+			e.ok("lease", a.Step)
+			dispatch := e.ok("panel", "checkout", reg.Slug, "--spec", f.SpecID, "--slot", slot, "--dispatch")
+			lines := strings.Split(strings.TrimSpace(dispatch), "\n")
+			if len(lines) != 2 {
+				t.Fatal("dispatch response lacks a token")
+			}
+			token := lines[1]
 			tuple, _, err := e.row(a.Step).Tuple()
 			e.must(err)
 			word := "APPROVE"

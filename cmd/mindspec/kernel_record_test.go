@@ -98,7 +98,7 @@ func TestS134JudgeCmd_RecordEvidence(t *testing.T) {
 			var raw string
 			var code int
 			if mode == "relative-cwd" {
-				out, err := f.BinaryCommandIn(cwd, bin, "submit", id, "--lease", token, flag, path)
+				out, err := tokenBinaryIn(t, f, cwd, bin, "submit", id, "--lease", token, flag, path)
 				raw = string(out)
 				if err != nil {
 					var exit *exec.ExitError
@@ -158,6 +158,7 @@ func TestS134SubmitCmd_ArtifactPathIdentity(t *testing.T) {
 			v := paneltest.Verdict("APPROVE")
 			v.Slot, v.Round, v.ReviewedSHA, v.Model = "R1", 1, head, "test-model"
 			dir := filepath.Join(f.SpecDir, "reviews", "1")
+			lease.SubmissionToken = paneltest.Dispatch(t, dir, "R1", id, lease.Lease.Generation)
 			file := filepath.Join(dir, "verdict.json")
 			data := paneltest.Bytes(t, v)
 			f.Must(os.WriteFile(file, data, 0600))
@@ -177,7 +178,7 @@ func TestS134SubmitCmd_ArtifactPathIdentity(t *testing.T) {
 			}
 			before := actorRecordForPath(t, f, id)
 			if strings.HasPrefix(mode, "api") {
-				_, err = kernel.Submit(f.State(), kernel.SubmitOptions{Step: id, Lease: lease.Token, Artifact: path})
+				_, err = kernel.Submit(f.State(), kernel.SubmitOptions{Step: id, Token: lease.SubmissionToken, Artifact: path})
 				if err == nil || !strings.Contains(err.Error(), "two different files") {
 					t.Fatalf("ambiguous artifact accepted or wrong refusal: %v", err)
 				}
@@ -186,7 +187,7 @@ func TestS134SubmitCmd_ArtifactPathIdentity(t *testing.T) {
 				}
 			} else {
 				store := actorCmdStore(t, f)
-				raw, code := actorCmdRun(t, f, bin, "submit", id, "--lease", lease.Token, "--artifact", path)
+				raw, code := actorCmdRun(t, f, bin, "submit", id, "--token", lease.SubmissionToken, "--artifact", path)
 				if code == 0 || !strings.Contains(raw, "two different files") {
 					t.Fatalf("ambiguous artifact accepted or wrong refusal: exit=%d %s", code, raw)
 				}

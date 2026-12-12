@@ -15,6 +15,7 @@ import (
 	"github.com/mrmaxsteel/mindspec/internal/next/kernel/kerneltest"
 	"github.com/mrmaxsteel/mindspec/internal/panel"
 	"github.com/mrmaxsteel/mindspec/internal/panel/paneltest"
+	"github.com/mrmaxsteel/mindspec/internal/phase"
 )
 
 var panelKernelRealResolver = panelKernelStateFn
@@ -45,13 +46,13 @@ func TestS134PanelSubmit_WrongAndOldLease(t *testing.T) {
 			out, err := kernelPanelCreate(t, f, "1")
 			kernelPanelRequire(t, out, err)
 			id := gate + ".r1.R1"
-			lease, err := kernel.Lease(f.State(), kernel.LeaseOptions{Step: id}, kernel.LeaseDeps{})
+			lease, err := leaseFixtureActor(t, f, kernel.LeaseOptions{Step: id}, kernel.LeaseDeps{})
 			f.Must(err)
 			token := "wrong-token"
 			if old {
-				_, err = kernel.Lease(f.State(), kernel.LeaseOptions{Step: id, Take: true, Reason: "new operator"}, kernel.LeaseDeps{})
+				_, err = leaseFixtureActor(t, f, kernel.LeaseOptions{Step: id, Take: true, Reason: "new operator"}, kernel.LeaseDeps{})
 				f.Must(err)
-				token = lease.Token
+				token = lease.SubmissionToken
 				current, ok, err := kernel.Decode[kernel.LeaseRecord](kernelPanelRecord(t, f, id).Metadata, kernel.KeyLease)
 				f.Must(err)
 				if !ok || current.Generation != 2 {
@@ -64,18 +65,20 @@ func TestS134PanelSubmit_WrongAndOldLease(t *testing.T) {
 			f.Must(os.WriteFile(file, paneltest.Bytes(t, v), 0644))
 			actorCmdGit(t, f, "add", ".")
 			actorCmdGit(t, f, "-c", "user.name=Test", "-c", "user.email=test@example.invalid", "commit", "-qm", "verdict")
-			out, err = kernelPanelRun(t, panelSubmitCmd, "1", "--spec", f.SpecID, "--slot", "R1", "--round", "1", "--file", file, "--lease", token)
+			before := kerneltest.Snapshot(t, f)
+			out, err = kernelPanelRun(t, panelSubmitCmd, "1", "--spec", f.SpecID, "--slot", "R1", "--round", "1", "--file", file, "--token", token)
 			if old {
-				kernelPanelRequire(t, out, err)
-				receipt, _, e := kernel.Decode[kernel.Receipt](kernelPanelRecord(t, f, id).Metadata, kernel.KeyClose)
-				f.Must(e)
-				current, _, e := kernel.Decode[kernel.LeaseRecord](kernelPanelRecord(t, f, id).Metadata, kernel.KeyLease)
-				f.Must(e)
-				if receipt.Generation != 1 || receipt.SupersededGeneration != 2 || current.Ended != "superseded" {
-					t.Fatalf("late panel submit lost its generation: receipt=%+v lease=%+v", receipt, current)
+				kernelPanelRefusal(t, out, err, "submission token")
+				kernelPanelRefusal(t, out, err, "no longer current")
+				if before != kerneltest.Snapshot(t, f) {
+					t.Fatal("refused old token changed the step or lease")
 				}
+				if strings.Contains(out+err.Error(), token) || strings.Contains(out+err.Error(), lease.Token) {
+					t.Fatal("refusal contains token bytes")
+				}
+				kernelPanelAssertUnpublished(t, f, id, filepath.Dir(file))
 			} else {
-				kernelPanelRefusal(t, out, err, "lease token is not current")
+				kernelPanelRefusal(t, out, err, "submission token")
 				kernelPanelAssertUnpublished(t, f, id, filepath.Dir(file))
 			}
 		})
@@ -88,7 +91,7 @@ func TestS134PanelSubmit_PublishesStoredBytes(t *testing.T) {
 	out, err := kernelPanelCreate(t, f, "1")
 	kernelPanelRequire(t, out, err)
 	id := gate + ".r1.R1"
-	lease, err := kernel.Lease(f.State(), kernel.LeaseOptions{Step: id}, kernel.LeaseDeps{})
+	lease, err := leaseFixtureActor(t, f, kernel.LeaseOptions{Step: id}, kernel.LeaseDeps{})
 	f.Must(err)
 	mk := func(word string) []byte {
 		v := paneltest.Verdict(word)
@@ -107,7 +110,7 @@ func TestS134PanelSubmit_PublishesStoredBytes(t *testing.T) {
 		return resolver(root, spec)
 	}
 	t.Cleanup(func() { panelKernelStateFn = resolver })
-	out, err = kernelPanelRun(t, panelSubmitCmd, "1", "--spec", f.SpecID, "--slot", "R1", "--round", "1", "--file", file, "--lease", lease.Token)
+	out, err = kernelPanelRun(t, panelSubmitCmd, "1", "--spec", f.SpecID, "--slot", "R1", "--round", "1", "--file", file, "--token", lease.SubmissionToken)
 	kernelPanelRequire(t, out, err)
 	subs, err := panel.LatestSubmissions(filepath.Dir(file), 1)
 	f.Must(err)
@@ -178,7 +181,7 @@ func TestS134PanelCreate_PreKernelRealResolver(t *testing.T) {
 		v.Slot, v.Round, v.Model, v.ReviewedSHA = slot, 1, "test-model", head
 		file := filepath.Join(dir, slot+"-round-1.json")
 		f.Must(os.WriteFile(file, paneltest.Bytes(t, v), 0644))
-		out, err = kernelPanelRun(t, panelSubmitCmd, "legacy", "--spec", f.SpecID, "--slot", slot, "--round", "1", "--file", file)
+		out, err = kernelPanelRun(t, panelSubmitCmd, "legacy", "--spec", f.SpecID, "--slot", slot, "--round", "1", "--file", file, "--token", paneltest.Dispatch(t, dir, slot, "", 0))
 		kernelPanelRequire(t, out, err)
 		check()
 	}
@@ -259,7 +262,7 @@ func TestS134PanelCreate_NonBeadNoTracker(t *testing.T) {
 				v.Slot, v.Round, v.Model, v.ReviewedSHA = slot, 1, "test-model", head
 				file := filepath.Join(reg.Dir, slot+"-round-1.json")
 				f.Must(os.WriteFile(file, paneltest.Bytes(t, v), 0644))
-				out, err = kernelPanelRun(t, panelSubmitCmd, "legacy", "--spec", spec, "--slot", slot, "--round", "1", "--file", file)
+				out, err = kernelPanelRun(t, panelSubmitCmd, "legacy", "--spec", spec, "--slot", slot, "--round", "1", "--file", file, "--token", paneltest.Dispatch(t, reg.Dir, slot, "", 0))
 				kernelPanelRequire(t, out, err)
 			}
 			out, err = kernelPanelRun(t, panelDeferCmd, "legacy", "--spec", spec, "--slot", "R1", "--round", "1")
@@ -483,16 +486,29 @@ func TestS134PanelSubmit_PublicationBeforeReceipt(t *testing.T) {
 	out, err := kernelPanelCreate(t, f, "1")
 	kernelPanelRequire(t, out, err)
 	id := gate + ".r1.R1"
-	lease, err := kernel.Lease(f.State(), kernel.LeaseOptions{Step: id}, kernel.LeaseDeps{})
+	lease, err := leaseFixtureActor(t, f, kernel.LeaseOptions{Step: id}, kernel.LeaseDeps{})
 	f.Must(err)
 	v := paneltest.Verdict("APPROVE")
 	v.Slot, v.Round, v.ReviewedSHA, v.Model = "R1", 1, head, "test-model"
 	file := filepath.Join(f.SpecDir, "reviews", "1", "R1-round-1.json")
 	f.Must(os.WriteFile(file, paneltest.Bytes(t, v), 0644))
 	calls := 0
-	panelSubmitMetadataFn = func(string) (map[string]interface{}, error) { calls++; return nil, fmt.Errorf("publication refused") }
+	physicalGate, locked := f.ID(gate), false
+	t.Cleanup(phase.SetOperationHookForTest(func(_ string, held bool) { locked = held }))
+	oldHook := f.Fake.Hook
+	t.Cleanup(func() { f.Fake.Hook = oldHook })
+	f.Fake.Hook = func(args []string) error {
+		if locked && len(args) > 1 && args[0] == "show" && args[1] == physicalGate {
+			calls++
+			return fmt.Errorf("publication refused")
+		}
+		if oldHook != nil {
+			return oldHook(args)
+		}
+		return nil
+	}
 	before := kerneltest.Snapshot(t, f)
-	out, err = kernelPanelRun(t, panelSubmitCmd, "1", "--spec", f.SpecID, "--slot", "R1", "--round", "1", "--file", file, "--lease", lease.Token)
+	out, err = kernelPanelRun(t, panelSubmitCmd, "1", "--spec", f.SpecID, "--slot", "R1", "--round", "1", "--file", file, "--token", lease.SubmissionToken)
 	kernelPanelRefusal(t, out, err, "publication refused")
 	if calls != 1 {
 		t.Fatal("publication was not attempted once", calls)

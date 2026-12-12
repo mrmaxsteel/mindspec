@@ -83,7 +83,7 @@ func TestS134PanelTally_OrchestratedTrackerFailureFailsClosed(t *testing.T) {
 		v.Slot, v.Round, v.ReviewedSHA, v.Model = slot, 1, head, "test-model"
 		file := filepath.Join(dir, slot+"-round-1.json")
 		f.Must(os.WriteFile(file, paneltest.Bytes(t, v), 0o644))
-		out, err = kernelPanelRun(t, panelSubmitCmd, "orch", "--spec", f.SpecID, "--slot", slot, "--round", "1", "--file", file)
+		out, err = kernelPanelRun(t, panelSubmitCmd, "orch", "--spec", f.SpecID, "--slot", slot, "--round", "1", "--file", file, "--token", paneltest.Dispatch(t, dir, slot, "", 0))
 		kernelPanelRequire(t, out, err)
 	}
 	raw, err := os.ReadFile(filepath.Join(dir, "panel.json"))

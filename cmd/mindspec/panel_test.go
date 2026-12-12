@@ -1004,7 +1004,7 @@ func stubNonBeadRevParse(t *testing.T, fn func(root, ref string) (string, error)
 // returns combined stdout+stderr and the error.
 func runPanelVerbCmd(args ...string) (string, error) {
 	for _, command := range []*cobra.Command{panelSubmitCmd, panelVerifyCmd} {
-		for _, name := range []string{"file", "slot", "round", "spec", "json", "reason"} {
+		for _, name := range []string{"file", "slot", "round", "spec", "json", "reason", "token", "lease"} {
 			if f := command.Flags().Lookup(name); f != nil {
 				_ = f.Value.Set(f.DefValue)
 				f.Changed = false
@@ -1012,6 +1012,14 @@ func runPanelVerbCmd(args ...string) (string, error) {
 		}
 	}
 
+	args = append([]string{}, args...)
+	for i, arg := range args {
+		if arg == "--token" && i+1 < len(args) && args[i+1] != "-" {
+			rootCmd.SetIn(strings.NewReader(args[i+1] + "\n"))
+			defer rootCmd.SetIn(nil)
+			args[i+1] = "-"
+		}
+	}
 	var stdout, stderr bytes.Buffer
 	rootCmd.SetOut(&stdout)
 	rootCmd.SetErr(&stderr)

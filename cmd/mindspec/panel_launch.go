@@ -325,6 +325,10 @@ func runPanelLaunch(cmd *cobra.Command, args []string) (runErr error) {
 		if err != nil {
 			return err
 		}
+		step, generation, locked, err := slotDispatchLease(root, reg, args[1])
+		if err != nil {
+			return err
+		}
 		dir := layout.AttemptDir(in.Attempt)
 		if err := os.Mkdir(dir, 0o700); err != nil {
 			return err
@@ -348,35 +352,37 @@ func runPanelLaunch(cmd *cobra.Command, args []string) (runErr error) {
 		if err != nil {
 			return err
 		}
-		target := panel.ToolTarget{Kind: "slot", Dir: reg.Dir, Spec: reg.Panel.Spec, Panel: reg.Slug(), Slot: args[1], Round: reg.Panel.Round, Attempt: in.Attempt, AttemptDir: dir}
+		target := panel.ToolTarget{Step: step, Generation: generation, Kind: "slot", Dir: reg.Dir, Spec: reg.Panel.Spec, Panel: reg.Slug(), Slot: args[1], Round: reg.Panel.Round, Attempt: in.Attempt, AttemptDir: dir}
 		argv = panellaunch.AttachArgv(argv, panellaunch.CodexAttach(executable, root, target))
 		template, _ := json.Marshal(argv)
-		start := panel.LaunchRecord{Record: panel.RecordLaunch, Spec: panelRecordSpec(reg.Panel), Panel: reg.Slug(), Slot: args[1], Round: reg.Panel.Round, Attempt: in.Attempt, Family: resolved.Family, Model: resolved.Model, Status: "started", RunnerKind: "process", RunnerSource: resolved.RunnerSource, ArgvSHA256: panellaunch.Hash(template), NonceSHA256: panellaunch.Hash([]byte(in.Nonce)), TokenSHA256: tokenHash, CreatedAt: time.Now().UTC().Format(time.RFC3339Nano)}
+		start := panel.LaunchRecord{Step: step, Generation: generation, Record: panel.RecordLaunch, Spec: panelRecordSpec(reg.Panel), Panel: reg.Slug(), Slot: args[1], Round: reg.Panel.Round, Attempt: in.Attempt, Family: resolved.Family, Model: resolved.Model, Status: "started", RunnerKind: "process", RunnerSource: resolved.RunnerSource, ArgvSHA256: panellaunch.Hash(template), NonceSHA256: panellaunch.Hash([]byte(in.Nonce)), TokenSHA256: tokenHash, CreatedAt: time.Now().UTC().Format(time.RFC3339Nano)}
 		timeout := time.Hour
 		if runner.TimeoutMinutes != nil {
 			timeout = time.Duration(*runner.TimeoutMinutes) * time.Minute
 		}
 		err = panelLaunchProcessFn(panellaunch.Request{ToolToken: token, Dir: dir, SlotDir: layout.Dir, Argv: argv, Prompt: runner.Prompt, Timeout: timeout, Register: func(spawn func() (int, error)) error {
 			records := [][]byte{nil}
-			return panel.AppendRecordsWithCheck(reg.Dir, func() error {
-				latest, err := checkoutRegistration(reg.Dir)
-				if err != nil {
+			return locked(func() error {
+				return panel.AppendRecordsWithCheck(reg.Dir, func() error {
+					latest, err := checkoutRegistration(reg.Dir)
+					if err != nil {
+						return err
+					}
+					if latest.Panel.Round != reg.Panel.Round {
+						return checkoutFailure("panel round changed", "repeat panel launch")
+					}
+					if _, _, _, err := launchResolution(root, latest, args[1], replace, true); err != nil {
+						return err
+					}
+					pid, err := spawn()
+					if err != nil {
+						return err
+					}
+					start.PGID = pid
+					records[0], err = json.Marshal(start)
 					return err
-				}
-				if latest.Panel.Round != reg.Panel.Round {
-					return checkoutFailure("panel round changed", "repeat panel launch")
-				}
-				if _, _, _, err := launchResolution(root, latest, args[1], replace, true); err != nil {
-					return err
-				}
-				pid, err := spawn()
-				if err != nil {
-					return err
-				}
-				start.PGID = pid
-				records[0], err = json.Marshal(start)
-				return err
-			}, records...)
+				}, records...)
+			})
 		}})
 		if err != nil {
 			return err

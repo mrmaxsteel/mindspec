@@ -70,7 +70,7 @@ func s135SubmitCase(t *testing.T, kind string) (*kerneltest.Fixture, []string) {
 		f.Fake.Records[r.ID] = r
 		lease, err := kernel.Lease(f.State(), kernel.LeaseOptions{Step: id}, kernel.LeaseDeps{EnsureWorktree: func(_, _, _ string) (string, error) { return f.Root, nil }})
 		f.Must(err)
-		return f, []string{id, "--lease", lease.Token, "--commit", s135Commit(t, f)}
+		return f, []string{id, "--token", lease.SubmissionToken, "--commit", s135Commit(t, f)}
 	case "lens":
 		kernelPanelAuthorise(f, gate, head, 1, 2)
 		round, _, err := kernel.Decode[kernel.GateRound](f.State().Records[gate].Metadata, kernel.KeyRound)
@@ -136,7 +136,10 @@ func s135SubmitCase(t *testing.T, kind string) (*kerneltest.Fixture, []string) {
 	}
 	lease, err := kernel.Lease(f.State(), kernel.LeaseOptions{Step: id}, kernel.LeaseDeps{})
 	f.Must(err)
-	return f, []string{id, "--lease", lease.Token, flag, value}
+	if kind == "review-slot" {
+		lease.SubmissionToken = paneltest.Dispatch(t, filepath.Dir(value), "R1", id, lease.Lease.Generation)
+	}
+	return f, []string{id, "--token", lease.SubmissionToken, flag, value}
 }
 
 type s135Trace struct {
@@ -323,6 +326,34 @@ func s135SubmitFaults(t *testing.T, f *kerneltest.Fixture, args []string, initia
 }
 
 func TestS135ScopedRead(t *testing.T) {
+	t.Run("token-submit", func(t *testing.T) {
+		for _, kind := range []string{"implement", "fix", "lens", "verify", "change-judge", "kernel-gate slot"} {
+			t.Run(kind, func(t *testing.T) {
+				fixtureKind := kind
+				if kind == "kernel-gate slot" {
+					fixtureKind = "review-slot"
+				}
+				counts := []int{}
+				for _, size := range []int{50, 2000} {
+					t.Run(fmt.Sprint(size), func(t *testing.T) {
+						f, args := s135SubmitCase(t, fixtureKind)
+						s135Bulk(f, size)
+						s135Runner(t, f)
+						tr := s135StartTrace(t, f)
+						out, err := kernelPanelRun(t, submitCmd, args...)
+						if err != nil {
+							t.Fatalf("token submit: %s %v", out, err)
+						}
+						counts = append(counts, s135CheckTrace(t, f, tr, args[0]))
+					})
+				}
+				if len(counts) != 2 || counts[0] != counts[1] {
+					t.Fatalf("writes scale with store size: %v", counts)
+				}
+			})
+		}
+	})
+
 	for _, kind := range []string{"implement", "fix", "review-slot", "lens", "verify", "change-judge", "decision"} {
 		t.Run("submit-"+kind, func(t *testing.T) {
 			counts := []int{}
@@ -704,7 +735,7 @@ func s135RuleFixture(t *testing.T, name string) *kerneltest.Fixture {
 				f.Must(err)
 				file := s135RecordFile(t, f, kernel.Judgement{Value: "carry-over", OldSubject: head, NewSubject: newest, Reason: "same behavior"})
 				restore := kernel.ReplaceRulesForTest(kernel.NewRegistry())
-				_, err = kernel.Submit(f.State(), kernel.SubmitOptions{Step: id, Lease: lease.Token, Record: file})
+				_, err = kernel.Submit(f.State(), kernel.SubmitOptions{Step: id, Token: lease.SubmissionToken, Record: file})
 				restore()
 				f.Must(err)
 			}

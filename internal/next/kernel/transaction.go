@@ -200,7 +200,8 @@ func sameRecord(a, b Record) bool {
 
 // Commit rechecks write targets, then writes receipts last.
 func (s *Store) Commit() error {
-	if s.stage == nil || len(s.stage.writes) == 0 {
+	// Check submission authority even when the plan has no new writes.
+	if s.stage == nil || len(s.stage.writes) == 0 && s.submitCheck == nil && s.submitStore == nil {
 		return nil
 	}
 	p := s.stage
@@ -269,6 +270,9 @@ func (s *Store) Commit() error {
 func (s *Store) commitPlan(plan pendingSubmission, initial map[string]any) error {
 	return phase.WithPhaseLock(s.Root, func() error {
 		keys := map[string]bool{}
+		for _, key := range s.submitKeys {
+			keys[key] = true
+		}
 		for _, w := range plan.Writes {
 			if w.Key != "" {
 				keys[w.Key] = true
@@ -284,6 +288,16 @@ func (s *Store) commitPlan(plan pendingSubmission, initial map[string]any) error
 				return err
 			}
 			return fmt.Errorf("store changed before the write: %w\nrecovery: rerun the same command", err)
+		}
+		if s.submitCheck != nil {
+			if err := s.submitCheck(); err != nil {
+				return err
+			}
+		}
+		if s.submitStore != nil {
+			if err := s.submitStore(); err != nil {
+				return err
+			}
 		}
 		// Refuse invalid or read-only panel destinations before tracker writes.
 		for _, w := range plan.Writes {

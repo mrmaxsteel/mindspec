@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"maps"
+	"path/filepath"
 	"reflect"
 	"strings"
 	"testing"
@@ -20,7 +21,7 @@ func TestS134Submit_RepairFinalMetadataBound(t *testing.T) {
 			if kind == "slot" {
 				var subject string
 				f, id, _, subject = slotFixture(t)
-				artifact = "verdict.json"
+				artifact = attemptVerdict(t, f, "R1", verdictBytes(subject, "R1"))
 				data := verdictBytes(subject, "R1")
 				actorCommit(t, f, artifact, data, "")
 				// A crash after the record write leaves the stored verdict.
@@ -38,7 +39,7 @@ func TestS134Submit_RepairFinalMetadataBound(t *testing.T) {
 			f.Must(err)
 			beforeAll := kerneltest.Snapshot(t, f)
 			published := false
-			_, err = kernel.Submit(f.State(), kernel.SubmitOptions{Step: id, Artifact: artifact, Repair: true, Reason: strings.Repeat("r", 8192), BeforeClose: func(kernel.State, kernel.Receipt) error {
+			_, err = submitActor(t, f, kernel.SubmitOptions{Step: id, Artifact: artifact, Repair: true, Reason: strings.Repeat("r", 8192), BeforeClose: func(kernel.State, kernel.Receipt) error {
 				published = true
 				return nil
 			}})
@@ -64,7 +65,7 @@ func TestS134Submit_LateLeaseFinalMetadataBound(t *testing.T) {
 	f, id, data := seededRecordActor(t, "verify")
 	changeActorMetadata(t, f, id, "open", kernel.KeyClose, kernel.KeyClosing, kernel.KeyReturns)
 	first := leaseActor(t, f, id, kernel.LeaseDeps{})
-	second, err := kernel.Lease(f.State(), kernel.LeaseOptions{Step: id, Take: true, Reason: "replace"}, kernel.LeaseDeps{})
+	second, err := testLease(t, f, kernel.LeaseOptions{Step: id, Take: true, Reason: "replace"}, kernel.LeaseDeps{})
 	f.Must(err)
 	projected := maps.Clone(actorRecord(t, f, id).Metadata)
 	at := f.State().At.UTC()
@@ -88,7 +89,7 @@ func TestS134Submit_LateLeaseFinalMetadataBound(t *testing.T) {
 	// Only the ended field makes the complete close exceed the bound.
 	f.Must(f.Store.WriteMetadata(id, map[string]any{"pad": pad}))
 	before := actorRecord(t, f, id)
-	_, err = kernel.Submit(f.State(), kernel.SubmitOptions{Step: id, Lease: first.Token, Record: recordFile(t, data)})
+	_, err = submitActor(t, f, kernel.SubmitOptions{Step: id, Token: first.SubmissionToken, Record: recordFile(t, data)})
 	assertMetadataSizeRefusal(t, err)
 	after := actorRecord(t, f, id)
 	if _, has := after.Metadata[kernel.KeyClosing]; has {
@@ -124,7 +125,7 @@ func TestS134Submit_RepairEventAndReceiptTogether(t *testing.T) {
 		}
 		return run(args...)
 	}
-	_, err := kernel.Submit(f.State(), kernel.SubmitOptions{Step: id, Repair: true, Reason: "recover", Artifact: "verdict.json"})
+	_, err := submitActor(t, f, kernel.SubmitOptions{Step: id, Repair: true, Reason: "recover", Artifact: attemptVerdict(t, f, "R1", readFixtureFile(t, filepath.Join(f.Root, "verdict.json")))})
 	f.Store.Run = run
 	if !failed || !errors.Is(err, receiptError) {
 		t.Fatalf("receipt write failure did not fire: failed=%v err=%v", failed, err)
@@ -136,7 +137,7 @@ func TestS134Submit_RepairEventAndReceiptTogether(t *testing.T) {
 	if !reflect.DeepEqual(before, after) {
 		t.Error("failed repair receipt changed the step")
 	}
-	_, err = kernel.Submit(f.State(), kernel.SubmitOptions{Step: id, Repair: true, Reason: "recover", Artifact: "verdict.json"})
+	_, err = submitActor(t, f, kernel.SubmitOptions{Step: id, Repair: true, Reason: "recover", Artifact: attemptVerdict(t, f, "R1", readFixtureFile(t, filepath.Join(f.Root, "verdict.json")))})
 	f.Must(err)
 	receipt := actorReceipt(t, f, id)
 	if !receipt.Repaired || receipt.Via != "repair" || actorRecord(t, f, id).Metadata[kernel.KeyPending] != nil {
@@ -171,7 +172,7 @@ func TestS134Submit_HaltFinalMetadataBound(t *testing.T) {
 	f.Must(f.Store.WriteMetadata(id, map[string]any{"pad": pad}))
 	before := actorRecord(t, f, id)
 	snapshot := kerneltest.Snapshot(t, f)
-	_, err = kernel.Submit(f.State(), kernel.SubmitOptions{Step: id, Answer: "halt"})
+	_, err = submitActor(t, f, kernel.SubmitOptions{Step: id, Answer: "halt"})
 	assertMetadataSizeRefusal(t, err)
 	if !reflect.DeepEqual(before, actorRecord(t, f, id)) || snapshot != kerneltest.Snapshot(t, f) {
 		t.Fatal("oversized halt receipt stored an answer or changed the step")

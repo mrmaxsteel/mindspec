@@ -462,7 +462,7 @@ func tally(dir string, readLedger func(string) ([][]byte, error)) (*Result, erro
 	return tallyWithPanel(dir, readLedger, nil, nil)
 }
 
-func tallyWithPanel(dir string, readLedger func(string) ([][]byte, error), registered *Panel, records map[string][]byte) (*Result, error) {
+func tallyWithPanel(dir string, readLedger func(string) ([][]byte, error), registered *Panel, records map[string][]byte, preparedNames ...string) (*Result, error) {
 	abs, err := filepath.Abs(dir)
 	if err != nil {
 		abs = dir
@@ -586,7 +586,8 @@ func tallyWithPanel(dir string, readLedger func(string) ([][]byte, error), regis
 			res.NotIn = append(res.NotIn, ExcludedVerdict{File: vf.name, Reason: "stored record does not match its receipt"})
 			continue
 		}
-		if onDisk[vf.name] && !fileMatchesRecord(filepath.Join(dir, vf.name), records[vf.name]) {
+		preparedFile := len(preparedNames) > 0 && preparedNames[0] == vf.name
+		if onDisk[vf.name] && !preparedFile && !fileMatchesRecord(filepath.Join(dir, vf.name), records[vf.name]) {
 			res.NotIn = append(res.NotIn, ExcludedVerdict{File: vf.name, Reason: "file differs from the stored record"})
 			continue
 		}

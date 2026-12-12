@@ -6,6 +6,7 @@ import (
 
 	"github.com/mrmaxsteel/mindspec/internal/next/kernel"
 	"github.com/mrmaxsteel/mindspec/internal/next/kernel/kerneltest"
+	"github.com/mrmaxsteel/mindspec/internal/panel"
 )
 
 func TestS134Submit_RefreshesPublicationState(t *testing.T) {
@@ -17,10 +18,14 @@ func TestS134Submit_RefreshesPublicationState(t *testing.T) {
 	relative, err := filepath.Rel(f.Root, artifact)
 	f.Must(err)
 	actorCommit(t, f, relative, verdictBytes(subject, "R1"), "")
+	target := authorisePanelTest(t, panel.SubmitTarget{Dir: filepath.Dir(artifact), Slot: "R1", Round: 1})
+	lease.SubmissionToken = target.Token
 	called := false
-	_, err = kernel.Submit(stale, kernel.SubmitOptions{Step: id, Lease: lease.Token, Artifact: artifact, BeforeClose: func(fresh kernel.State, receipt kernel.Receipt) error {
+	_, err = kernel.Submit(stale, kernel.SubmitOptions{Step: id, Token: lease.SubmissionToken, Artifact: artifact, BeforeClose: func(fresh kernel.State, receipt kernel.Receipt) error {
 		called = true
-		if len(fresh.Panels) != 1 || fresh.Panels[0].Slug() != "current" {
+		reg, _, decodeErr := kernel.Decode[kernel.RegistrationRecord](fresh.Records[gate].Metadata, kernel.KeyRegistration)
+		f.Must(decodeErr)
+		if reg.Slug != "current" {
 			t.Fatal("publication received the panel state from before the lock")
 		}
 		row := actorRecord(t, f, id)

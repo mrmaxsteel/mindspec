@@ -7,7 +7,6 @@ import (
 	"path/filepath"
 	"sort"
 
-	"github.com/mrmaxsteel/mindspec/internal/config"
 	"github.com/mrmaxsteel/mindspec/internal/next/kernel"
 	"github.com/mrmaxsteel/mindspec/internal/panel"
 	"github.com/mrmaxsteel/mindspec/internal/termsafe"
@@ -23,7 +22,18 @@ var submitCmd = &cobra.Command{SilenceUsage: true, Use: "submit <step-or-decisio
 		return err
 	}
 	options := kernel.SubmitOptions{Step: args[0]}
-	options.Lease, _ = cmd.Flags().GetString("lease")
+	options.Token, err = submissionTokenInput(cmd)
+	if err != nil {
+		return err
+	}
+	options.Lease, err = leaseTokenInput(cmd)
+	if err != nil {
+		return err
+	}
+	leaseFile, _ := cmd.Flags().GetString("lease-file")
+	if leaseFile != "" && options.Lease == "" {
+		options.Lease = "<lease-file>"
+	}
 	options.Repair, _ = cmd.Flags().GetBool("repair")
 	options.Reason, _ = cmd.Flags().GetString("reason")
 	options.Record, _ = cmd.Flags().GetString("record")
@@ -40,11 +50,6 @@ var submitCmd = &cobra.Command{SilenceUsage: true, Use: "submit <step-or-decisio
 	}
 	options.Commit, _ = cmd.Flags().GetString("commit")
 	options.Answer, _ = cmd.Flags().GetString("answer")
-	if options.Answer == "" {
-		options.BeforeClose = func(fresh kernel.State, receipt kernel.Receipt) error {
-			return publishSubmittedReview(fresh, options.Step, receipt)
-		}
-	}
 	out, err := kernel.Submit(state, options)
 	if err != nil {
 		return err
@@ -76,7 +81,9 @@ var submitCmd = &cobra.Command{SilenceUsage: true, Use: "submit <step-or-decisio
 }}
 
 func init() {
-	submitCmd.Flags().String("lease", "", "Current lease token")
+	submitCmd.Flags().String("lease", "", "Decision lease token, or - for stdin")
+	submitCmd.Flags().String("lease-file", "", "Read a decision lease token from a file")
+	submitCmd.Flags().String("token", "", "Read the submission token from stdin with -")
 	submitCmd.Flags().String("record", "", "Record file outside this repository")
 	submitCmd.Flags().String("artifact", "", "Artifact path. A review slot takes its attempt verdict file or a file in the registered panel directory of its gate (with no registered panel, a file in a worktree of this repository). Other steps take a file held by a commit.")
 	submitCmd.Flags().String("commit", "", "Commit that holds the implementation or fix")
@@ -85,51 +92,6 @@ func init() {
 	submitCmd.Flags().String("reason", "", "Reason for repairing a closed step")
 	submitCmd.MarkFlagsMutuallyExclusive("record", "artifact", "commit", "answer")
 	rootCmd.AddCommand(submitCmd)
-}
-
-// publishSubmittedReview writes a stored slot verdict to the registered panel
-// directory, where the panel tally reads it. The kernel invokes this only
-// after it validates the token and the verdict.
-func publishSubmittedReview(state kernel.State, step string, receipt kernel.Receipt) error {
-	row := state.Records[step]
-	tuple, _, err := row.Tuple()
-	if err != nil || tuple.Kind != "review-slot" {
-		return err
-	}
-	for _, reg := range state.Panels {
-		if reg.Err != nil {
-			return reg.Err
-		}
-		if reg.Panel.KernelGate == "" || !panelOwnsSlotParent(state, reg, row.Parent) {
-			continue
-		}
-		data, err := kernel.ReceiptBytes(row, receipt)
-		if err != nil {
-			return err
-		}
-		cfg, err := config.Load(state.Root)
-		if err != nil {
-			return err
-		}
-		iso, err := config.IsolationRootFor(state.Root)
-		if err != nil {
-			return err
-		}
-		slot := fmt.Sprintf("R%d", tuple.Slot)
-		layout, err := panel.NewSlotLayout(state.Root, iso, state.SpecID, reg.Slug(), tuple.Round, slot)
-		if err != nil {
-			return err
-		}
-		_, err = panel.SubmitStored(panel.SubmitTarget{Dir: reg.Dir, Spec: state.SpecID, Panel: reg.Slug(), Slot: slot, Round: tuple.Round, SlotDir: layout.Dir}, data, func(p panel.Panel, roster panel.RosterSlot) (panel.SubmitResolution, error) {
-			resolved, err := resolveEffectivePanelSlot(cfg, reg.Dir, p, roster)
-			if err != nil {
-				return resolved, err
-			}
-			return resolvePanelLanding(resolved, p, reg.Slug(), tuple.Round, panelSubmitMetadataFn)
-		})
-		return err
-	}
-	return panelVerbFailure(fmt.Errorf("slot has no registered panel"))
 }
 
 // panelOwnsSlotParent reports whether the registered panel reg holds the

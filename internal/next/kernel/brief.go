@@ -8,6 +8,7 @@ import (
 
 	"github.com/mrmaxsteel/mindspec/internal/contextpack"
 	"github.com/mrmaxsteel/mindspec/internal/idvalidate/idrender"
+	"github.com/mrmaxsteel/mindspec/internal/panel"
 	"github.com/mrmaxsteel/mindspec/internal/phase"
 	"github.com/mrmaxsteel/mindspec/internal/rules"
 	"github.com/mrmaxsteel/mindspec/internal/termsafe"
@@ -86,6 +87,7 @@ func Brief(s State, step string) (body string, err error) {
 			fmt.Fprintf(&b, "mindspec complete %s --check\n", briefQuote(t.WorkItem))
 		}
 	case "lens":
+		b.WriteString("The record must have no absolute home or temporary paths in any string field.\n")
 		if err := renderBriefContext(&b, s, t.WorkItem); err != nil {
 			return "", err
 		}
@@ -147,9 +149,23 @@ func Brief(s State, step string) (body string, err error) {
 			return "", err
 		}
 		name := filepath.Join(dir, "records", fmt.Sprintf("%s.g%d.json", step, lease.Generation))
-		fmt.Fprintf(&b, "\nRecord path: %s\nCreate its parent directory if needed. Write the record there; do not commit it.\nSubmit:\nmindspec submit %s --lease '<token>' --record %s\n", termsafe.Escape(name), briefQuote(step), briefQuote(name))
+		fmt.Fprintf(&b, "\nRecord path: %s\nCreate its parent directory if needed. Write the record there; do not commit it.\n", termsafe.Escape(name))
+		renderSubmissionRoute(&b, s, r, "--record", briefQuote(name))
+	}
+	if t.Kind == "implement" || t.Kind == "fix" {
+		renderSubmissionRoute(&b, s, r, "--commit", "<commit>")
 	}
 	return b.String(), nil
+}
+
+// renderSubmissionRoute names only the route selected by the lease.
+func renderSubmissionRoute(b *strings.Builder, s State, r Record, flag, evidence string) {
+	lease, _, _ := CurrentLease(s, r)
+	if lease.ToolBinding != "" {
+		fmt.Fprintf(b, "\nCall the %s tool with the result JSON in payload. Fix validation errors and retry in this session.\n", panel.SubmitTool)
+		return
+	}
+	fmt.Fprintf(b, "\nSubmit with the submission token on stdin:\nmindspec submit %s --token - %s %s\nOr call the %s tool with token, target and payload.\n", briefQuote(r.Key()), flag, evidence, panel.SubmitTool)
 }
 
 // ReviewSlotBody renders the shared round body. Prior asks come only from metadata.

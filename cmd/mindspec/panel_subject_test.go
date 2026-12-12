@@ -15,6 +15,7 @@ import (
 	"github.com/mrmaxsteel/mindspec/internal/executor"
 	"github.com/mrmaxsteel/mindspec/internal/instruct"
 	"github.com/mrmaxsteel/mindspec/internal/panel"
+	"github.com/mrmaxsteel/mindspec/internal/panel/paneltest"
 )
 
 func subjectCLIGit(t *testing.T, root string, args ...string) string {
@@ -130,7 +131,7 @@ func TestPanelConsumers_SubjectTreeParity(t *testing.T) {
 						if err != nil {
 							t.Fatal(err)
 						}
-						if _, err := panel.Submit(panel.SubmitTarget{Dir: reg.Dir, Slot: slot.Slot, Round: 1}, raw, func(_ panel.Panel, s panel.RosterSlot) (panel.SubmitResolution, error) {
+						if _, err := panel.Submit(panel.SubmitTarget{Dir: reg.Dir, Slot: slot.Slot, Round: 1, Token: paneltest.Dispatch(t, reg.Dir, slot.Slot, "", 0)}, raw, func(_ panel.Panel, s panel.RosterSlot) (panel.SubmitResolution, error) {
 							return panel.SubmitResolution{Family: s.Family, Model: s.Model, RunnerKind: "harness", RunnerSource: "default"}, nil
 						}); err != nil {
 							t.Fatal(err)

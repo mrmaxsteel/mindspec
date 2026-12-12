@@ -52,7 +52,7 @@ func submitLens(t *testing.T, f *kerneltest.Fixture, id string, lease kernel.Lea
 	t.Helper()
 	data, err := json.Marshal(record)
 	f.Must(err)
-	return kernel.Submit(f.State(), kernel.SubmitOptions{Step: id, Lease: lease.Token, Record: recordFile(t, string(data)), BeforeClose: before})
+	return submitActor(t, f, kernel.SubmitOptions{Step: id, Token: lease.SubmissionToken, Record: recordFile(t, string(data)), BeforeClose: before})
 }
 func closeDraftLens(t *testing.T, f *kerneltest.Fixture, gate string) {
 	t.Helper()
@@ -123,7 +123,7 @@ func TestS134Lens_RoundRebindWithoutLens(t *testing.T) {
 func TestS134Lens_AuthorizationAndSubjectMove(t *testing.T) {
 	f, gate, id := lensFixture(t)
 	first := leaseActor(t, f, id, kernel.LeaseDeps{})
-	_, err := kernel.Lease(f.State(), kernel.LeaseOptions{Step: id, Take: true, Reason: "replace actor"}, kernel.LeaseDeps{})
+	_, err := testLease(t, f, kernel.LeaseOptions{Step: id, Take: true, Reason: "replace actor"}, kernel.LeaseDeps{})
 	f.Must(err)
 	newest := newCommit(t, f, "bead/"+f.Items[0])
 	reduce(t, f, true)
@@ -205,7 +205,7 @@ func TestS134Lens_BadRecords(t *testing.T) {
 				data = []byte(strings.Replace(string(data), `"slot":`, `"extra":1,"slot":`, 1))
 			}
 			before := actorRecord(t, f, id)
-			_, err = kernel.Submit(f.State(), kernel.SubmitOptions{Step: id, Lease: lease.Token, Record: recordFile(t, string(data))})
+			_, err = submitActor(t, f, kernel.SubmitOptions{Step: id, Token: lease.SubmissionToken, Record: recordFile(t, string(data))})
 			if err == nil {
 				t.Fatalf("bad %s record accepted", mode)
 			}
@@ -274,7 +274,7 @@ func TestS134Lens_RepairAndRetry(t *testing.T) {
 				if len(out.Run) != 1 || !hasRepairRun(out, id) {
 					t.Fatalf("fitting record needs repair: %+v", out)
 				}
-				_, err := kernel.Submit(f.State(), kernel.SubmitOptions{Step: id, Repair: true, Reason: "recover interrupted close"})
+				_, err := submitActor(t, f, kernel.SubmitOptions{Step: id, Repair: true, Reason: "recover interrupted close"})
 				f.Must(err)
 				if !reflect.DeepEqual(roundLensesForTest(t, f, gate), record.Lenses) {
 					t.Fatal("repair wrote a receipt without replacing lenses")
@@ -313,7 +313,7 @@ func TestS134Lens_CrashTakeAndClosedRefusal(t *testing.T) {
 	if _, has := actorRecord(t, f, id).Metadata[kernel.KeyClosing]; has {
 		t.Fatal("lens has a closing pin")
 	}
-	second, err := kernel.Lease(f.State(), kernel.LeaseOptions{Step: id, Take: true, Reason: "replace crashed actor"}, kernel.LeaseDeps{})
+	second, err := testLease(t, f, kernel.LeaseOptions{Step: id, Take: true, Reason: "replace crashed actor"}, kernel.LeaseDeps{})
 	f.Must(err)
 	l2 := lensRecordFor(t, f, gate, id, "L2")
 	_, err = submitLens(t, f, id, second, l2, nil)
@@ -418,6 +418,7 @@ func TestS134SeedMatch_Lens(t *testing.T) {
 	bl, _, err := kernel.Decode[kernel.LeaseRecord](want.Metadata, kernel.KeyLease)
 	seed.Must(err)
 	al.TokenHash = bl.TokenHash
+	al.SubmissionSHA256 = bl.SubmissionSHA256
 	actual.Metadata[kernel.KeyLease] = al
 	if !jsonEqual(actual, want) {
 		t.Fatalf("Lens seeder differs from a real close:\n%+v\n%+v", actual, want)
@@ -491,7 +492,7 @@ func TestS134Lens_ImplementationSubmitAuthorizesLens(t *testing.T) {
 	put(t, filepath.Join(f.Root, ".beads/config.yaml"), "types.custom: gate,step\n")
 	lease := leaseActor(t, f, id, deps)
 	head := actorCommit(t, f, "implementation.txt", "implemented", "bead/"+f.Items[0])
-	out, err := kernel.Submit(f.State(), kernel.SubmitOptions{Step: id, Lease: lease.Token, Commit: head})
+	out, err := submitActor(t, f, kernel.SubmitOptions{Step: id, Token: lease.SubmissionToken, Commit: head})
 	f.Must(err)
 	lens := f.Items[0] + ".review.r1.lens"
 	for _, doc := range []kernel.Output{out, reduce(t, f, true)} {

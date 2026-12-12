@@ -9,8 +9,10 @@ import (
 	"strings"
 	"time"
 
+	"github.com/mrmaxsteel/mindspec/internal/config"
 	"github.com/mrmaxsteel/mindspec/internal/idvalidate/idrender"
 	"github.com/mrmaxsteel/mindspec/internal/next/kernel/kernelid"
+	"github.com/mrmaxsteel/mindspec/internal/panel"
 	"github.com/mrmaxsteel/mindspec/internal/phase"
 	"github.com/mrmaxsteel/mindspec/internal/termsafe"
 	"github.com/mrmaxsteel/mindspec/internal/workspace"
@@ -21,17 +23,19 @@ type LeaseDeps struct {
 	EnsureWorktree func(root, workItem, specID string) (string, error)
 }
 type LeaseOptions struct {
-	Step    string
-	Renew   string
-	Release string
-	Take    bool
-	Reason  string
+	ToolBinding string
+	Step        string
+	Renew       string
+	Release     string
+	Take        bool
+	Reason      string
 }
 type LeaseResult struct {
-	Token    string
-	Lease    LeaseRecord
-	Worktree string
-	Warnings []string
+	SubmissionToken string
+	Token           string
+	Lease           LeaseRecord
+	Worktree        string
+	Warnings        []string
 }
 
 func Lease(state State, options LeaseOptions, deps LeaseDeps) (LeaseResult, error) {
@@ -69,6 +73,19 @@ func Lease(state State, options LeaseOptions, deps LeaseDeps) (LeaseResult, erro
 			r, t, err := actorRecord(s, options.Step, false)
 			if err != nil {
 				return err
+			}
+			if options.ToolBinding != "" {
+				if t.Kind == "review-slot" || options.Renew != "" || options.Release != "" {
+					return actorFailure("tool binding requires a new lease of an agent step other than a review slot")
+				}
+				cfg, err := config.Load(s.Root)
+				if err != nil {
+					return err
+				}
+				runner, ok := cfg.RunnerFor(options.ToolBinding)
+				if !ok || runner.ToolAttach == "" {
+					return termsafe.NewFailure("runner has no tool attachment", "add tool_attach: codex to the runner, or run mindspec lease "+briefQuote(r.Key())+" without --tool-binding")
+				}
 			}
 			if err = refuseHalt(s); err != nil {
 				return err
@@ -108,6 +125,8 @@ func Lease(state State, options LeaseOptions, deps LeaseDeps) (LeaseResult, erro
 				}
 				if options.Release != "" {
 					lease.TokenHash = ""
+					lease.SubmissionSHA256 = ""
+					lease.ToolBinding = ""
 					lease.Expires = s.At
 					status = "open"
 				} else {
@@ -134,6 +153,14 @@ func Lease(state State, options LeaseOptions, deps LeaseDeps) (LeaseResult, erro
 				result.Token = fmt.Sprintf("%d.%s", lease.Generation+1, hex.EncodeToString(secret[:]))
 				lease.Generation++
 				lease.Ended = ""
+				lease.SubmissionSHA256, lease.ToolBinding = "", ""
+				if t.Kind != "review-slot" {
+					result.SubmissionToken, lease.SubmissionSHA256, err = panel.MintToken()
+					if err != nil {
+						return err
+					}
+					lease.ToolBinding = options.ToolBinding
+				}
 				lease.TokenHash = tokenHash(result.Token)
 				lease.Expires = s.At.Add(ttl)
 				if t.Kind == "implement" {
@@ -229,7 +256,7 @@ func tokenHash(token string) string {
 	return "sha256:" + hex.EncodeToString(sum[:])
 }
 func matchesToken(lease LeaseRecord, token string) bool {
-	return token != "" && lease.Generation > 0 && lease.TokenHash != "" && tokenHash(token) == lease.TokenHash
+	return token != "" && lease.Generation > 0 && lease.TokenHash != "" && panel.TokenMatches(token, strings.TrimPrefix(lease.TokenHash, "sha256:"))
 }
 func actorFailure(message string) error {
 	return termsafe.NewFailure(message, "mindspec next-action")
