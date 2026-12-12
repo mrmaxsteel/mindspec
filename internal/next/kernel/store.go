@@ -93,13 +93,16 @@ func NewStore(root, epic string, run Runner) *Store {
 	return &Store{Root: root, Epic: epic, Run: run, NativeIDs: NativeIDs}
 }
 
-func (s *Store) All() ([]Record, error) { return s.all(true) }
+func (s *Store) All() ([]Record, error) { return s.all(true, false) }
+
+// ResolvedEpicRecords needs an epic proved unique for this spec.
+func (s *Store) ResolvedEpicRecords() ([]Record, error) { return s.all(true, true) }
 
 // EnrolmentRecords reads the scoped snapshot before initial epic labelling.
 // The enrolment writer resolves its epic first and labels it after its gates.
-func (s *Store) EnrolmentRecords() ([]Record, error) { return s.all(false) }
+func (s *Store) EnrolmentRecords() ([]Record, error) { return s.all(false, false) }
 
-func (s *Store) all(checkMissing bool) ([]Record, error) {
+func (s *Store) all(checkMissing, uniqueEpic bool) ([]Record, error) {
 	if s.loaded {
 		if s.stage != nil {
 			for _, r := range s.stage.source.index {
@@ -137,7 +140,6 @@ func (s *Store) all(checkMissing bool) ([]Record, error) {
 	if s.keyed == nil {
 		s.keyed = map[string]*Record{}
 	}
-	found := false
 	s.index = nil
 	for _, r := range records {
 		if r.Type == "epic" {
@@ -145,12 +147,11 @@ func (s *Store) all(checkMissing bool) ([]Record, error) {
 			if err != nil || id != s.Spec {
 				continue
 			}
-			found = found || s.Epic == "" || r.ID == s.Epic
 		}
 		s.Remember(r)
 	}
-	if !found && checkMissing {
-		if err := s.checkMissingEpic(); err != nil {
+	if checkMissing {
+		if err := s.checkMissingEpic(uniqueEpic); err != nil {
 			return nil, err
 		}
 	}

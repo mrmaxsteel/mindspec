@@ -69,7 +69,8 @@ func implKernelEnrolled(store *kernel.Store, dir string) (bool, error) {
 	if err != nil || orchestrated {
 		return orchestrated, err
 	}
-	all, err := store.All()
+	// FindEpicBySpecID has proved that this is the only epic for the spec.
+	all, err := store.ResolvedEpicRecords()
 	if err != nil {
 		return false, err
 	}

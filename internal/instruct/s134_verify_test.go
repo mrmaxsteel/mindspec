@@ -257,7 +257,7 @@ func TestS135SelectedSpecInstructRead(t *testing.T) {
 	rows := filepath.Join(dir, "rows")
 	f.Must(os.WriteFile(rows, data, 0600))
 	log := filepath.Join(dir, "calls")
-	script := fmt.Sprintf("#!/bin/sh\necho x >> %q\ncase \"$*\" in 'list --label spec:%s --all --json -n 0') cat %q;; *) echo refused-list >&2; exit 1;; esac\n", log, f.SpecID, rows)
+	script := fmt.Sprintf("#!/bin/sh\necho \"$*\" >> %q\ncase \"$*\" in 'list --label spec:%s --all --json -n 0'|'list --type epic --all --json -n 0') cat %q;; *) echo refused-list >&2; exit 1;; esac\n", log, f.SpecID, rows)
 	f.Must(os.WriteFile(filepath.Join(dir, "bd"), []byte(script), 0700))
 	t.Setenv("PATH", dir+string(os.PathListSeparator)+os.Getenv("PATH"))
 	t.Setenv("BEADS_DIR", filepath.Join(f.Root, ".beads"))
@@ -267,7 +267,7 @@ func TestS135SelectedSpecInstructRead(t *testing.T) {
 	}
 	calls, err := os.ReadFile(log)
 	f.Must(err)
-	if string(calls) != "x\n" {
-		t.Fatalf("want one scoped read: %s", calls)
+	if string(calls) != "list --label spec:"+f.SpecID+" --all --json -n 0\nlist --type epic --all --json -n 0\n" {
+		t.Fatalf("want a scoped read and an epic read: %s", calls)
 	}
 }

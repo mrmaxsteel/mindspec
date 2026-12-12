@@ -300,7 +300,11 @@ func TestS135SelectedSpec(t *testing.T) {
 				if missing && !check(err) || !missing && err != nil {
 					t.Errorf("All: %v", err)
 				}
-				if !closed && len(f.Fake.Calls) != 1 {
+				reads := 1
+				if !enrolled {
+					reads = 2
+				}
+				if !closed && len(f.Fake.Calls) != reads {
 					t.Errorf("All reads: %v", f.Fake.Calls)
 				}
 				if !closed {
@@ -330,15 +334,96 @@ func TestS135SelectedSpec(t *testing.T) {
 				}
 				calls, err := os.ReadFile(log)
 				f.Must(err)
-				if !closed && strings.Count(string(calls), "list ") != 2 {
-					t.Errorf("next and panel must each read once: %s", calls)
+				if !closed && strings.Count(string(calls), "list ") != 2*reads {
+					t.Errorf("next and panel must each make %d reads: %s", reads, calls)
+				}
+				if !closed && strings.Count(string(calls), "--type epic") != 2*(reads-1) {
+					t.Errorf("wrong epic read count: %s", calls)
 				}
 				for _, call := range strings.Split(strings.TrimSpace(string(calls)), "\n") {
 					if strings.HasPrefix(call, "list ") && !strings.Contains(call, "--label spec:"+f.SpecID) && !strings.Contains(call, "--type epic") && !strings.Contains(call, "--parent ") {
 						t.Errorf("unbounded list: %s", call)
 					}
-					if !closed && strings.Contains(call, "--type epic") {
+					if !closed && enrolled && strings.Contains(call, "--type epic") {
 						t.Errorf("extra epic read: %s", call)
+					}
+				}
+			})
+		}
+	}
+}
+
+func TestS135SelectedSpecUnlabelled(t *testing.T) {
+	old := nextKernelOrphansFn
+	nextKernelOrphansFn = func(string) error { return nil }
+	t.Cleanup(func() { nextKernelOrphansFn = old })
+	for _, mode := range []string{"open-stray", "closed-stray", "foreign-panel", "foreign-enrolled"} {
+		for _, cwd := range []bool{false, true} {
+			t.Run(fmt.Sprintf("%s/cwd=%v", mode, cwd), func(t *testing.T) {
+				enrolled := strings.HasSuffix(mode, "stray")
+				f, log := s135Probe(t, enrolled)
+				actorCmdGit(t, f, "branch", "spec/"+f.SpecID)
+				for id, r := range f.Fake.Records {
+					r.Labels = nil
+					if mode == "closed-stray" {
+						r.Status = "closed"
+						delete(r.Metadata, kernel.KeyRun)
+					}
+					f.Fake.Records[id] = r
+				}
+				other := kernel.Record{ID: "other", Type: "epic", Status: "open", Metadata: map[string]any{"spec_id": "777-other"}}
+				if enrolled {
+					other.Labels, other.Metadata["spec_id"] = []string{"spec:" + f.SpecID}, f.SpecID
+					if mode == "closed-stray" {
+						other.Status = "closed"
+					}
+				} else if mode == "foreign-panel" {
+					rebindWrite(t, f.Root, ".mindspec/specs/777-other/reviews/p/panel.json", "")
+				} else {
+					other.Metadata[kernel.KeyRun] = kernel.DefaultPolicy
+				}
+				f.Fake.Records[other.ID] = other
+				path := os.Getenv("PATH")
+				actorCmdStore(t, f)
+				t.Setenv("PATH", path)
+				check := func(route string, err error) {
+					t.Helper()
+					if enrolled && (err == nil || !strings.Contains(err.Error(), "no epic found for spec "+f.SpecID)) || !enrolled && err != nil {
+						t.Errorf("%s: %v", route, err)
+					}
+				}
+				store := kernel.NewStore(f.Root, "", f.Fake.Run)
+				store.Spec = f.SpecID
+				_, err := store.All()
+				check("All", err)
+				spec := f.SpecID
+				if cwd {
+					dir := filepath.Join(t.TempDir(), ".worktrees", "worktree-spec-"+spec)
+					f.Must(os.MkdirAll(dir, 0700))
+					withTestChdir(t, dir)
+					spec = ""
+				}
+				f.Must(os.WriteFile(log, nil, 0600))
+				handled, err := runKernelNext(&cobra.Command{}, f.Root, spec, "", 0, nil, false, "")
+				check("next", err)
+				if handled != enrolled {
+					t.Errorf("next handled=%v, want %v", handled, enrolled)
+				}
+				state, err := readPanelKernelState(f.Root, spec)
+				check("panel", err)
+				if state != nil {
+					t.Errorf("panel returned a state: %v", state)
+				}
+				calls, err := os.ReadFile(log)
+				f.Must(err)
+				t.Logf("next and panel reads:\n%s", calls)
+				reads := map[string]int{"open-stray": 2, "closed-stray": 3, "foreign-panel": 6, "foreign-enrolled": 6}[mode]
+				if strings.Count(string(calls), "list ") != 2*reads || strings.Count(string(calls), "--type epic") != 2 {
+					t.Errorf("next and panel must each make %d reads with one epic list: %s", reads, calls)
+				}
+				for _, call := range strings.Split(strings.TrimSpace(string(calls)), "\n") {
+					if !strings.Contains(call, "--label spec:"+f.SpecID) && !strings.Contains(call, "--type epic") && !strings.Contains(call, "--parent ") {
+						t.Errorf("unbounded read: %s", call)
 					}
 				}
 			})

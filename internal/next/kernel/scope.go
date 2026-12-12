@@ -132,8 +132,29 @@ func EnrolmentWitness(epic Record, rows []Record, dir string) (bool, error) {
 	return enrolled, err
 }
 
-// checkMissingEpic checks only epics and the selected epic's descendants.
-func (store *Store) checkMissingEpic() error {
+// checkMissingEpic needs enrolment or a unique matching epic to end discovery.
+func (store *Store) checkMissingEpic(uniqueEpic bool) error {
+	dir, err := workspace.SpecDir(store.Root, store.Spec)
+	if err != nil {
+		return err
+	}
+	legacy := map[string]bool{}
+	for _, epic := range store.index {
+		if epic.Type != "epic" || store.Epic != "" && epic.ID != store.Epic {
+			continue
+		}
+		enrolled, err := EnrolmentWitness(epic, store.index, dir)
+		if err != nil {
+			return err
+		}
+		if enrolled {
+			return nil
+		}
+		if uniqueEpic && epic.ID == store.Epic {
+			return nil
+		}
+		legacy[epic.ID] = true
+	}
 	epics, err := store.list("list", "--type", "epic", "--all", "--json", "-n", "0")
 	if err != nil {
 		return err
@@ -143,9 +164,9 @@ func (store *Store) checkMissingEpic() error {
 		if epic.Type != "epic" || err != nil || id != store.Spec {
 			continue
 		}
-		dir, err := workspace.SpecDir(store.Root, id)
-		if err != nil {
-			return err
+		// The scoped snapshot has already checked these epics.
+		if legacy[epic.ID] {
+			continue
 		}
 		enrolled, err := store.EpicWitness(epic, dir)
 		if err != nil {
