@@ -7,9 +7,8 @@ const ALLOWED_CLI = [
   "mindspec panel checkout",
   "mindspec panel prompt",
   "mindspec panel submit",
-  "mindspec panel recover",
 ];
-const [CREATE, VERIFY, TALLY, LAUNCH, CHECKOUT, PROMPT, SUBMIT, RECOVER] = ALLOWED_CLI;
+const [CREATE, VERIFY, TALLY, LAUNCH, CHECKOUT, PROMPT, SUBMIT] = ALLOWED_CLI;
 
 function quote(value) {
   if (typeof value !== "string" || !value || value.startsWith("-") || /[\x00-\x1f\x7f]/.test(value)) {
@@ -28,7 +27,7 @@ function buildCommand(verb, value = {}) {
     if (!value.slotDir || !value.slotDir.startsWith("/") || !Number.isInteger(value.attempt) || value.attempt < 1) {
       throw new Error("submission needs an absolute slot directory and an attempt");
     }
-    return verb + " --file " + quote(value.slotDir + "/attempt-" + value.attempt + "/verdict.json");
+    return verb + " --file " + quote(value.slotDir + "/attempt-" + value.attempt + "/verdict.json") + " --token -";
   }
   let command = verb + " " + quote(args.slug);
   if (args.spec) command += " --spec " + quote(args.spec);
@@ -54,7 +53,6 @@ function buildCommand(verb, value = {}) {
       command += " --slot " + quote(value.slot) + " --dispatch";
       break;
     case PROMPT: command += " --slot " + quote(value.slot); break;
-    case RECOVER: command += " " + quote(value.slot) + " --reason " + quote("restore recorded reviewer output"); break;
     default: throw new Error("unknown command");
   }
   return command;
@@ -95,7 +93,11 @@ async function roster() {
 async function dispatch(slot) {
   const checkout = await cli(CHECKOUT, { slot: slot.slot });
   if (checkout.exit !== 0) throw new Error(failure("checkout", checkout));
-  const slotDir = checkout.stdout.trim();
+  const lines = checkout.stdout.trimEnd().split("\n");
+  if (lines.length !== 2 || !lines[0].startsWith("/") || !/^[A-Za-z0-9_-]+$/.test(lines[1])) {
+    throw new Error("checkout must return a slot directory and submission token");
+  }
+  const [slotDir, submissionToken] = lines;
   const prompt = await cli(PROMPT, { slot: slot.slot });
   if (prompt.exit !== 0) throw new Error(failure("prompt", prompt));
   const attempts = [];
@@ -111,7 +113,7 @@ async function dispatch(slot) {
   const options = { label: slot.slot };
   if (slot.model !== slot.family) options.model = slot.model;
   try {
-    await agent(prompt.stdout + "\nSave your verdict JSON with shell redirection to the absolute file in this command. " +
+    await agent(prompt.stdout + "\nSubmission token: " + submissionToken + "\nSend this token on stdin. Do not put it in command arguments or files.\nSave your verdict JSON with shell redirection to the absolute file in this command. " +
       "Do not use the Write tool on a verdict path. Submit through this exact command:\n" + submit, {
       ...options,
     });
@@ -130,17 +132,8 @@ async function runSlot(initial) {
     if (slot.status === "running" && !acted) return slot;
     if (slot.kind === "process") {
       if (slot.status === "running" || slot.status === "quota_wall") return slot;
-      if (slot.status === "damaged") {
-        const recovered = await cli(RECOVER, { slot: slot.slot });
-        if (recovered.exit !== 0) return { ...slot, error: failure("recover", recovered) };
-        try {
-          const next = (await roster()).slots.find(s => s.slot === slot.slot);
-          return next || { ...slot, error: "recovered slot disappeared from verify" };
-        } catch (error) {
-          return { ...slot, error: String(error?.message ?? error) };
-        }
-      }
-      if (!["missing", "draft", "unsubmitted", "void", "launch_failed", "malformed"].includes(slot.status)) return slot;
+      if (slot.status === "damaged") return slot;
+      if (!["missing", "draft", "unsubmitted", "void", "no_result", "launch_failed", "malformed"].includes(slot.status)) return slot;
       if (acted) { if (retried) return slot; retried = true; }
       // The command agent waits for this background workflow branch.
       const launched = await cli(LAUNCH, { slot: slot.slot });
@@ -153,7 +146,7 @@ async function runSlot(initial) {
           continue;
         }
         const error = failure("launch", launched);
-        if (next?.kind === "process" && ["draft", "unsubmitted", "void", "launch_failed", "malformed"].includes(next.status)) {
+        if (next?.kind === "process" && ["draft", "unsubmitted", "void", "no_result", "launch_failed", "malformed"].includes(next.status)) {
           slot = { ...next, error }; acted = true;
           continue;
         }
@@ -161,7 +154,7 @@ async function runSlot(initial) {
       }
     } else if (slot.kind === "harness") {
       if (slot.status === "damaged" || slot.status === "quota_wall" && !slot.handoff_pending) return slot;
-      if (!["missing", "running", "draft", "unsubmitted", "void", "launch_failed", "malformed", "quota_wall"].includes(slot.status)) return slot;
+      if (!["missing", "running", "draft", "unsubmitted", "void", "no_result", "launch_failed", "malformed", "quota_wall"].includes(slot.status)) return slot;
       if (acted && retried) return slot;
       try {
         const error = await dispatch(slot);

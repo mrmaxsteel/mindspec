@@ -11,6 +11,7 @@ import (
 
 	"github.com/mrmaxsteel/mindspec/internal/panel"
 	"github.com/mrmaxsteel/mindspec/internal/panel/paneltest"
+	"github.com/mrmaxsteel/mindspec/internal/testroot"
 )
 
 func workflowGit(t *testing.T, root, input string, args ...string) string {
@@ -63,7 +64,7 @@ func runWorkflowFixture(t *testing.T, silent, quota bool, source, wantFailure st
 		if e := os.WriteFile(fake, []byte("#!/bin/sh\ncat > /dev/null\nprintf LIMIT >&2\nexit 2\n"), 0o700); e != nil {
 			t.Fatal(e)
 		}
-		cfg = fmt.Sprintf("panel:\n  runners:\n    - {family: a, kind: process, argv: [%q], prompt: stdin, output: stdout, quota_signals: [LIMIT], on_quota: b}\n    - {family: b, kind: harness}\n", fake)
+		cfg = fmt.Sprintf("panel:\n  runners:\n    - {family: a, kind: process, argv: [%q], prompt: stdin, tool_attach: codex, quota_signals: [LIMIT], on_quota: b}\n    - {family: b, kind: harness}\n", fake)
 	}
 	if e := os.WriteFile(filepath.Join(root, ".mindspec/config.yaml"), []byte(cfg), 0o600); e != nil {
 		t.Fatal(e)
@@ -83,7 +84,7 @@ func runWorkflowFixture(t *testing.T, silent, quota bool, source, wantFailure st
 	}
 	bin := filepath.Join(t.TempDir(), "mindspec")
 	build := exec.Command("go", "build", "-o", bin, "./cmd/mindspec")
-	build.Dir = filepath.Join("..", "..")
+	build.Dir = testroot.Root(t)
 	if out, e := build.CombinedOutput(); e != nil {
 		t.Fatalf("fixture binary: %v %s", e, out)
 	}
@@ -94,19 +95,37 @@ func runWorkflowFixture(t *testing.T, silent, quota bool, source, wantFailure st
 	js := `const fs=require('fs'), cp=require('child_process');
 const [bin, root, source, sha, silentArg] = process.argv.slice(1);
 const silent=silentArg==='true'; let agents=0, creates=0, tallies=0;
-const commands=[];
-function execute(command) {
+const commands=[]; let checkoutToken, stdinSubmits=0;
+function execute(command, input) {
+  if(checkoutToken && command.includes(checkoutToken))throw Error('token leaked into command arguments');
   commands.push(command);
   if(command.startsWith('mindspec panel create ')){creates++;if(!command.includes(' --bead ')||!command.includes(' --gate bead'))throw Error('bead create needs --gate bead');return {stdout:'registered',stderr:'',exit:0};}
   if(command.startsWith('mindspec panel tally ')) tallies++;
-  try {return {stdout:cp.execSync(command.replace(/^mindspec /,"'"+bin+"' "),{cwd:root,encoding:'utf8',stdio:['pipe','pipe','pipe']}),stderr:'',exit:0};}
+  try {
+    const stdout=cp.execSync(command.replace(/^mindspec /,"'"+bin+"' "),{cwd:root,input,encoding:'utf8',stdio:['pipe','pipe','pipe']});
+    if(command.startsWith('mindspec panel checkout ')){
+      if(!command.endsWith(' --dispatch'))throw Error('checkout must dispatch');
+      const lines=stdout.trimEnd().split('\n');
+      if(lines.length!==2 || !lines[0].startsWith('/') || !lines[1])throw Error('checkout output contract');
+      checkoutToken=lines[1];
+    }
+    if(command.startsWith('mindspec panel submit ')){
+      if(!command.endsWith(' --token -') || input!==checkoutToken)throw Error('submission needs token on stdin');
+      stdinSubmits++;
+    }
+    return {stdout,stderr:'',exit:0};
+  }
   catch(e){return {stdout:String(e.stdout||''),stderr:String(e.stderr||''),exit:e.status||1};}
 }
 async function agent(prompt,options){
   if(options.label==='panel-command')return execute(prompt.split('\n').at(-1));
   agents++;
+  const supplied=prompt.match(/^Submission token: (.+)$/m);
+  if(!checkoutToken || !supplied || supplied[1]!==checkoutToken)throw Error('reviewer prompt needs checkout token');
+  if(JSON.stringify(options).includes(checkoutToken))throw Error('token leaked outside prompt');
+  if(prompt.split('\n').filter(line=>!line.startsWith('Submission token: ')).some(line=>line.includes(checkoutToken)))throw Error('token leaked outside prompt token line');
   if(!prompt.includes('Do not use the Write tool on a verdict path.')||prompt.includes('using your Write tool')||prompt.includes('using the Write tool'))throw Error('reviewer requests Write tool');
-  const match=prompt.match(/mindspec panel submit --file '([^']+)'/g);
+  const match=prompt.match(/mindspec panel submit --file '([^']+)' --token -/g);
   if(!match||!match.length)throw Error('reviewer has no submit command');
   if(silent)return {};
   const command=match.at(-1), file=command.match(/--file '([^']+)'/)[1];
@@ -115,11 +134,11 @@ async function agent(prompt,options){
   const verdict={schema:2,slot:options.label,round:1,reviewed_sha:sha,status:'final',verdict:'APPROVE',model,rationale:'fixture review',concrete_changes_required:[],commands_run:[]};
   // Simulate a harness Bash step. No Write tool participates.
   fs.writeFileSync(file,JSON.stringify(verdict));
-  const submitted=execute(command);if(submitted.exit!==0)throw Error('submit failed: '+submitted.stdout);
+  const submitted=execute(command,supplied[1]);if(submitted.exit!==0)throw Error('submit failed: '+submitted.stdout);
   return {};
 }
 const AsyncFunction=Object.getPrototypeOf(async function(){}).constructor;
-(async()=>{const result=await new AsyncFunction('args','agent','pipeline',fs.readFileSync(source,'utf8'))({slug:'p',target:'main',round:1,brief_file:root+'/.mindspec/reviews/p/BRIEF.md',bead_id:'test-bead'},agent,async(items,fn)=>Promise.all(items.map(fn)));process.stdout.write(JSON.stringify({result,agents,creates,tallies,commands}));})().catch(e=>{console.error(e);process.exit(1)});`
+(async()=>{const result=await new AsyncFunction('args','agent','pipeline',fs.readFileSync(source,'utf8'))({slug:'p',target:'main',round:1,brief_file:root+'/.mindspec/reviews/p/BRIEF.md',bead_id:'test-bead'},agent,async(items,fn)=>Promise.all(items.map(fn)));if(checkoutToken && JSON.stringify(result).includes(checkoutToken))throw Error('token leaked into result');process.stdout.write(JSON.stringify({result,agents,creates,tallies,commands,stdinSubmits}));})().catch(e=>{console.error(e);process.exit(1)});`
 	cmd := exec.Command("node", "-e", js, bin, root, workflowPath, sha, fmt.Sprint(silent))
 	out, e := cmd.CombinedOutput()
 	if strings.HasPrefix(wantFailure, "slot:") {
@@ -148,8 +167,8 @@ const AsyncFunction=Object.getPrototypeOf(async function(){}).constructor;
 			SlotResults  []panel.SlotStatus `json:"slotResults"`
 			VerifyOutput string             `json:"verifyOutput"`
 		}
-		Agents, Creates, Tallies int
-		Commands                 []string
+		Agents, Creates, Tallies, StdinSubmits int
+		Commands                               []string
 	}
 	if e := json.Unmarshal(out, &result); e != nil {
 		t.Fatalf("workflow JSON: %v %s", e, out)
@@ -184,7 +203,7 @@ const AsyncFunction=Object.getPrototypeOf(async function(){}).constructor;
 			t.Fatalf("silent agent redispatch count or report differs: %s", out)
 		}
 	} else {
-		if result.Agents != 1 || dispatches != 1 || slots[0].Status != "final" || result.Tallies != 1 {
+		if result.Agents != 1 || dispatches != 1 || slots[0].Status != "final" || result.Tallies != 1 || result.StdinSubmits != 1 {
 			t.Fatalf("harness did not submit final: %s", out)
 		}
 		sub, e := panel.LatestSubmissions(dir, 1)
@@ -308,7 +327,7 @@ const AsyncFunction = Object.getPrototypeOf(async function(){}).constructor;
 func TestMsPanelWorkflow_CreateGate(t *testing.T) {
 	bin := filepath.Join(t.TempDir(), "mindspec")
 	build := exec.Command("go", "build", "-o", bin, "./cmd/mindspec")
-	build.Dir = filepath.Join("..", "..")
+	build.Dir = testroot.Root(t)
 	if out, err := build.CombinedOutput(); err != nil {
 		t.Fatalf("fixture binary: %v %s", err, out)
 	}
@@ -383,4 +402,8 @@ let calls=0;
 	if out, err := exec.Command("node", "-e", js, source).CombinedOutput(); err != nil {
 		t.Fatalf("conflicting spec gate: %v %s", err, out)
 	}
+}
+
+func TestS135WorkflowHarnessToken(t *testing.T) {
+	workflowFixture(t, false, false, WorkflowFiles()["ms-panel.js"])
 }

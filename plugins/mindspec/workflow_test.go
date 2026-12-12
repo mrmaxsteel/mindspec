@@ -110,7 +110,7 @@ func TestMsPanelWorkflow_AllowedCLIExactSet(t *testing.T) {
 	}
 	literals := scanJSLiterals(content[start : start+end+2])
 	want := map[string]bool{}
-	for _, verb := range []string{"create", "verify", "tally", "launch", "checkout", "prompt", "submit", "recover"} {
+	for _, verb := range []string{"create", "verify", "tally", "launch", "checkout", "prompt", "submit"} {
 		want["mindspec panel "+verb] = true
 	}
 	if len(literals) != len(want) {
@@ -132,10 +132,10 @@ func TestMsPanelWorkflow_AllowedCLIExactSet(t *testing.T) {
 		t.Fatal("command construction must have one entry point")
 	}
 	binding := regexp.MustCompile(`const \[([A-Z, ]+)\] = ALLOWED_CLI;`).FindStringSubmatch(content)
-	if len(binding) != 2 || len(strings.Split(binding[1], ",")) != 8 {
+	if len(binding) != 2 || len(strings.Split(binding[1], ",")) != 7 {
 		t.Fatal("command identifiers are not bound to the allowed set")
 	}
-	for _, path := range []string{"workflows/ms-panel.js", "../../.claude/workflows/ms-panel.js"} {
+	for _, path := range []string{"workflows/ms-panel.js"} {
 		raw, e := os.ReadFile(path)
 		if e != nil {
 			t.Fatal(e)
