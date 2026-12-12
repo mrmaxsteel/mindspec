@@ -295,6 +295,9 @@ Ad-hoc panels are never scanned by mindspec complete.`,
 		if err != nil {
 			return err
 		}
+		if err := createIsolationRoot(root, isolation); err != nil {
+			return err
+		}
 		ignored := newExecutor(root).CheckSlotIgnore(root, isolation) == nil
 		releaseCheckouts, err := cleanupPriorRound(root, dir, round, ignored)
 		if err != nil {

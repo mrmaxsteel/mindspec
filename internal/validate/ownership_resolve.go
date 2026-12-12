@@ -296,3 +296,54 @@ func impactedDomainsForwardOnlyErrors(exec executor.Executor, root, ownerRef str
 	}
 	return msgs
 }
+
+// checkPlannedDomains uses the completion resolver for each declared path.
+func checkPlannedDomains(r *Result, root string, chunks []WorkChunk, impacted []string) {
+	domains, err := resolveDomains(nil, root, "")
+	if err != nil {
+		r.AddError("plan-path-domain", fmt.Sprintf("cannot read domain ownership: %v", err))
+		return
+	}
+	var paths []string
+	seen := map[string]bool{}
+	for _, chunk := range chunks {
+		for _, path := range chunk.KeyFilePaths {
+			if path != "" && !seen[path] {
+				paths = append(paths, path)
+				seen[path] = true
+			}
+		}
+	}
+	owners, err := AttributeChangedFileDomains(nil, root, "", paths, domains)
+	if err != nil {
+		r.AddError("plan-path-domain", err.Error())
+		return
+	}
+	var missing []string
+	missingSet := map[string]bool{}
+	for _, path := range paths {
+		domain, owned := owners[path]
+		if !owned {
+			r.AddWarning("plan-path-unowned", fmt.Sprintf("planned path %q has no owning domain", path))
+			continue
+		}
+		found := false
+		for _, declared := range impacted {
+			if strings.EqualFold(domain, declared) {
+				found = true
+				break
+			}
+		}
+		if !found {
+			r.AddError("plan-path-domain", fmt.Sprintf("planned path %q belongs to domain %q, which is missing from ## Impacted Domains", path, domain))
+			remedy := fmt.Sprintf("add %q to ## Impacted Domains", domain)
+			if !missingSet[remedy] {
+				missingSet[remedy] = true
+				missing = append(missing, remedy)
+			}
+		}
+	}
+	if len(missing) > 0 {
+		r.Recovery = strings.Join(missing, "; ") + ", then repeat plan validation"
+	}
+}

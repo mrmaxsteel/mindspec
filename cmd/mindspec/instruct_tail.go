@@ -28,6 +28,13 @@ func emitInstructWithNextAction(root, nextAction string) error {
 	return renderInstructTail(root, ctx, true, nextAction)
 }
 
+// emitSpecCreateInstruct keeps guidance bound to the spec just created.
+func emitSpecCreateInstruct(root, specID, worktree string) error {
+	return renderInstructTail(root, &phase.Context{
+		Phase: state.ModeSpec, SpecID: specID, WorktreePath: worktree,
+	}, false)
+}
+
 // resolveContextFn is a test seam for emitInstruct's cwd-based read.
 var resolveContextFn = phase.ResolveContext
 

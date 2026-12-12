@@ -1,6 +1,7 @@
 package config
 
 import (
+	"bytes"
 	"fmt"
 	"io"
 	"os"
@@ -373,7 +374,15 @@ var (
 // SetWarningWriter selects the destination for warnings from later config loads.
 func SetWarningWriter(w io.Writer) { warningWriter = w }
 
-// Load reads .mindspec/config.yaml under root and returns the parsed Config.
+// SetRootResolver connects workspace selection without a package import cycle.
+// The resolver returns the selected config root and the main checkout root.
+func SetRootResolver(resolve func(string) (string, string)) {
+	configRoots = resolve
+}
+
+var configRoots = func(root string) (string, string) { return root, root }
+
+// Load reads .mindspec/config.yaml from the selected workspace root.
 // Results are cached per resolved root path for the lifetime of the process so
 // repeated calls within a single CLI invocation do not re-read or re-parse the
 // file. Callers must not mutate the returned *Config — it is shared across all
@@ -382,6 +391,7 @@ func SetWarningWriter(w io.Writer) { warningWriter = w }
 //
 // Returns DefaultConfig if the file does not exist.
 func Load(root string) (*Config, error) {
+	root, mainRoot := configRoots(root)
 	key, absErr := filepath.Abs(root)
 	if absErr != nil {
 		// Fall back to uncached load if Abs fails — we cannot safely key the cache.
@@ -397,6 +407,15 @@ func Load(root string) (*Config, error) {
 		return entry.cfg, entry.err
 	}
 
+	if root != mainRoot {
+		localPath := filepath.Join(root, ".mindspec", "config.yaml")
+		mainPath := filepath.Join(mainRoot, ".mindspec", "config.yaml")
+		localData, localErr := os.ReadFile(localPath)
+		mainData, mainErr := os.ReadFile(mainPath)
+		if (localErr == nil || os.IsNotExist(localErr)) && (mainErr == nil || os.IsNotExist(mainErr)) && !bytes.Equal(localData, mainData) {
+			fmt.Fprintf(os.Stderr, "warning: config files differ; using %s instead of %s\n", termsafe.Escape(localPath), termsafe.Escape(mainPath))
+		}
+	}
 	cfg, loadErr := loadUncached(root)
 
 	configCache[key] = cachedConfig{cfg: cfg, err: loadErr}

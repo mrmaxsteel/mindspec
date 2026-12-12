@@ -153,6 +153,30 @@ func FindLocalRoot(startDir string) (string, error) {
 	return "", ErrNoRoot
 }
 
+// ConfigRoot selects the caller's linked worktree when it shares root's repository.
+// Other repositories do not affect an explicit root.
+func ConfigRoot(root, startDir string) string {
+	local, err := FindLocalRoot(startDir)
+	if err != nil {
+		return root
+	}
+	main := MainWorktreeRoot(local)
+	want, err := filepath.Abs(MainWorktreeRoot(root))
+	if err != nil || main == local {
+		return root
+	}
+	if resolved, err := filepath.EvalSymlinks(want); err == nil {
+		want = resolved
+	}
+	if resolved, err := filepath.EvalSymlinks(main); err == nil {
+		main = resolved
+	}
+	if main != want {
+		return root
+	}
+	return local
+}
+
 // DocsDir returns the path to the docs directory under root.
 func DocsDir(root string) string {
 	canonical := CanonicalDocsDir(root)

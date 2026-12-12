@@ -165,6 +165,11 @@ func ValidatePlan(root, specID string) *Result {
 	}
 
 	impacted = normalized
+	ownershipRoot := workspace.TreeRootForSpecDir(specDir)
+	if ownershipRoot == "" {
+		ownershipRoot = root
+	}
+	checkPlannedDomains(r, ownershipRoot, fm.WorkChunks, impacted)
 
 	// Build the ADR store ONCE for both the citation and coverage
 	// lanes. mindspec-ew79: the store overlays the tree SpecDir

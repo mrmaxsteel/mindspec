@@ -264,14 +264,14 @@ func TestPanelCheckout_Refusals(t *testing.T) {
 	t.Run("not ignored", func(t *testing.T) {
 		f := newCheckoutFixture(t, ".mindspec-scratch")
 		slotWrite(t, filepath.Join(f.root, ".gitignore"), "")
-		checkoutRefused(t, "mindspec init", "--slot", "R1")
+		checkoutRefused(t, "/.mindspec-scratch/", "--slot", "R1")
 	})
 	t.Run("symlink root component", func(t *testing.T) {
 		f := newCheckoutFixture(t, "outer/scratch")
 		if err := os.Symlink(t.TempDir(), filepath.Join(f.root, "outer")); err != nil {
 			t.Fatal(err)
 		}
-		checkoutRefused(t, "mindspec init", "--slot", "R1")
+		checkoutRefused(t, "use a real directory", "--slot", "R1")
 	})
 	t.Run("abandoned", func(t *testing.T) {
 		f := newCheckoutFixture(t, ".mindspec-scratch")
@@ -883,8 +883,13 @@ func TestPanelCleanup_UnignoredRootNoCheckout(t *testing.T) {
 			if strings.Contains(status, f.isolation+"/") {
 				t.Errorf("cleanup left untracked isolation files:\n%s", status)
 			}
-			if _, err := os.Lstat(scratch); !os.IsNotExist(err) {
-				t.Errorf("cleanup created the isolation root: %v", err)
+			if verb == "create" {
+				entries, err := os.ReadDir(scratch)
+				if err != nil || len(entries) != 0 {
+					t.Errorf("create must leave only an empty isolation root: entries=%v err=%v", entries, err)
+				}
+			} else if _, err := os.Lstat(scratch); !os.IsNotExist(err) {
+				t.Errorf("abandon created the isolation root: %v", err)
 			}
 		})
 	}
@@ -963,8 +968,13 @@ func TestPanelCleanup_IgnoreFailureNoLockFile(t *testing.T) {
 			if verb == "create" && got.Round != 2 || verb == "abandon" && !got.Abandoned {
 				t.Errorf("%s did not update the panel: round=%d abandoned=%t", verb, got.Round, got.Abandoned)
 			}
-			if _, err := os.Lstat(scratch); !os.IsNotExist(err) {
-				t.Errorf("cleanup created files under the isolation root: %v", err)
+			if verb == "create" {
+				entries, err := os.ReadDir(scratch)
+				if err != nil || len(entries) != 0 {
+					t.Errorf("create must leave only an empty isolation root: entries=%v err=%v", entries, err)
+				}
+			} else if _, err := os.Lstat(scratch); !os.IsNotExist(err) {
+				t.Errorf("abandon created the isolation root: %v", err)
 			}
 		})
 	}
