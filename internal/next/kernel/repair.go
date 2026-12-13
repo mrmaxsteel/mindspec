@@ -2,6 +2,7 @@ package kernel
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"strings"
 	"time"
@@ -11,6 +12,12 @@ import (
 	"github.com/mrmaxsteel/mindspec/internal/phase"
 	"github.com/mrmaxsteel/mindspec/internal/termsafe"
 	"github.com/mrmaxsteel/mindspec/internal/workspace"
+)
+
+var (
+	errRepairClosingRecordMismatch   = errors.New("repair record differs from mindspec_closing")
+	errRepairBranchCommitMissing     = errors.New("repair needs the current branch commit")
+	errRepairEvidenceUnsupportedKind = errors.New("step kind has no repair evidence")
 )
 
 func repairable(r Record, lease LeaseRecord, valid bool) error {
@@ -77,15 +84,15 @@ func repairEvidence(s State, r Record) (SubmitOptions, error) {
 			return o, err
 		}
 		if has && pin.RecordSHA256 != receipt.RecordSHA256 {
-			return o, actorFailure("repair record differs from mindspec_closing")
+			return o, errRepairClosingRecordMismatch
 		}
 	case "implement", "fix":
 		o.Commit = rawSubject(s, r.Key())
 		if o.Commit == "" {
-			return o, actorFailure("repair needs the current branch commit")
+			return o, errRepairBranchCommitMissing
 		}
 	default:
-		return o, actorFailure("step kind has no repair evidence")
+		return o, errRepairEvidenceUnsupportedKind
 	}
 	if o.Commit != "" {
 		receipt, err = resolveArtifact(s, o)
