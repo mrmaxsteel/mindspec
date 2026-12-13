@@ -1,6 +1,7 @@
 package main
 
 import (
+	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
@@ -17,6 +18,7 @@ import (
 	"github.com/mrmaxsteel/mindspec/internal/idvalidate"
 	"github.com/mrmaxsteel/mindspec/internal/idvalidate/idrender"
 	"github.com/mrmaxsteel/mindspec/internal/next/kernel"
+	"github.com/mrmaxsteel/mindspec/internal/next/kernel/kernelid"
 	"github.com/mrmaxsteel/mindspec/internal/panel"
 	"github.com/mrmaxsteel/mindspec/internal/phase"
 	"github.com/mrmaxsteel/mindspec/internal/termsafe"
@@ -326,9 +328,25 @@ func tryKernelPanelCreate(cmd *cobra.Command, slug, spec, kind string) (bool, er
 		if target != "" && target != expected {
 			return panelVerbFailure(fmt.Errorf("target must be %s", expected))
 		}
-		// Other steps reduce first. The named gate remains the verb's responsibility.
-		if _, e = kernel.PassExcept(kernel.Rules(), *s, true, gate); e != nil {
+		// An interrupted create must check its original inputs before any
+		// reducer write. In particular, a raw close must not create a retry.
+		countBefore, e := kernel.RoundsForGate(*s, gate)
+		if e != nil {
 			return e
+		}
+		beforeRound, authorized, e := kernel.Decode[kernel.GateRound](s.Records[gate].Metadata, kernel.KeyRound)
+		if e != nil {
+			return e
+		}
+		beforeReg, registeredBefore, e := kernel.Decode[kernel.RegistrationRecord](s.Records[gate].Metadata, kernel.KeyRegistration)
+		if e != nil {
+			return e
+		}
+		interrupted := authorized && countBefore == beforeRound.Round && (!registeredBefore || beforeReg.Round < beforeRound.Round)
+		if !interrupted {
+			if _, e = kernel.PassExcept(kernel.Rules(), *s, true, gate); e != nil {
+				return e
+			}
 		}
 		fresh, e = refreshPanelState(*s)
 		if e != nil {
@@ -370,16 +388,53 @@ func tryKernelPanelCreate(cmd *cobra.Command, slug, spec, kind string) (bool, er
 		if requested, _ := cmd.Flags().GetInt("round"); cmd.Flags().Changed("round") && requested != round.Round {
 			return panelVerbFailure(fmt.Errorf("the authorized round is %d", round.Round))
 		}
+		panelRoot := workspace.TreeRootForSpecDir(s.SpecDir)
+		if panelRoot == "" {
+			panelRoot = s.Root
+		}
+		dir, specDir, e := panelDirFor(panelRoot, s.SpecID, slug, p.Gate)
+		if e != nil {
+			return e
+		}
 		reuse, _ := cmd.Flags().GetBool("reuse-orphan-slots")
+		var taken, created []string
+		if resume {
+			for publishedDir, lines := range s.Ledgers {
+				for _, line := range lines {
+					var event panel.RoundRecord
+					if err := json.Unmarshal(line, &event); err != nil {
+						return err
+					}
+					sameItem := event.BeadID == nil && p.BeadID == nil || event.BeadID != nil && p.BeadID != nil && *event.BeadID == *p.BeadID
+					if event.Record != panel.RecordRound || event.Round != round.Round || event.Spec != s.SpecID || event.Gate != p.Gate || !sameItem {
+						continue
+					}
+					if filepath.Clean(publishedDir) != filepath.Clean(dir) {
+						reuseFlag := ""
+						if len(event.OrphanSlots) > 0 {
+							reuseFlag = " --reuse-orphan-slots"
+						}
+						return guard.NewFailure(fmt.Sprintf("round %d is published as panel %s", round.Round, termsafe.Escape(event.Panel)), fmt.Sprintf("mindspec panel create %s --spec %s --gate %s --target %s%s", shellQuoteTarget(event.Panel), shellQuoteTarget(idrender.Spec(s.SpecID)), p.Gate, shellQuoteTarget(expected), reuseFlag))
+					}
+					taken, created = event.OrphanSlots, event.CreatedSlots
+				}
+			}
+		}
+
+		if !resume {
+			for _, id := range round.Slots {
+				if _, exists := s.Records[id]; !exists {
+					created = append(created, id)
+				}
+			}
+		}
+
 		var orphans []string
 		orphanMetadata := map[string]map[string]any{}
 		for _, id := range s.Steps {
 			r := s.Records[id]
 			t, _, _ := r.Tuple()
-			if t.Gate == gateBase(*s, gate) && t.Kind == "review-slot" && t.Round == round.Round && (r.Status != "closed" || resume) {
-				if !reuse {
-					return guard.NewFailure(fmt.Sprintf("slot %s is open", id), fmt.Sprintf("mindspec panel create %s --spec %s --gate %s --target %s --reuse-orphan-slots", shellQuoteTarget(slug), shellQuoteTarget(idrender.Spec(s.SpecID)), p.Gate, shellQuoteTarget(expected)))
-				}
+			if t.Gate == gateBase(*s, gate) && t.Kind == "review-slot" && t.Round == round.Round && ((!resume && r.Status != "closed") || (resume && (slices.Contains(taken, id) || slices.Contains(created, id)))) {
 				// Only an unpublished, empty slot can be reused. Stored evidence
 				// requires repair by the operator; do not overwrite it.
 				for _, key := range []string{kernel.KeyRecord, kernel.KeyClose, kernel.KeyClosing, kernel.KeyPending} {
@@ -388,8 +443,16 @@ func tryKernelPanelCreate(cmd *cobra.Command, slug, spec, kind string) (bool, er
 					}
 				}
 				if r.Status == "closed" {
-					return panelVerbFailure(fmt.Errorf("cannot reuse a closed slot"))
+					return guard.NewFailure(fmt.Sprintf("slot %s is closed", id), fmt.Sprintf("bd update %s --status open; mindspec panel create %s --spec %s --gate %s --target %s --reuse-orphan-slots", shellQuoteTarget(r.ID), shellQuoteTarget(slug), shellQuoteTarget(idrender.Spec(s.SpecID)), p.Gate, shellQuoteTarget(expected)))
 				}
+				if !reuse && !slices.Contains(created, id) {
+					return guard.NewFailure(fmt.Sprintf("slot %s is open", id), fmt.Sprintf("mindspec panel create %s --spec %s --gate %s --target %s --reuse-orphan-slots", shellQuoteTarget(slug), shellQuoteTarget(idrender.Spec(s.SpecID)), p.Gate, shellQuoteTarget(expected)))
+				}
+
+				if slices.Contains(created, id) {
+					continue
+				}
+
 				lease, _, err := kernel.Decode[kernel.LeaseRecord](r.Metadata, kernel.KeyLease)
 				if err != nil {
 					return err
@@ -443,14 +506,6 @@ func tryKernelPanelCreate(cmd *cobra.Command, slug, spec, kind string) (bool, er
 			}
 			slots[i] = r.Slot
 		}
-		panelRoot := workspace.TreeRootForSpecDir(s.SpecDir)
-		if panelRoot == "" {
-			panelRoot = s.Root
-		}
-		dir, specDir, e := panelDirFor(panelRoot, s.SpecID, slug, p.Gate)
-		if e != nil {
-			return e
-		}
 		if e = checkPanelSlugOwner(s.Root, slug, s.SpecID, p.Gate, dir); e != nil {
 			return e
 		}
@@ -481,7 +536,7 @@ func tryKernelPanelCreate(cmd *cobra.Command, slug, spec, kind string) (bool, er
 			return e
 		}
 		overrides, _ := cmd.Flags().GetStringArray("reviewer")
-		in := panel.CreateInput{Lens: round.Lens, Orchestrated: true, KernelGate: gate, Scope: round.Paths, Spec: s.SpecID, BeadID: p.BeadID, Target: expected, Gate: p.Gate, Round: round.Round, ReviewedHeadSHA: round.Subject, SubjectDigest: digest, Roster: roster, ExpectedReviewers: size, ReviewersOverride: true, ReviewerOverrides: overrides, BriefBody: body, BriefRegions: regions, HasRunner: func(f string) bool { _, ok := cfg.RunnerFor(f); return ok }}
+		in := panel.CreateInput{OrphanSlots: orphans, CreatedSlots: created, Lens: round.Lens, Orchestrated: true, KernelGate: gate, Scope: round.Paths, Spec: s.SpecID, BeadID: p.BeadID, Target: expected, Gate: p.Gate, Round: round.Round, ReviewedHeadSHA: round.Subject, SubjectDigest: digest, Roster: roster, ExpectedReviewers: size, ReviewersOverride: true, ReviewerOverrides: overrides, BriefBody: body, BriefRegions: regions, HasRunner: func(f string) bool { _, ok := cfg.RunnerFor(f); return ok }}
 		checkCreate := panel.CheckCreate
 		if resume {
 			checkCreate = panel.CheckPublishedCreate
@@ -498,7 +553,7 @@ func tryKernelPanelCreate(cmd *cobra.Command, slug, spec, kind string) (bool, er
 		}
 		ignored := newExecutor(s.Root).CheckSlotIgnore(s.Root, isolation) == nil
 		e = phase.WithPhaseLock(s.Root, func() error {
-			if err := s.Store.CheckUnchanged(append([]string{gate}, orphans...)...); err != nil {
+			if err := s.Store.CheckUnchanged(append(append([]string{gate}, orphans...), created...)...); err != nil {
 				return guard.NewFailure("panel inputs changed before the write", fmt.Sprintf("mindspec panel create %s --spec %s --gate %s", shellQuoteTarget(slug), shellQuoteTarget(idrender.Spec(s.SpecID)), p.Gate))
 			}
 			if resume {
@@ -521,6 +576,21 @@ func tryKernelPanelCreate(cmd *cobra.Command, slug, spec, kind string) (bool, er
 					return err
 				}
 			}
+			// New slots and reused leases must exist before the registration
+			// receipt. A retry skips these slots because they were not orphans.
+			for _, id := range created {
+				if _, exists := s.Records[id]; exists {
+					continue
+				}
+				tuple, err := kernelid.Parse(id)
+				if err != nil {
+					return err
+				}
+				if _, err := s.Store.Create(kernel.CreateRecord{ID: id, Parent: gate, Type: "step", Title: "review-slot", Tuple: tuple, Metadata: kernel.Metadata(kernel.KeySubject, kernel.Subject{Commit: round.Subject})}); err != nil {
+					return err
+				}
+			}
+
 			directories := []string{}
 			for _, path := range kernel.RegisteredPanelPaths(*s, gate) {
 				directories = append(directories, strings.TrimSuffix(path, "/"))
@@ -543,13 +613,6 @@ func tryKernelPanelCreate(cmd *cobra.Command, slug, spec, kind string) (bool, er
 			return nil
 		})
 		if e != nil {
-			return e
-		}
-		fresh, e = refreshPanelState(*s)
-		if e != nil {
-			return e
-		}
-		if _, e = kernel.NextAction(fresh, true); e != nil {
 			return e
 		}
 		fmt.Fprintf(cmd.OutOrStdout(), "panel %s registered: round %d, %d expected reviewer(s), reviewed_head_sha %s\n", slug, round.Round, size, round.Subject)

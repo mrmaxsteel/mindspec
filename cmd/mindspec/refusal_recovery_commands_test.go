@@ -378,11 +378,13 @@ func panelRecoveryRows() []refusalRecoveryRow {
 		{"panelKernelGuard", 2, "decision", "answer decision"},
 		{"tryKernelPanelCreate", 1, "brief-file", "--brief-file is not accepted"},
 		{"tryKernelPanelCreate", 2, "unauthorized", "round 1 is not authorized"},
-		{"tryKernelPanelCreate", 3, "slot", "is open"},
-		{"tryKernelPanelCreate", 4, "lens", "must be closed passed before panel create"},
-		{"tryKernelPanelCreate", 5, "absent-spec", "is absent at commit"},
-		{"tryKernelPanelCreate", 6, "spec-ac", "has no Acceptance Criteria section"},
-		{"tryKernelPanelCreate", 7, "stale", "panel inputs changed before the write"},
+		{"tryKernelPanelCreate", 3, "published-slug", "is published as panel"},
+		{"tryKernelPanelCreate", 4, "closed-slot", "is closed"},
+		{"tryKernelPanelCreate", 5, "slot", "is open"},
+		{"tryKernelPanelCreate", 6, "lens", "must be closed passed before panel create"},
+		{"tryKernelPanelCreate", 7, "absent-spec", "is absent at commit"},
+		{"tryKernelPanelCreate", 8, "spec-ac", "has no Acceptance Criteria section"},
+		{"tryKernelPanelCreate", 9, "stale", "panel inputs changed before the write"},
 	}
 	for _, row := range cases {
 		rows = append(rows, refusalRecoveryRow{fmt.Sprintf("cmd/mindspec/panel_kernel.go:%s:%d", row.fn, row.ordinal), row.message, func(t *testing.T) refusalRecoveryFixture {
@@ -411,6 +413,21 @@ func panelRecoveryRows() []refusalRecoveryRow {
 				kerneltest.OpenDecision(f, gate, "reject", 1, "fix", "halt")
 			case "brief-file":
 				args = append(args, "--brief-file", "unused.md")
+			case "closed-slot", "published-slug":
+				step := gate + ".r1.R1"
+				f.Create(step, gate)
+				args = append(args, "--reuse-orphan-slots")
+				f.Fake.FailWrite = f.Fake.Writes + 1
+				err := recoveryCommand(t, panelCreateCmd, args...)
+				if err == nil || !strings.Contains(err.Error(), "injected write failure") {
+					t.Fatalf("missing create fault: %v", err)
+				}
+				f.Fake.FailWrite = 0
+				if row.shape == "closed-slot" {
+					f.Must(f.Store.SetStatusIf(step, "open", "closed"))
+				} else {
+					args[0] = "other-review"
+				}
 			case "slot":
 				f.Create(gate+".r1.R1", gate)
 			case "lens":

@@ -43,6 +43,8 @@ type CarriedEntries struct {
 
 // RoundRecord captures the registration established by create.
 type RoundRecord struct {
+	OrphanSlots       []string     `json:"orphan_slots,omitempty"`
+	CreatedSlots      []string     `json:"created_slots,omitempty"`
 	Lens              string       `json:"lens,omitempty"`
 	Scope             []string     `json:"scope,omitempty"`
 	VerdictSchema     int          `json:"verdict_schema,omitempty"`
@@ -321,6 +323,11 @@ func WriteSnapshot(dir string, p Panel) error {
 	if err := f.Close(); err != nil {
 		return err
 	}
+	if panelFileRenameHook != nil {
+		if err := panelFileRenameHook(filepath.Join(dir, FileName)); err != nil {
+			return err
+		}
+	}
 	return os.Rename(f.Name(), filepath.Join(dir, FileName))
 }
 
@@ -337,6 +344,10 @@ func appendRecordsLocked(dir string, records ...[]byte) error {
 
 // checkRecords requires the panel ledger lock when appendData is true.
 func checkRecords(dir string, appendData bool, records ...[]byte) error {
+	return checkRecordsUsing(dir, appendData, appendDispositionLine, records...)
+}
+
+func checkRecordsUsing(dir string, appendData bool, write func(string, []byte) error, records ...[]byte) error {
 	existing, err := ReadLedger(dir)
 	if err != nil {
 		return err
@@ -388,7 +399,7 @@ func checkRecords(dir string, appendData bool, records ...[]byte) error {
 	if pending.Len() == 0 || !appendData {
 		return nil
 	}
-	return appendDispositionLine(filepath.Join(dir, dispositionsFileName), pending.Bytes())
+	return write(filepath.Join(dir, dispositionsFileName), pending.Bytes())
 }
 
 // submitLockHeldHook runs before Submit reads any mutable state. Tests only.

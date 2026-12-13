@@ -251,7 +251,9 @@ func TestCreate_NeverOverwritesArchive(t *testing.T) {
 	createWrite(t, dir, "BRIEF-round-1.md", "original archive\x1b")
 	createWrite(t, dir, "BRIEF.md", "later working brief")
 	in.Round = 2
-	createMust(t, dir, in)
+	if err := Create(dir, in); err == nil || !strings.Contains(err.Error(), "archive BRIEF differs") {
+		t.Fatalf("conflicting archive was not refused: %v", err)
+	}
 	if got := createRead(t, dir, "BRIEF-round-1.md"); got != "original archive\x1b" {
 		t.Fatalf("existing archive overwritten: %q", got)
 	}
