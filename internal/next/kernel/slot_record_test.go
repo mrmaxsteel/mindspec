@@ -249,7 +249,7 @@ func TestS134Submit_SlotVerdictSizeBound(t *testing.T) {
 	file := attemptVerdict(t, f, "R1", data)
 	before := kerneltest.Snapshot(t, f)
 	_, err := submitActor(t, f, kernel.SubmitOptions{Step: id, Token: lease.SubmissionToken, Artifact: file})
-	assertSubmitRefusal(t, err, fmt.Sprintf("verdict file is larger than %d bytes", panel.MaxVerdictBytes), fmt.Sprintf("make the verdict shorter than %d bytes (put long evidence in a file and name its path), then run the same submit command again", panel.MaxVerdictBytes))
+	assertSubmitRefusal(t, err, fmt.Sprintf("verdict file is larger than %d bytes", panel.MaxVerdictBytes), kernel.SlotPromptRecovery(f.State(), id))
 	if kerneltest.Snapshot(t, f) != before {
 		t.Fatal("an oversized verdict wrote state")
 	}

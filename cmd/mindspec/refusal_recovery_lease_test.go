@@ -119,7 +119,10 @@ func leaseRecoveryRows() []refusalRecoveryRow {
 		s135Runner(t, f)
 		actorCmdGit(t, f, "symbolic-ref", "HEAD", "refs/heads/spec/"+f.SpecID)
 		f.Fake.Records["foreign-child"] = kernel.Record{ID: "foreign-child", Parent: f.ID(args[0]), Type: "task", Status: "open", Labels: []string{"mindspec", "spec:" + f.SpecID}, Metadata: map[string]any{}}
-		return refusalRecoveryFixture{f, func() error { return recoveryCommand(t, submitCmd, args...) }, func(line string) error { return runRefusalRecovery(t, f, line) }}
+		return refusalRecoveryFixture{f, func() error {
+			_, err := kernel.Submit(f.State(), kernel.SubmitOptions{Step: args[0], Token: args[2], Record: args[4]})
+			return err
+		}, func(line string) error { return runRefusalRecovery(t, f, line) }}
 	}})
 	return rows
 }

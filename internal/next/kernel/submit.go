@@ -446,52 +446,6 @@ func leaseSubject(r Record, lease LeaseRecord) (string, error) {
 	return subject.Commit, err
 }
 
-// submitGeneration fences a revoked actor before any close-write hook can run.
-func submitGeneration(r Record, lease LeaseRecord, token string, receipt Receipt, valid bool) (int, error) {
-	if matchesToken(lease, token) {
-		return lease.Generation, nil
-	}
-	history, err := takeHistory(r)
-	if err != nil {
-		return 0, err
-	}
-	for _, take := range history {
-		if token == "" || take.RevokedTokenHash == "" || take.RevokedTokenHash != tokenHash(token) {
-			continue
-		}
-		prefix, _, _ := strings.Cut(token, ".")
-		generation, err := strconv.Atoi(prefix)
-		if err != nil || generation <= 0 || generation != take.Generation-1 || generation >= lease.Generation {
-			return 0, actorFailure("revoked lease generation is invalid")
-		}
-		if valid {
-			if receipt.Generation == generation && receipt.SupersededGeneration == lease.Generation {
-				return generation, nil
-			}
-			return 0, actorFailure("revoked lease refused: step already has a receipt from another generation")
-		}
-		if r.Status == "closed" {
-			return 0, actorFailure("revoked lease refused: step is closed")
-		}
-		pin, has, err := Decode[Closing](r.Metadata, KeyClosing)
-		if err != nil {
-			return 0, err
-		}
-		if has && pin.Generation > generation {
-			return 0, actorFailure("revoked lease refused: mindspec_closing belongs to a newer generation")
-		}
-		subject, err := leaseSubject(r, lease)
-		if err != nil {
-			return 0, err
-		}
-		if take.Subject != subject {
-			return 0, actorFailure("revoked lease refused: step subject changed since the take")
-		}
-		return generation, nil
-	}
-	return 0, actorFailure("lease token is not current")
-}
-
 func actorGit(root string, args ...string) (string, error) {
 	data, err := actorGitBytes(root, args...)
 	return strings.TrimSpace(string(data)), err
@@ -703,10 +657,6 @@ func activeActorRound(s State, r Record) (GateRound, error) {
 	}
 	if t.Kind == "fix" {
 		if check, ok := completionFixCheck(s, r); ok && gate.Status != "closed" {
-			subject, ok, err := Decode[Subject](r.Metadata, KeySubject)
-			if err != nil || !ok || subject.Commit != check.Commit {
-				return GateRound{}, actorFailure("completion fix subject is stale")
-			}
 			return GateRound{Round: t.Round - 1, Subject: check.Commit}, nil
 		}
 	}

@@ -29,7 +29,17 @@ type refusalRecoveryFixture struct {
 	recover func(string) error
 }
 
-var refusalRecoveryRows = append(append(lensRepairRecoveryRows(), commandRecoveryRows()...), leaseRecoveryRows()...)
+var refusalRecoveryRows = func() []refusalRecoveryRow {
+	rows := lensRepairRecoveryRows()
+	for _, group := range [][]refusalRecoveryRow{
+		commandRecoveryRows(), append(leaseRecoveryRows(), leaseCacheRecoveryRow()),
+		submissionTokenRecoveryRows(), recordSubmitRecoveryRows(), submitRecoveryRows(),
+		resumeRecoveryRows(), slotRecordRecoveryRows(), lineageRecoveryRows(), judgementRecoveryRows(),
+	} {
+		rows = append(rows, group...)
+	}
+	return rows
+}()
 
 func lensRepairRecoveryRows() []refusalRecoveryRow {
 	var rows []refusalRecoveryRow
@@ -77,6 +87,9 @@ func lensRepairRecoveryRows() []refusalRecoveryRow {
 }
 
 func TestS135RefusalRecovery(t *testing.T) {
+	refusalRecoveryParent = t
+	refusalRecoveryBases = map[string]refusalRecoveryBase{}
+	t.Cleanup(func() { refusalRecoveryParent = nil; refusalRecoveryBases = nil })
 	t.Setenv("GIT_CONFIG_GLOBAL", "/dev/null")
 	t.Setenv("GIT_CONFIG_SYSTEM", "/dev/null")
 	t.Setenv("GIT_TERMINAL_PROMPT", "0")

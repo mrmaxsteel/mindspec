@@ -91,7 +91,7 @@ func kernelCommandStateAt(root, cwd, spec, target string) (kernel.State, error) 
 		return kernel.State{}, kernel.NoEpicFailure(store)
 	}
 	if len(candidates) != 1 {
-		return kernel.State{}, termsafe.NewFailure("select one spec epic", "bd list --type epic --all --json")
+		return kernel.State{}, termsafe.NewFailure("select one spec epic", "rerun with --spec <id>")
 	}
 	epic := candidates[0]
 	dir, err := workspace.SpecDir(root, spec)

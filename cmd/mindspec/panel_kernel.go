@@ -458,7 +458,7 @@ func tryKernelPanelCreate(cmd *cobra.Command, slug, spec, kind string) (bool, er
 		ignored := newExecutor(s.Root).CheckSlotIgnore(s.Root, isolation) == nil
 		e = phase.WithPhaseLock(s.Root, func() error {
 			if err := s.Store.CheckUnchanged(gate); err != nil {
-				return guard.NewFailure("panel inputs changed before the write", fmt.Sprintf("mindspec next-action --spec %s", shellQuoteTarget(idrender.Spec(s.SpecID))))
+				return guard.NewFailure("panel inputs changed before the write", fmt.Sprintf("mindspec panel create %s --spec %s --gate %s", shellQuoteTarget(slug), shellQuoteTarget(idrender.Spec(s.SpecID)), p.Gate))
 			}
 			release, e := cleanupPriorRound(s.Root, dir, round.Round, ignored)
 			if e != nil {

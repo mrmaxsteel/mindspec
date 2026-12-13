@@ -48,9 +48,6 @@ func prepareSubmission(s State, o SubmitOptions) (SubmitOptions, func(), error) 
 	if o.Lease != "" {
 		return o, noop, termsafe.NewFailure("lease tokens do not authorise agent submissions", recovery)
 	}
-	if s.Store == nil {
-		return o, noop, actorFailure("operation needs a store")
-	}
 	if !o.Repair {
 		if (t.Kind == "implement" || t.Kind == "fix") && o.Record != "" || t.Kind == "review-slot" && o.Record != "" ||
 			recordKind(t.Kind) && (o.Artifact != "" || o.Commit != "") {
@@ -141,8 +138,6 @@ func prepareSubmission(s State, o SubmitOptions) (SubmitOptions, func(), error) 
 		} else if o.Repair {
 			if hasRecord(r) {
 				raw, err = recordBytes(r)
-			} else if o.Record != "" {
-				return o, noop, actorFailure("slot has no mindspec_record; repair it with --artifact and its verdict file")
 			} else {
 				path, e := slotVerdictPath(s, t)
 				if e != nil {
@@ -389,12 +384,9 @@ func stageSlotRegistration(s State, step string) error {
 		return nil
 	}
 	gate := activeGate(s, t.Gate)
-	registration, has, err := Decode[RegistrationRecord](s.Records[gate].Metadata, KeyRegistration)
+	registration, _, err := Decode[RegistrationRecord](s.Records[gate].Metadata, KeyRegistration)
 	if err != nil {
 		return err
-	}
-	if !has {
-		return actorFailure("slot has no registered panel")
 	}
 	// Writing the registration makes the phase compare check gate status and round.
 	return s.Store.WriteMetadata(gate, Metadata(KeyRegistration, registration))

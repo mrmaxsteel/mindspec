@@ -4,6 +4,7 @@ import (
 	"crypto/sha256"
 	"encoding/json"
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
@@ -66,6 +67,7 @@ func runRefusalRecovery(t *testing.T, f *kerneltest.Fixture, line string) error 
 		{"mindspec spec list", specListCmd},
 		{"mindspec panel create", panelCreateCmd},
 		{"mindspec panel launch", panelLaunchCmd},
+		{"mindspec panel prompt", panelPromptCmd},
 		{"mindspec brief", briefCmd},
 		{"mindspec lease", leaseCmd},
 		{"mindspec submit", submitCmd},
@@ -137,21 +139,36 @@ func nextActionRecoveryRows() []refusalRecoveryRow {
 			f, _ := refusalCommandFixture(t)
 			switch i {
 			case 0:
-				f.Fake.Hook = func(args []string) error {
+				f.Fake.Hook = refusalFaultOnce(func(args []string) error {
 					if args[0] == "list" && slices.Contains(args, "--label") {
 						return fmt.Errorf("scoped read fault")
 					}
 					return nil
-				}
+				})
 			case 1:
-				r := f.Fake.Records[f.Epic]
-				r.ID = "other-epic"
-				f.Fake.Records[r.ID] = r
+				actorCmdGit(t, f, "branch", "spec/002-ambiguous")
+				for _, id := range []string{"other-epic", "duplicate-epic"} {
+					r := f.Fake.Records[f.Epic]
+					r.ID = id
+					r.Metadata = maps.Clone(r.Metadata)
+					r.Metadata["spec_id"] = "002-ambiguous"
+					r.Labels = []string{"mindspec", "spec:002-ambiguous"}
+					f.Fake.Records[id] = r
+				}
 			case 2:
 				f.Fake.Records[f.Epic].Metadata[kernel.KeyLinks] = "invalid links"
 			}
-			return refusalRecoveryFixture{f, func() error { return recoveryCommand(t, nextActionCmd, "--spec", f.SpecID) }, func(line string) error {
+			return refusalRecoveryFixture{f, func() error {
+				spec := f.SpecID
+				if i == 1 {
+					spec = "002-ambiguous"
+				}
+				return recoveryCommand(t, nextActionCmd, "--spec", spec)
+			}, func(line string) error {
 				line = strings.ReplaceAll(line, "rerun with --spec <id>", "mindspec next-action --spec "+f.SpecID)
+				if i == 1 {
+					return successfulRefusalRecovery(t, f, line, nextActionCmd)
+				}
 				return runRefusalRecovery(t, f, line)
 			}}
 		}})
@@ -262,12 +279,12 @@ func panelRecoveryRows() []refusalRecoveryRow {
 				locked := false
 				t.Cleanup(phase.SetOperationHookForTest(func(_ string, held bool) { locked = held }))
 				gateID := f.ID(gate)
-				f.Fake.Hook = func(a []string) error {
+				f.Fake.Hook = refusalFaultOnce(func(a []string) error {
 					if locked && len(a) > 1 && a[0] == "show" && a[1] == gateID {
 						return fmt.Errorf("gate read fault")
 					}
 					return nil
-				}
+				})
 			}
 			return refusalRecoveryFixture{f, func() error { return recoveryCommand(t, panelCreateCmd, args...) }, func(line string) error {
 				switch row.shape {
@@ -297,6 +314,9 @@ func panelRecoveryRows() []refusalRecoveryRow {
 					_, err = kernel.NextAction(f.State(), true)
 					return err
 				default:
+					if row.shape == "stale" {
+						return successfulRefusalRecovery(t, f, line, panelCreateCmd)
+					}
 					return runRefusalRecovery(t, f, line)
 				}
 			}}
@@ -330,23 +350,23 @@ func repairRecoveryRows() []refusalRecoveryRow {
 			case 0:
 				epic = "x;invalid"
 			case 1:
-				f.Fake.Hook = func(a []string) error {
+				f.Fake.Hook = refusalFaultOnce(func(a []string) error {
 					if a[0] == "show" {
 						return fmt.Errorf("metadata read fault")
 					}
 					return nil
-				}
+				})
 			case 2:
 				delete(f.Fake.Records[f.Epic].Metadata, "spec_num")
 			case 3:
 				title = "x;bad"
 			case 4:
-				f.Fake.Hook = func(a []string) error {
+				f.Fake.Hook = refusalFaultOnce(func(a []string) error {
 					if kerneltest.IsWrite(a) {
 						return fmt.Errorf("metadata write fault")
 					}
 					return nil
-				}
+				})
 			}
 			return refusalRecoveryFixture{f, func() error { return recoveryCommand(t, repairSpecTitleCmd, epic, title) }, func(line string) error {
 				switch i {
@@ -361,6 +381,9 @@ func repairRecoveryRows() []refusalRecoveryRow {
 				case 3:
 					_, line, _ = strings.Cut(line, "then re-run: ")
 					line = strings.ReplaceAll(line, "<corrected-title>", "Correct title")
+				}
+				if i == 4 {
+					return successfulRefusalRecovery(t, f, line, repairSpecTitleCmd)
 				}
 				return runRefusalRecovery(t, f, line)
 			}}
@@ -378,27 +401,38 @@ func repairRecoveryRows() []refusalRecoveryRow {
 			spec := f.SpecID
 			switch i {
 			case 0:
-				repairFindRootFn = func() (string, error) { return "", fmt.Errorf("root read fault") }
+				failed := false
+				repairFindRootFn = func() (string, error) {
+					if !failed {
+						failed = true
+						return "", fmt.Errorf("root read fault")
+					}
+					return f.Root, nil
+				}
 			case 1:
 				spec = "999-absent"
 			case 2:
-				f.Fake.Hook = func(a []string) error {
+				f.Fake.Hook = refusalFaultOnce(func(a []string) error {
 					if a[0] == "show" {
 						return fmt.Errorf("reconciliation read fault")
 					}
 					return nil
-				}
+				})
 			case 3:
-				f.Fake.Hook = func(a []string) error {
+				f.Fake.Hook = refusalFaultOnce(func(a []string) error {
 					if kerneltest.IsWrite(a) {
 						return fmt.Errorf("phase write fault")
 					}
 					return nil
-				}
+				})
 			case 4:
 				f.Fake.Records[f.Epic].Metadata["mindspec_phase"] = "review"
 			}
 			return refusalRecoveryFixture{f, func() error { return recoveryCommand(t, repairPhaseCmd, spec) }, func(line string) error {
+				line = strings.TrimPrefix(line, "change into a mindspec repository, then run ")
+				if i != 1 {
+					return successfulRefusalRecovery(t, f, line, repairPhaseCmd)
+				}
 				return runRefusalRecovery(t, f, line)
 			}}
 		}})
@@ -507,14 +541,8 @@ func requirementsRecoveryRows() []refusalRecoveryRow {
 				delete(f.Fake.Records, f.Epic)
 				actorCmdStore(t, f)
 			} else {
-				// Fail the first attempted write, then keep the write fault active.
+				// The tracker write fails once; records and git remain unchanged.
 				f.Fake.FailWrite = f.Fake.Writes + 1
-				f.Fake.Hook = func(a []string) error {
-					if kerneltest.IsWrite(a) {
-						return fmt.Errorf("requirements write fault")
-					}
-					return nil
-				}
 			}
 			return refusalRecoveryFixture{f, func() error { return recoveryCommand(t, repairRequirementsCmd, f.SpecID) }, func(line string) error {
 				if i == 0 {
@@ -531,7 +559,7 @@ func requirementsRecoveryRows() []refusalRecoveryRow {
 				if strings.HasPrefix(line, "restore tracker access and run ") {
 					line = strings.TrimPrefix(line, "restore tracker access and run ")
 				}
-				return runRefusalRecovery(t, f, line)
+				return successfulRefusalRecovery(t, f, line, repairRequirementsCmd)
 			}}
 		}})
 	}
@@ -544,13 +572,13 @@ func stateRecoveryRows() []refusalRecoveryRow {
 		f, _ := refusalCommandFixture(t)
 		actorCmdStore(t, f)
 		actorCmdGit(t, f, "symbolic-ref", "HEAD", "refs/heads/main")
-		f.Fake.Hook = func(a []string) error {
+		f.Fake.Hook = refusalFaultOnce(func(a []string) error {
 			if a[0] == "list" && slices.Contains(a, "--type") {
 				return fmt.Errorf("epic discovery fault")
 			}
 			return nil
-		}
-		return refusalRecoveryFixture{f, func() error { return recoveryCommand(t, stateShowCmd) }, func(line string) error {
+		})
+		return refusalRecoveryFixture{f, func() error { return recoveryCommand(t, stateShowCmd, "--spec", "invalid-spec") }, func(line string) error {
 			words := recoveryWords(t, line)
 			if len(words) != 2 || words[0] != "mindspec" || words[1] != "doctor" {
 				t.Fatalf("unexpected doctor command: %q", line)
@@ -568,4 +596,34 @@ func refusalRecoveryBinary(t *testing.T) string {
 	t.Helper()
 	withTestChdir(t, testroot.Root(t))
 	return buildMindspecBinary(t)
+}
+
+// A tool fault is not store or git state. Only its first matching call fails.
+func refusalFaultOnce(fault func([]string) error) func([]string) error {
+	failed := false
+	return func(args []string) error {
+		if failed {
+			return nil
+		}
+		err := fault(args)
+		if err != nil {
+			failed = true
+		}
+		return err
+	}
+}
+
+// Part A retries must succeed after their one-shot tool fault clears.
+func successfulRefusalRecovery(t *testing.T, f *kerneltest.Fixture, line string, cmd *cobra.Command) error {
+	t.Helper()
+	original := cmd.RunE
+	cmd.RunE = func(c *cobra.Command, args []string) error {
+		err := original(c, args)
+		if err != nil {
+			t.Fatalf("recovery retry failed: %v", err)
+		}
+		return nil
+	}
+	defer func() { cmd.RunE = original }()
+	return runRefusalRecovery(t, f, line)
 }

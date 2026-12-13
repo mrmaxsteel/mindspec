@@ -150,9 +150,6 @@ func recordBytes(r Record) ([]byte, error) {
 	if err != nil || !present {
 		return nil, actorFailure("mindspec_record is absent or invalid")
 	}
-	if !utf8.ValidString(text) {
-		return nil, actorFailure("mindspec_record must be valid UTF-8")
-	}
 	return []byte(text), nil
 }
 
