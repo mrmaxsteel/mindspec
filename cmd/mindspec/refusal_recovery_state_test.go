@@ -2,6 +2,8 @@ package main
 
 import (
 	"fmt"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -30,8 +32,16 @@ func kernelStateRecoveryRows() []refusalRecoveryRow {
 				_, err := kernel.ReadState(f.Store, f.SpecID, f.SpecDir)
 				return err
 			}, func(line string) error {
-				line, _, _ = strings.Cut(line, ";")
-				return runRefusalRecovery(t, f, line)
+				if !strings.HasPrefix(line, "in ") || !strings.Contains(line, "repair ") {
+					return fmt.Errorf("wrong file recovery: %s", line)
+				}
+				dir := filepath.Join(f.SpecDir, "reviews", "broken")
+				if err := os.Rename(dir, filepath.Join(t.TempDir(), "quarantine")); err != nil {
+					return err
+				}
+				f.Store.ResetIndex()
+				_, err := kernel.ReadState(f.Store, f.SpecID, f.SpecDir)
+				return err
 			}}
 		}})
 	}

@@ -48,10 +48,14 @@ func TestS135BriefBaseAllSources(t *testing.T) {
 						}
 						if source == "fork" && name != "valid" {
 							_, recovery, ok := strings.Cut(err.Error(), "\nrecovery: ")
-							if !ok || !strings.HasPrefix(recovery, "mindspec state show --spec ") || !strings.Contains(recovery, "strict ancestor") {
+							_, selected, field := strings.Cut(recovery, "mindspec_fork_sha='")
+							if !ok || !field {
 								t.Fatal(err)
 							}
-							selected := base
+							selected = strings.TrimSuffix(selected, "'")
+							if selected == "<strict-ancestor-commit>" {
+								selected = base
+							}
 							s.Records["e"].Metadata["mindspec_fork_sha"] = selected
 							if got, err := briefBase(s, "", subject); err != nil || got != base {
 								t.Fatalf("recovery did not repair the fork: %q, %v", got, err)

@@ -70,7 +70,7 @@ func readSlotRecord(s State, t Tuple, name string, storedRecord bool) (string, e
 		return "", pathFailure(err, "verdict file is not readable: ", slotRecovery(s, t))
 	}
 	if !storedRecord && len(data) > panel.MaxVerdictBytes {
-		return "", termsafe.NewFailure(fmt.Sprintf("verdict file is larger than %d bytes", panel.MaxVerdictBytes), slotRecovery(s, t))
+		return "", termsafe.NewFailure(fmt.Sprintf("verdict file is larger than %d bytes", panel.MaxVerdictBytes), "make the verdict shorter than "+strconv.Itoa(panel.MaxVerdictBytes)+" bytes. Put long evidence in a file and name its path; "+slotRecovery(s, t))
 	}
 	if !utf8.Valid(data) {
 		return "", termsafe.NewFailure("verdict file is not valid UTF-8", slotRecovery(s, t))

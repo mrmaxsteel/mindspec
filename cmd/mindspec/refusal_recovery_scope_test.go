@@ -2,6 +2,8 @@ package main
 
 import (
 	"fmt"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -27,7 +29,7 @@ func scopeRecoveryRows() []refusalRecoveryRow {
 	for _, row := range cases {
 		rows = append(rows, refusalRecoveryRow{fmt.Sprintf("internal/next/kernel/scope.go:%s:%d", row.fn, row.ordinal), row.message, func(t *testing.T) refusalRecoveryFixture {
 			var f *kerneltest.Fixture
-			if row.shape == "witness" {
+			if row.shape == "witness" || row.shape == "epic" {
 				f, _ = refusalCommandFixture(t)
 			} else {
 				f, _ = sharedRefusalBase(t, "scope", func(t *testing.T) (*kerneltest.Fixture, []string) {
@@ -61,6 +63,7 @@ func scopeRecoveryRows() []refusalRecoveryRow {
 				actorCmdGit(t, f, "symbolic-ref", "HEAD", "refs/heads/main")
 			case "epic":
 				delete(f.Fake.Records, f.Epic)
+				refusalDraftSpec(t, f)
 			case "witness":
 				rebindWrite(t, f.Root, ".mindspec/specs/"+f.SpecID+"/reviews/broken/panel.json", "{")
 			}
@@ -76,6 +79,9 @@ func scopeRecoveryRows() []refusalRecoveryRow {
 					return err
 				}
 			}, func(line string) error {
+				if row.shape == "epic" {
+					return runDraftApprovalRecovery(t, f, line)
+				}
 				if strings.HasPrefix(line, "rerun with --spec ") {
 					selected := f.SpecID
 					if row.shape == "other" {
@@ -89,7 +95,16 @@ func scopeRecoveryRows() []refusalRecoveryRow {
 					_, err := kernel.ResolveScope(kernel.NewStore(f.Root, "", f.Fake.Run), f.Root, selected, "")
 					return err
 				}
-				line, _, _ = strings.Cut(line, ";")
+				if row.shape == "witness" {
+					if line != "repair the named panel.json file, then rerun the command" {
+						return fmt.Errorf("wrong witness recovery: %s", line)
+					}
+					if err := os.Rename(filepath.Join(f.SpecDir, "reviews", "broken"), filepath.Join(t.TempDir(), "quarantine")); err != nil {
+						return err
+					}
+					_, err := kernel.EnrolmentWitness(f.Fake.Records[f.Epic], nil, f.SpecDir)
+					return err
+				}
 				return runRefusalRecovery(t, f, line)
 			}}
 		}})

@@ -42,17 +42,23 @@ func submissionTokenRecoveryRows() []refusalRecoveryRow {
 		rows = append(rows, refusalRecoveryRow{fmt.Sprintf("internal/next/kernel/submission_token.go:%s:%d", row.fn, row.ordinal), row.message, func(t *testing.T) refusalRecoveryFixture {
 			var f *kerneltest.Fixture
 			var o kernel.SubmitOptions
+			var cleanPayload []byte
 			slot := row.shape == "no-evidence" || row.shape == "no-panel" || row.shape == "slot-target" || row.shape == "runner"
-			if slot || row.shape == "invalid-token" {
+			if slot || row.shape == "invalid-token" || row.shape == "credential" {
 				kind := "review-slot"
 				if !slot {
 					kind = "lens"
+				}
+				if row.shape == "credential" {
+					kind = "implement"
 				}
 				var args []string
 				f, args = sharedRefusalBase(t, kind, func(t *testing.T) (*kerneltest.Fixture, []string) { return s135SubmitCase(t, kind) })
 				o = kernel.SubmitOptions{Step: args[0], Token: args[2]}
 				if slot {
 					o.Artifact = args[4]
+				} else if row.shape == "credential" {
+					cleanPayload = refusalJSON(t, map[string]string{"step": o.Step, "commit": args[4]})
 				} else {
 					o.Record = args[4]
 				}
@@ -71,6 +77,7 @@ func submissionTokenRecoveryRows() []refusalRecoveryRow {
 				o = kernel.SubmitOptions{Step: step, Token: "submission-secret"}
 				f.Must(f.Store.WriteMetadata(step, kernel.Metadata(kernel.KeyLease, kernel.LeaseRecord{Generation: 1, TokenHash: "sha256:lease", Expires: kernel.Now().Add(time.Hour)})))
 			}
+			actorCmdGit(t, f, "symbolic-ref", "HEAD", "refs/heads/spec/"+f.SpecID)
 			switch row.shape {
 			case "no-lease":
 				delete(f.Fake.Records[f.ID(o.Step)].Metadata, kernel.KeyLease)
@@ -146,7 +153,7 @@ func submissionTokenRecoveryRows() []refusalRecoveryRow {
 						t.Fatalf("wrong recovery: %s", line)
 					}
 					next := o
-					next.Payload = []byte(`{"step":"` + o.Step + `","commit":""}`)
+					next.Payload = cleanPayload
 					_, err := kernel.Submit(f.State(), next)
 					return err
 				case "lease-token", "target-generation", "invalid-token":
@@ -162,4 +169,27 @@ func submissionTokenRecoveryRows() []refusalRecoveryRow {
 		}})
 	}
 	return rows
+}
+
+func TestS135RefusalRecoveryClosedToken(t *testing.T) {
+	t.Setenv("GIT_CONFIG_GLOBAL", "/dev/null")
+	t.Setenv("GIT_CONFIG_SYSTEM", "/dev/null")
+	f, args := s135SubmitCase(t, "lens")
+	o := kernel.SubmitOptions{Step: args[0], Token: args[2], Record: args[4]}
+	_, err := kernel.Submit(f.State(), o)
+	f.Must(err)
+	before := kerneltest.Snapshot(t, f)
+	wrong := o
+	wrong.Token = "wrong-token"
+	_, err = kernel.Submit(f.State(), wrong)
+	want := "recovery: use the original submission token; no command can issue a token for a closed step"
+	if err == nil || !strings.HasSuffix(err.Error(), want) {
+		t.Fatalf("closed token recovery: %v", err)
+	}
+	if before != kerneltest.Snapshot(t, f) || f.State().Records[o.Step].Status != "closed" {
+		t.Fatal("wrong token changed the closed result")
+	}
+	// The holder's original token can retry the same result without reopening.
+	_, err = kernel.Submit(f.State(), o)
+	f.Must(err)
 }

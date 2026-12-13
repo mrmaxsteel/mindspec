@@ -117,12 +117,18 @@ func TestS135RefusalRecovery(t *testing.T) {
 			}
 			// Snapshot itself resets the store's read index. It does not change the
 			// records, refs or working tree seen by the recovery command.
-			recovered := c.recover(recovery[0])
-			if recovered != nil && strings.Contains(recovered.Error(), row.message) {
-				t.Fatalf("recovery repeats its refusal: %v", recovered)
+			if err := checkRefusalRecovery(c, recovery[0]); err != nil {
+				t.Fatal(err)
 			}
 		})
 	}
+}
+
+func checkRefusalRecovery(c refusalRecoveryFixture, line string) error {
+	if err := c.recover(line); err != nil {
+		return fmt.Errorf("recovery must succeed: %w", err)
+	}
+	return nil
 }
 
 // refusalSites counts syntax nodes in the complete governed source set.
@@ -216,5 +222,55 @@ func TestS135RefusalSetCoverage(t *testing.T) {
 	sort.Strings(missing)
 	if len(missing) > 0 {
 		t.Fatalf("%d of %d refusal sites have no recovery fixture:\n%s", len(missing), len(sites), strings.Join(missing, "\n"))
+	}
+	t.Logf("AST source scan: %d refusal sites covered by %d rows", len(sites), len(rows))
+}
+
+// Use the same row runner as the table. A successful inspection and an
+// unrelated failure both leave the bad fork intact and must fail the row.
+func TestS135RefusalRecoveryRejectsWrongCommand(t *testing.T) {
+	t.Setenv("GIT_CONFIG_GLOBAL", "/dev/null")
+	t.Setenv("GIT_CONFIG_SYSTEM", "/dev/null")
+	t.Setenv("GIT_TERMINAL_PROMPT", "0")
+	t.Setenv("GIT_ASKPASS", "/usr/bin/false")
+	var row refusalRecoveryRow
+	for _, candidate := range briefRecoveryRows() {
+		if candidate.site == "internal/next/kernel/brief.go:briefBase:1" {
+			row = candidate
+		}
+	}
+	if row.setup == nil {
+		t.Fatal("fork recovery row missing")
+	}
+	for _, wrong := range []string{"mindspec spec list", "mindspec lease 'no-such-step'", "bd show '%s'; mindspec spec list", "bd show '%s'; mindspec lease 'no-such-step'", "bd update '%s' --set-metadata mindspec_fork_sha='<subject>'"} {
+		t.Run(wrong, func(t *testing.T) {
+			c := row.setup(t)
+			if err := c.refuse(); err == nil || !strings.Contains(err.Error(), row.message) {
+				t.Fatalf("missing fork refusal: %v", err)
+			}
+			command := strings.ReplaceAll(wrong, "%s", c.fixture.Epic)
+			round, _, err := kernel.Decode[kernel.GateRound](c.fixture.State().Records[c.fixture.Epic+".final"].Metadata, kernel.KeyRound)
+			c.fixture.Must(err)
+			command = strings.ReplaceAll(command, "<subject>", round.Subject)
+			if err := checkRefusalRecovery(c, command); err == nil {
+				t.Fatalf("wrong recovery passed the row: %s", command)
+			}
+		})
+	}
+	for _, separator := range []string{"; ", " && "} {
+		t.Run("all-commands/"+separator, func(t *testing.T) {
+			c := row.setup(t)
+			err := c.refuse()
+			if err == nil {
+				t.Fatal("missing fork refusal")
+			}
+			_, recovery, ok := strings.Cut(err.Error(), "\nrecovery: ")
+			if !ok {
+				t.Fatal(err)
+			}
+			if err := checkRefusalRecovery(c, "bd show '"+c.fixture.Epic+"'"+separator+recovery); err != nil {
+				t.Fatalf("complete recovery failed: %v", err)
+			}
+		})
 	}
 }

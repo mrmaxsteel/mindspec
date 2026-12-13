@@ -27,6 +27,7 @@ func judgementRecoveryRows() []refusalRecoveryRow {
 	for i, row := range cases {
 		rows = append(rows, refusalRecoveryRow{fmt.Sprintf("internal/next/kernel/judge.go:validateJudgement:%d", i+1), row.message, func(t *testing.T) refusalRecoveryFixture {
 			f, args := sharedRefusalBase(t, "change-judge", func(t *testing.T) (*kerneltest.Fixture, []string) { return s135SubmitCase(t, "change-judge") })
+			actorCmdGit(t, f, "symbolic-ref", "HEAD", "refs/heads/spec/"+f.SpecID)
 			gate := f.Items[0] + ".review"
 			data, err := os.ReadFile(args[4])
 			f.Must(err)
@@ -70,9 +71,13 @@ func judgementRecoveryRows() []refusalRecoveryRow {
 			}
 			o := kernel.SubmitOptions{Step: args[0], Token: args[2], Record: refusalExternalRecord(t, f, refusalJSON(t, judgement))}
 			// Keep the malformed gate shape intact until the actor validates it.
-			t.Cleanup(kernel.ReplaceRulesForTest(kernel.NewRegistry()))
 			state := f.State()
-			return refusalRecoveryFixture{f, func() error { _, err := kernel.Submit(state, o); return err }, func(line string) error { return runRefusalRecovery(t, f, line) }}
+			return refusalRecoveryFixture{f, func() error {
+				restore := kernel.ReplaceRulesForTest(kernel.NewRegistry())
+				defer restore()
+				_, err := kernel.Submit(state, o)
+				return err
+			}, func(line string) error { return runRefusalRecovery(t, f, line) }}
 		}})
 	}
 	return rows

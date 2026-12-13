@@ -217,22 +217,36 @@ func submitRecoveryRows() []refusalRecoveryRow {
 			case "bad-answer":
 				o.Answer = "unknown"
 			case "repair-reason":
+				data, err := os.ReadFile(o.Record)
+				f.Must(err)
+				f.Must(f.Store.WriteMetadata(o.Step, kernel.Metadata(kernel.KeyRecord, string(data))))
+				closeUnreceiptedActor(t, f, o.Step)
 				o.Repair = true
 			case "repair-lease":
+				data, err := os.ReadFile(o.Record)
+				f.Must(err)
+				f.Must(f.Store.WriteMetadata(o.Step, kernel.Metadata(kernel.KeyRecord, string(data))))
+				closeUnreceiptedActor(t, f, o.Step)
 				o.Repair = true
 				o.Reason = "Recover"
 				o.Lease = "unused"
 			case "stray-reason":
 				o.Reason = "Recover"
 			}
-			if row.shape == "no-gate" || row.shape == "lens-attempt" || row.shape == "panel-only" || row.shape == "verdict-subject" {
-				t.Cleanup(kernel.ReplaceRulesForTest(kernel.NewRegistry()))
-			}
+			isolatedRules := row.shape == "no-gate" || row.shape == "lens-attempt" || row.shape == "panel-only" || row.shape == "verdict-subject"
+			actorCmdGit(t, f, "symbolic-ref", "HEAD", "refs/heads/spec/"+f.SpecID)
 			state := f.State()
 			if row.shape == "store" {
 				state.Store = nil
 			}
-			return refusalRecoveryFixture{f, func() error { _, err := kernel.Submit(state, o); return err }, func(line string) error {
+			return refusalRecoveryFixture{f, func() error {
+				if isolatedRules {
+					restore := kernel.ReplaceRulesForTest(kernel.NewRegistry())
+					defer restore()
+				}
+				_, err := kernel.Submit(state, o)
+				return err
+			}, func(line string) error {
 				switch row.shape {
 				case "repair-reason", "repair-lease", "stray-reason":
 					if !strings.Contains(line, "then run") {

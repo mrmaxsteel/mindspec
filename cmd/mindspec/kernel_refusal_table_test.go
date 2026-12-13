@@ -336,7 +336,7 @@ func binaryEmptyVerifyRefusal(t *testing.T, bin string) {
 	f.Must(f.Store.WriteMetadata(v.Step, map[string]any{kernel.KeyFindings: []kernel.Finding{}, kernel.KeyClosing: kernel.Closing{At: kernel.Now(), Conflict: &kernel.ClosingIdentity{Generation: 2}}}))
 	store := actorCmdStore(t, f)
 	raw, err := tokenBinaryIn(t, f, f.Root, bin, "next-action", f.SpecID, "--apply")
-	expected := "Error: rule refused-round: internal error: a complete refused round has no findings\nrecovery: mindspec next-action\n"
+	expected := "Error: rule refused-round: internal error: a complete refused round has no findings\nrecovery: restore the findings in the closing record for '" + v.Step + "'; no command can recover lost findings\n"
 	if err == nil || string(raw) != expected {
 		t.Fatalf("empty refused round: got %q err %v want %q", raw, err, expected)
 	}

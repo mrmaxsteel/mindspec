@@ -33,6 +33,10 @@ func slotRecordRecoveryRows() []refusalRecoveryRow {
 			f, args := sharedRefusalBase(t, "review-slot", func(t *testing.T) (*kerneltest.Fixture, []string) { return s135SubmitCase(t, "review-slot") })
 			o := kernel.SubmitOptions{Step: args[0], Token: args[2], Artifact: args[4]}
 			gate := f.Items[0] + ".review"
+			originalVerdict, err := os.ReadFile(args[4])
+			f.Must(err)
+			// Register seeds ledger/store evidence; panel prompt also needs its brief file.
+			rebindWrite(t, f.Root, ".mindspec/specs/"+f.SpecID+"/reviews/review/BRIEF.md", "Review the change.\n")
 			switch row.shape {
 			case "directory":
 				o.Artifact = filepath.Dir(o.Artifact)
@@ -79,7 +83,15 @@ func slotRecordRecoveryRows() []refusalRecoveryRow {
 				if strings.Contains(line, ", then write the verdict") {
 					line, _, _ = strings.Cut(line, ", then ")
 				}
-				return runRefusalRecovery(t, f, line)
+				if err := runRefusalRecovery(t, f, line); err != nil {
+					return err
+				}
+				if row.shape == "size" || row.shape == "utf8" || row.shape == "directory" || row.shape == "outside" {
+					// Follow the prompt with a corrected verdict and its real submit.
+					f.Must(os.WriteFile(args[4], originalVerdict, 0600))
+					return executeRecovery(t, submitCmd, o.Step, "--token", o.Token, "--artifact", args[4])
+				}
+				return nil
 			}}
 		}})
 	}

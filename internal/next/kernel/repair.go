@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/mrmaxsteel/mindspec/internal/idvalidate/idrender"
+	"github.com/mrmaxsteel/mindspec/internal/next/kernel/kernelid"
 	"github.com/mrmaxsteel/mindspec/internal/panel"
 	"github.com/mrmaxsteel/mindspec/internal/phase"
 	"github.com/mrmaxsteel/mindspec/internal/termsafe"
@@ -174,7 +175,7 @@ func RepairLens(s State, step, reason string) error {
 		return termsafe.NewFailure("repair lens requires a lens step", "run mindspec next-action --spec "+briefQuote(s.SpecID))
 	}
 	if r.Status != "closed" {
-		return termsafe.NewFailure("lens repair requires a closed step", "run mindspec lease "+briefQuote(r.Key()))
+		return termsafe.NewFailure("lens repair requires a closed step", "run "+submissionLeaseCommand(s, r))
 	}
 	if s.Store == nil {
 		return actorFailure("operation needs a store")
@@ -226,6 +227,39 @@ func RepairLens(s State, step, reason string) error {
 		return err
 	}
 	fence := map[string]any{"step": r.Key(), "count": len(history) + 1, "repair": audit, "previous": recordDigest(priorFence)}
+	// Read every gate attempt, including closed predecessors. A pending round
+	// has a lens pointer before panel create, so only its registration makes
+	// that pointer used. Prior rounds have already been superseded.
+	used := false
+	records, err := s.Store.All()
+	if err != nil {
+		return err
+	}
+	for _, g := range records {
+		t, err := kernelid.Parse(g.Key())
+		if err != nil || (t.Kind != "bead-gate" && t.Kind != "final-gate") {
+			continue
+		}
+		round, hasRound, err := Decode[GateRound](g.Metadata, KeyRound)
+		if err != nil {
+			return err
+		}
+		reg, registered, err := Decode[RegistrationRecord](g.Metadata, KeyRegistration)
+		if err != nil {
+			return err
+		}
+		if registered && (!hasRound || round.Round < 1 || reg.Round < 1) {
+			return fmt.Errorf("cannot read the registered round of gate %s", g.Key())
+		}
+		if registered && round.Round <= reg.Round && round.Lens == r.Key() {
+			used = true
+		}
+		for prior := round.Prior; prior != nil; prior = prior.Prior {
+			if prior.Lens == r.Key() {
+				used = true
+			}
+		}
+	}
 	return phase.WithPhaseLock(s.Root, func() error {
 		if err := s.Store.CheckUnchanged(r.Key(), gate.Key()); err != nil {
 			return err
@@ -236,6 +270,9 @@ func RepairLens(s State, step, reason string) error {
 			return err
 		}
 		for _, reg := range regs {
+			if reg.Err != nil {
+				return reg.Err
+			}
 			lines, err := panel.ReadLedger(reg.Dir)
 			if err != nil {
 				return err
@@ -246,9 +283,12 @@ func RepairLens(s State, step, reason string) error {
 					return err
 				}
 				if round.Record == panel.RecordRound && round.Lens == r.Key() {
-					return termsafe.NewFailure("lens step is used by a panel round: "+r.Key(), "run mindspec next-action --spec "+briefQuote(s.SpecID)+" --apply")
+					used = true
 				}
 			}
+		}
+		if used {
+			return termsafe.NewFailure("lens step is used by a panel round: "+r.Key(), "run mindspec next-action --spec "+briefQuote(s.SpecID)+" --apply")
 		}
 		// This write invalidates a panel create prepared before this repair.
 		if err := s.Store.WriteMetadata(gate.Key(), Metadata("mindspec_lens_repair", fence)); err != nil {

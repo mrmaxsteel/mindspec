@@ -3,7 +3,6 @@ package main
 import (
 	"fmt"
 	"os"
-	"strings"
 	"testing"
 
 	"github.com/mrmaxsteel/mindspec/internal/next/kernel"
@@ -55,8 +54,6 @@ func repairEvidenceRecoveryRows() []refusalRecoveryRow {
 			}
 			state := f.State()
 			return refusalRecoveryFixture{f, func() error { _, err := kernel.Submit(state, o); return err }, func(line string) error {
-				// The printed retry includes an explanation after the command.
-				line, _, _ = strings.Cut(line, ";")
 				return runRefusalRecovery(t, f, line)
 			}}
 		}})

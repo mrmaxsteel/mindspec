@@ -28,7 +28,19 @@ func SubmissionRecovery(s State, step string) string {
 		}
 		return panel.SlotTokenRecovery("<slug>", fmt.Sprintf("R%d", t.Slot), "harness")
 	}
-	return "use --token - with the submission token from mindspec lease " + briefQuote(step)
+	if r.Status == "closed" {
+		return "use the original submission token; no command can issue a token for a closed step"
+	}
+	return "use --token - with the submission token from " + submissionLeaseCommand(s, r)
+}
+
+func submissionLeaseCommand(s State, r Record) string {
+	command := "mindspec lease " + briefQuote(r.Key())
+	lease, _, err := CurrentLease(s, r)
+	if err == nil && lease.TokenHash != "" && lease.Expires.After(Now()) {
+		command += " --take --reason 'Replace the submission token'"
+	}
+	return command
 }
 
 func noCurrentLease(step string) error {

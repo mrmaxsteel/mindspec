@@ -37,3 +37,25 @@ func TestS135FakeLabelFilter(t *testing.T) {
 		t.Fatalf("label filter returned %s", data)
 	}
 }
+
+func TestS135FakeSetMetadata(t *testing.T) {
+	f := NewFakeBD()
+	f.Records["test-1"] = kernel.Record{ID: "test-1", Metadata: map[string]any{"kept": true, "fork": "old"}}
+	_, err := f.Run("update", "test-1", "--set-metadata", "fork=abc123", "--set-metadata", "count=2", "--set-metadata", "flag=false", "--set-metadata", "empty=null", "--set-metadata", `object={"a":1}`, "--set-metadata", "fork=last")
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := f.Records["test-1"].Metadata
+	if len(got) != 6 || got["kept"] != true || got["fork"] != "last" || got["count"] != float64(2) || got["flag"] != false || got["empty"] != nil || got["object"] != `{"a":1}` {
+		t.Fatalf("wrong incremental metadata semantics: %+v", got)
+	}
+	for _, args := range [][]string{{"--set-metadata", "missing"}, {"--set-metadata", "=value"}, {"--metadata", "{}", "--set-metadata", "x=y"}} {
+		_, err := f.Run(append([]string{"update", "test-1"}, args...)...)
+		if err == nil {
+			t.Fatalf("accepted invalid edit %q", args)
+		}
+		if f.Records["test-1"].Metadata["kept"] != true {
+			t.Fatal("failed edit changed metadata")
+		}
+	}
+}

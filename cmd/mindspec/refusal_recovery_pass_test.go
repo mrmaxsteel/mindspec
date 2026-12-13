@@ -4,7 +4,6 @@ import (
 	"crypto/sha256"
 	"fmt"
 	"os"
-	"strings"
 	"testing"
 
 	"github.com/mrmaxsteel/mindspec/internal/next/kernel"
@@ -15,12 +14,18 @@ func rejectedRoundRecoveryRow() refusalRecoveryRow {
 	return refusalRecoveryRow{"internal/next/kernel/reject.go:refusedRound:1", "internal error: a complete refused round has no findings", func(t *testing.T) refusalRecoveryFixture {
 		f, args := sharedRefusalBase(t, "verify-refused", func(t *testing.T) (*kerneltest.Fixture, []string) { return s135SubmitCase(t, "verify") })
 		actorCmdGit(t, f, "symbolic-ref", "HEAD", "refs/heads/spec/"+f.SpecID)
+		original := f.State().Records[args[0]]
 		f.Must(f.Store.WriteMetadata(args[0], kernel.Metadata(kernel.KeyFindings, []kernel.Finding{})))
 		f.Must(f.Store.WriteMetadata(args[0], kernel.Metadata(kernel.KeyClosing, kernel.Closing{At: kernel.Now(), Conflict: &kernel.ClosingIdentity{Generation: 2}})))
 		state := f.State()
 		return refusalRecoveryFixture{f, func() error { _, err := kernel.NextAction(state, false); return err }, func(line string) error {
-			line, _, _ = strings.Cut(line, ";")
-			return runRefusalRecovery(t, f, line)
+			want := "restore the findings in the closing record for '" + args[0] + "'; no command can recover lost findings"
+			if line != want {
+				return fmt.Errorf("wrong findings recovery: %s", line)
+			}
+			f.Must(f.Store.WriteMetadata(args[0], map[string]any{kernel.KeyFindings: original.Metadata[kernel.KeyFindings], kernel.KeyClosing: original.Metadata[kernel.KeyClosing]}))
+			_, err := kernel.NextAction(f.State(), false)
+			return err
 		}}
 	}}
 }

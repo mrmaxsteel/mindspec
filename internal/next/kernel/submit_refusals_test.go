@@ -808,7 +808,7 @@ func verifyProjectionRefusal(t *testing.T, producer string) {
 		f.Must(f.Store.WriteMetadata(id, kernel.Metadata(kernel.KeyFindings, []kernel.Finding{})))
 		f.Must(f.Store.WriteMetadata(id, kernel.Metadata(kernel.KeyClosing, kernel.Closing{At: kernel.Now(), Conflict: &kernel.ClosingIdentity{Generation: 2}})))
 		_, err = kernel.NextAction(f.State(), true)
-		assertSubmitRefusal(t, err, "a complete refused round has no findings", "bd show "+"'"+id+"'; inspect the closing record and restore its findings before retry")
+		assertSubmitRefusal(t, err, "a complete refused round has no findings", "restore the findings in the closing record for "+"'"+id+"'; no command can recover lost findings")
 		return
 	case "VerifyRetallyFits.read", "VerifyRetallyFits.coverage", "VerifyRetallyFits.round-files", "VerifyRetallyFits.verdict-read":
 		v.Returns = v.Returns[:0]

@@ -2,15 +2,23 @@ package main
 
 import (
 	"encoding/json"
+	"errors"
+	"fmt"
+	"os"
+	"strings"
 	"testing"
 
+	"github.com/mrmaxsteel/mindspec/internal/approve"
+	"github.com/mrmaxsteel/mindspec/internal/executor"
 	"github.com/mrmaxsteel/mindspec/internal/next/kernel"
 	"github.com/mrmaxsteel/mindspec/internal/next/kernel/kerneltest"
+	"github.com/mrmaxsteel/mindspec/internal/phase"
+	"github.com/mrmaxsteel/mindspec/internal/validate"
 )
 
 // New kernel rows share a git repository and a valid base per actor kind.
 // Each row restores the raw tracker records before it adds its refusal shape.
-// No recovery in these groups changes refs or tracked files.
+// A row that changes files uses its own repository.
 type refusalRecoveryBase struct {
 	fixture *kerneltest.Fixture
 	records []byte
@@ -25,6 +33,7 @@ func sharedRefusalBase(t *testing.T, group string, build func(*testing.T) (*kern
 	base, ok := refusalRecoveryBases[group]
 	if !ok {
 		f, args := build(refusalRecoveryParent)
+		refusalReadyWork(f)
 		data, err := json.Marshal(f.Fake.Records)
 		f.Must(err)
 		base = refusalRecoveryBase{f, data, args}
@@ -40,8 +49,122 @@ func sharedRefusalBase(t *testing.T, group string, build func(*testing.T) (*kern
 	f.Store.NativeIDs = false
 	withTestChdir(t, f.Root)
 	s135Runner(t, f)
+	t.Cleanup(phase.SetListJSONForTest(func(args ...string) ([]byte, error) { return f.Fake.Run(phaseListArgs(args)...) }))
+	t.Cleanup(phase.SetRunBDForTest(f.Fake.Run))
+	oldExecutor := newExecutorFn
+	newExecutorFn = func(string) executor.Executor {
+		return &executor.MockExecutor{DispatchBeadResult: executor.WorkspaceInfo{Path: f.Root}}
+	}
+	t.Cleanup(func() { newExecutorFn = oldExecutor })
 	oldPanel := panelKernelStateFn
 	panelKernelStateFn = func(string, string) (*kernel.State, error) { s := f.State(); return &s, nil }
 	t.Cleanup(func() { panelKernelStateFn = oldPanel })
 	return f, append([]string(nil), base.args...)
+}
+
+func refusalReadyWork(f *kerneltest.Fixture) {
+	links, _, err := kernel.Decode[kernel.Links](f.Fake.Records[f.Epic].Metadata, kernel.KeyLinks)
+	f.Must(err)
+	for i := range links {
+		if links[i].ID == f.Items[1] {
+			links[i].Upstream = nil
+		}
+	}
+	f.Must(f.Store.WriteMetadata(f.Epic, kernel.Metadata(kernel.KeyLinks, links)))
+	r := f.Fake.Records[f.Items[1]]
+	r.Dependencies = nil
+	f.Fake.Records[r.ID] = r
+}
+
+// Each exception names the state that requires a non-zero command exit and
+// pins both its exit code and diagnostic. Unrelated errors still fail the row.
+func expectRecoveryExit(t *testing.T, reason string, code int, message string, err error) error {
+	t.Helper()
+	exit := otelExitCode(err)
+	var process interface{ ExitCode() int }
+	if errors.As(err, &process) {
+		exit = process.ExitCode()
+	}
+	if reason == "" || err == nil || exit != code || !strings.Contains(err.Error(), message) {
+		return fmt.Errorf("expected recovery exit %d (%s): %v", code, reason, err)
+	}
+	t.Logf("Expected recovery refusal: %s", reason)
+	return nil
+}
+
+// Approval rows start with a valid unapproved document and no epic. The CLI
+// uses its real validation and tracker writes with the standard executor seam.
+func refusalDraftSpec(t *testing.T, f *kerneltest.Fixture) {
+	t.Helper()
+	rebindWrite(t, f.Root, ".mindspec/config.yaml", "enforcement:\n  panel_gate: false\n")
+	rebindWrite(t, f.Root, ".mindspec/domains/core/overview.md", "# Core\nFixture work.\n")
+	rebindWrite(t, f.Root, ".mindspec/specs/"+f.SpecID+"/spec.md", `---
+status: Draft
+---
+# Fixture
+## Goal
+Check recovery through approval.
+## Impacted Domains
+- **core**: fixture work
+## ADR Touchpoints
+None.
+## Requirements
+1. Approve the document.
+2. Create its epic.
+## Scope
+### In Scope
+Approval recovery.
+### Out of Scope
+Implementation.
+## Acceptance Criteria
+- [ ] Approval exits zero.
+- [ ] The epic exists.
+- [ ] The spec is approved.
+## Open Questions
+None.
+`)
+	if result := validate.ValidateSpec(f.Root, f.SpecID); result.HasFailures() {
+		t.Fatal(result.FormatText())
+	}
+	old := newExecutorFn
+	mock := &executor.MockExecutor{MergeBaseResult: actorCmdGit(t, f, "rev-parse", "HEAD")}
+	newExecutorFn = func(string) executor.Executor { return mock }
+	t.Cleanup(func() { newExecutorFn = old })
+	t.Cleanup(approve.SetSpecRunBDForTest(f.Fake.Run))
+	merge := func(id string, updates map[string]interface{}) error {
+		store := kernel.NewStore(f.Root, id, f.Fake.Run)
+		store.Spec = f.SpecID
+		return store.WriteMetadata(id, updates)
+	}
+	t.Cleanup(approve.SetSpecMergeMetadataForTest(merge))
+	t.Cleanup(approve.SetLifecycleMergeMetadataForTest(merge))
+	actorCmdStore(t, f)
+}
+
+func runDraftApprovalRecovery(t *testing.T, f *kerneltest.Fixture, line string) error {
+	t.Helper()
+	command, _, ok := strings.Cut(line, " for an unapproved spec;")
+	if !ok || !strings.HasPrefix(command, "mindspec spec approve ") {
+		return fmt.Errorf("wrong approval recovery: %s", line)
+	}
+	if err := runRefusalRecovery(t, f, command); err != nil {
+		return err
+	}
+	found := false
+	for _, r := range f.Fake.Records {
+		if r.Type == "epic" && r.Metadata["spec_id"] == f.SpecID {
+			found = true
+		}
+	}
+	if !found {
+		return fmt.Errorf("approval did not create the spec epic")
+	}
+	data, err := os.ReadFile(f.SpecDir + "/spec.md")
+	if err != nil {
+		return err
+	}
+	if !strings.Contains(string(data), "status: Approved") {
+		return fmt.Errorf("approval did not approve the spec")
+	}
+	return nil
 }

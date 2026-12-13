@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -249,7 +250,7 @@ func TestS134Submit_SlotVerdictSizeBound(t *testing.T) {
 	file := attemptVerdict(t, f, "R1", data)
 	before := kerneltest.Snapshot(t, f)
 	_, err := submitActor(t, f, kernel.SubmitOptions{Step: id, Token: lease.SubmissionToken, Artifact: file})
-	assertSubmitRefusal(t, err, fmt.Sprintf("verdict file is larger than %d bytes", panel.MaxVerdictBytes), kernel.SlotPromptRecovery(f.State(), id))
+	assertSubmitRefusal(t, err, fmt.Sprintf("verdict file is larger than %d bytes", panel.MaxVerdictBytes), "make the verdict shorter than "+strconv.Itoa(panel.MaxVerdictBytes)+" bytes. Put long evidence in a file and name its path; "+kernel.SlotPromptRecovery(f.State(), id))
 	if kerneltest.Snapshot(t, f) != before {
 		t.Fatal("an oversized verdict wrote state")
 	}

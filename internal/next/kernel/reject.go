@@ -187,7 +187,7 @@ func refusedRound(s State) (Changes, error) {
 				continue
 			}
 			if len(findings) == 0 {
-				return Changes{}, termsafe.NewFailure("internal error: a complete refused round has no findings", "bd show "+briefQuote(round.Verify)+"; inspect the closing record and restore its findings before retry")
+				return Changes{}, termsafe.NewFailure("internal error: a complete refused round has no findings", "restore the findings in the closing record for "+briefQuote(round.Verify)+"; no command can recover lost findings")
 			}
 			id := fmt.Sprintf("%s.r%d.verify", t.Gate, round.Round)
 			previous := ""

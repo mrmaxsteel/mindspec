@@ -110,12 +110,17 @@ func leaseRecoveryRows() []refusalRecoveryRow {
 					command = strings.TrimSuffix(command, " without --tool-binding")
 					return runRefusalRecovery(t, f, command)
 				}
-				return runRefusalRecovery(t, f, line)
+				err := runRefusalRecovery(t, f, line)
+				if row.shape == "halt" {
+					return expectRecoveryExit(t, "The recorded halt blocks all work. next-action must report halted.", 4, "next action: halted", err)
+				}
+				return err
 			}}
 		}})
 	}
 	rows = append(rows, refusalRecoveryRow{"internal/next/kernel/lease.go:actorChildren:1", "open child prevents close:", func(t *testing.T) refusalRecoveryFixture {
 		f, args := s135SubmitCase(t, "lens")
+		refusalReadyWork(f)
 		s135Runner(t, f)
 		actorCmdGit(t, f, "symbolic-ref", "HEAD", "refs/heads/spec/"+f.SpecID)
 		f.Fake.Records["foreign-child"] = kernel.Record{ID: "foreign-child", Parent: f.ID(args[0]), Type: "task", Status: "open", Labels: []string{"mindspec", "spec:" + f.SpecID}, Metadata: map[string]any{}}

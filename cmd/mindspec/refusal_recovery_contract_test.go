@@ -23,6 +23,9 @@ func contractRecoveryRow() refusalRecoveryRow {
 		nextKernelStatesFn = func(string, string, ...string) ([]kernel.State, error) { return []kernel.State{state}, nil }
 		nextKernelOrphansFn = func(string) error { return nil }
 		t.Cleanup(func() { nextKernelStatesFn = oldStates; nextKernelOrphansFn = oldOrphans })
-		return refusalRecoveryFixture{f, func() error { _, err := kernel.NextAction(state, false); return err }, func(line string) error { return runRefusalRecovery(t, f, line) }}
+		return refusalRecoveryFixture{f, func() error { _, err := kernel.NextAction(state, false); return err }, func(line string) error {
+			err := runRefusalRecovery(t, f, line)
+			return expectRecoveryExit(t, "This pre-change fixture has no implementation actor. next must report that none is ready.", 1, "no implementation is ready", err)
+		}}
 	}}
 }

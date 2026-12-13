@@ -31,6 +31,7 @@ func briefRecoveryRows() []refusalRecoveryRow {
 		rows = append(rows, refusalRecoveryRow{fmt.Sprintf("internal/next/kernel/brief.go:%s:%d", row.fn, row.ordinal), row.message, func(t *testing.T) refusalRecoveryFixture {
 			f, gate, base := kernelPanelFixtureIDs(t, false)
 			s135Runner(t, f)
+			withTestChdir(t, f.Root)
 			actorCmdGit(t, f, "symbolic-ref", "HEAD", "refs/heads/spec/"+f.SpecID)
 			tree := actorCmdGit(t, f, "rev-parse", base+"^{tree}")
 			subject := actorCmdGit(t, f, "-c", "user.name=Refusal Test", "-c", "user.email=refusal@example.invalid", "commit-tree", tree, "-p", base, "-m", "brief subject")
@@ -39,6 +40,7 @@ func briefRecoveryRows() []refusalRecoveryRow {
 			final := f.Epic + ".final"
 			f.Must(f.Store.WriteMetadata(final, kernel.Metadata(kernel.KeyRound, kernel.GateRound{Round: 1, Subject: subject})))
 			step := f.Items[0] + ".impl.a1"
+			originalLease := f.Fake.Records[f.ID(step)].Metadata[kernel.KeyLease]
 			switch row.shape {
 			case "absent":
 				step = "absent"
@@ -52,6 +54,8 @@ func briefRecoveryRows() []refusalRecoveryRow {
 				// A local file remote supplies real history to the printed fetch command.
 				remote := filepath.Join(t.TempDir(), "remote.git")
 				actorCmdGit(t, f, "clone", "--bare", "--no-hardlinks", f.Root, remote)
+				actorCmdGit(t, f, "--git-dir", remote, "update-ref", "refs/heads/main", base)
+				actorCmdGit(t, f, "--git-dir", remote, "symbolic-ref", "HEAD", "refs/heads/main")
 				actorCmdGit(t, f, "remote", "add", "origin", remote)
 				rebindWrite(t, f.Root, ".git/shallow", subject+"\n")
 			case "unrelated":
@@ -88,13 +92,32 @@ func briefRecoveryRows() []refusalRecoveryRow {
 				_, err := kernel.ReviewSlotBody(state, target)
 				return err
 			}, func(line string) error {
-				if strings.HasPrefix(line, "git ") {
-					words := recoveryWords(t, line)
-					_, err := f.Command(words[0], words[1:]...)
-					return err
+				switch row.shape {
+				case "lease", "claim":
+					want := "restore the passed implementation claim and its original lease for work item '" + f.Items[0] + "'; no command can recover the original lease"
+					if line != want {
+						return fmt.Errorf("wrong claim recovery: %s", line)
+					}
+					// The original lease is supplied from the operator's durable evidence.
+					f.Must(f.Store.WriteMetadata(step, kernel.Metadata(kernel.KeyLease, originalLease)))
+				default:
+					line = strings.ReplaceAll(line, "<strict-ancestor-commit>", base)
+					if err := runRefusalRecovery(t, f, line); err != nil {
+						return err
+					}
 				}
-				line, _, _ = strings.Cut(line, ";")
-				return runRefusalRecovery(t, f, line)
+				if row.fn == "briefBase" {
+					target := final
+					if row.shape == "lease" || row.shape == "claim" {
+						target = gate
+					}
+					_, err := kernel.ReviewSlotBody(f.State(), target)
+					if err != nil {
+						return fmt.Errorf("brief still refuses after recovery: %w", err)
+					}
+					return nil
+				}
+				return nil
 			}}
 		}})
 	}

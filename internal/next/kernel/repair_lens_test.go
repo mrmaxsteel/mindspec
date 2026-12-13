@@ -2,6 +2,8 @@ package kernel_test
 
 import (
 	"encoding/json"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -84,6 +86,90 @@ func TestS135RepairLens(t *testing.T) {
 			t.Fatal("late registration refusal wrote the store")
 		}
 	})
+	t.Run("registration-after-state-read-with-panel-moved", func(t *testing.T) {
+		f, id, lease, data := recordFixture(t, "lens")
+		_, err := submitActor(t, f, kernel.SubmitOptions{Step: id, Token: lease.SubmissionToken, Record: recordFile(t, data)})
+		f.Must(err)
+		gate := f.Items[0] + ".review"
+		round, _, err := kernel.Decode[kernel.GateRound](f.State().Records[gate].Metadata, kernel.KeyRound)
+		f.Must(err)
+		round.Lens = id
+		f.Must(f.Store.WriteMetadata(gate, kernel.Metadata(kernel.KeyRound, round)))
+		stale := f.State()
+		kerneltest.Register(f, gate, kernel.RegistrationRecord{Slug: "late-review", Round: round.Round, Subject: round.Subject, Slots: []string{"R1", "R2"}})
+		f.Must(os.Rename(filepath.Join(f.SpecDir, "reviews", "late-review"), filepath.Join(t.TempDir(), "moved")))
+		before, err := json.Marshal(f.Fake.Records)
+		f.Must(err)
+		err = kernel.RepairLens(stale, id, "Replace focus")
+		if err == nil || !strings.Contains(err.Error(), "used by a panel round") {
+			t.Fatalf("stale state missed the stored registration: %v", err)
+		}
+		after, e := json.Marshal(f.Fake.Records)
+		f.Must(e)
+		r := f.State().Records[id]
+		if string(before) != string(after) || r.Status != "closed" || r.Metadata[kernel.KeyRecord] != data {
+			t.Fatal("refusal reopened the step or lost its record")
+		}
+	})
+
+	for _, shape := range []string{"ledger-without-lens", "panel-moved", "superseded-round", "successor-gate", "missing-round", "damaged-round", "damaged-registration"} {
+		t.Run(shape, func(t *testing.T) {
+			f, id, lease, data := recordFixture(t, "lens")
+			_, err := submitActor(t, f, kernel.SubmitOptions{Step: id, Token: lease.SubmissionToken, Record: recordFile(t, data)})
+			f.Must(err)
+			gate := f.Items[0] + ".review"
+			round, _, err := kernel.Decode[kernel.GateRound](f.State().Records[gate].Metadata, kernel.KeyRound)
+			f.Must(err)
+			round.Lens = id
+			f.Must(f.Store.WriteMetadata(gate, kernel.Metadata(kernel.KeyRound, round)))
+			kerneltest.Register(f, gate, kernel.RegistrationRecord{Slug: "review", Round: round.Round, Subject: round.Subject, Slots: []string{"R1", "R2"}})
+			dir := filepath.Join(f.SpecDir, "reviews", "review")
+			if shape == "ledger-without-lens" {
+				path := filepath.Join(dir, "dispositions.jsonl")
+				data, err := os.ReadFile(path)
+				f.Must(err)
+				without := strings.Replace(string(data), `"lens":"`+id+`",`, "", 1)
+				if without == string(data) {
+					t.Fatal("fixture has no lens field")
+				}
+				f.Must(os.WriteFile(path, []byte(without), 0o644))
+			} else {
+				f.Must(os.Rename(dir, filepath.Join(t.TempDir(), "moved")))
+			}
+			switch shape {
+			case "superseded-round":
+				f.Must(f.Store.WriteMetadata(gate, kernel.Metadata(kernel.KeyRound, kernel.GateRound{Round: round.Round + 1, Subject: round.Subject, Lens: "other", Prior: &round})))
+			case "successor-gate":
+				successor := gate + ".a2"
+				f.Create(successor, f.Items[0])
+				f.Must(f.Store.WriteMetadata(successor, map[string]any{kernel.KeyRound: round, kernel.KeyRegistration: kernel.RegistrationRecord{Round: round.Round}}))
+				f.Must(f.Store.WriteMetadata(gate, kernel.Metadata(kernel.KeyRound, kernel.GateRound{Round: round.Round + 1})))
+				delete(f.Fake.Records[f.ID(gate)].Metadata, kernel.KeyRegistration)
+			case "missing-round":
+				delete(f.Fake.Records[f.ID(gate)].Metadata, kernel.KeyRound)
+			case "damaged-round":
+				f.Must(f.Store.WriteMetadata(gate, kernel.Metadata(kernel.KeyRound, "invalid")))
+			case "damaged-registration":
+				f.Must(f.Store.WriteMetadata(gate, kernel.Metadata(kernel.KeyRegistration, "invalid")))
+			}
+			before, err := json.Marshal(f.Fake.Records)
+			f.Must(err)
+			err = kernel.RepairLens(f.State(), id, "Replace focus")
+			if err == nil {
+				t.Fatal("used lens or unreadable use evidence was accepted")
+			}
+			if shape != "damaged-round" && shape != "missing-round" && shape != "damaged-registration" && !strings.Contains(err.Error(), "used by a panel round") {
+				t.Fatalf("wrong refusal: %v", err)
+			}
+			after, e := json.Marshal(f.Fake.Records)
+			f.Must(e)
+			r := f.State().Records[id]
+			if string(before) != string(after) || r.Status != "closed" || r.Metadata[kernel.KeyRecord] != data {
+				t.Fatal("refusal changed the store, reopened the step, or lost its record")
+			}
+		})
+	}
+
 	t.Run("invalidates-prepared-panel", func(t *testing.T) {
 		f, id, lease, data := recordFixture(t, "lens")
 		_, err := submitActor(t, f, kernel.SubmitOptions{Step: id, Token: lease.SubmissionToken, Record: recordFile(t, data)})
