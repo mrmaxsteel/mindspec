@@ -444,7 +444,7 @@ func tryKernelPanelCreate(cmd *cobra.Command, slug, spec, kind string) (bool, er
 			return e
 		}
 		overrides, _ := cmd.Flags().GetStringArray("reviewer")
-		in := panel.CreateInput{Orchestrated: true, KernelGate: gate, Scope: round.Paths, Spec: s.SpecID, BeadID: p.BeadID, Target: expected, Gate: p.Gate, Round: round.Round, ReviewedHeadSHA: round.Subject, SubjectDigest: digest, Roster: roster, ExpectedReviewers: size, ReviewersOverride: true, ReviewerOverrides: overrides, BriefBody: body, BriefRegions: regions, HasRunner: func(f string) bool { _, ok := cfg.RunnerFor(f); return ok }}
+		in := panel.CreateInput{Lens: round.Lens, Orchestrated: true, KernelGate: gate, Scope: round.Paths, Spec: s.SpecID, BeadID: p.BeadID, Target: expected, Gate: p.Gate, Round: round.Round, ReviewedHeadSHA: round.Subject, SubjectDigest: digest, Roster: roster, ExpectedReviewers: size, ReviewersOverride: true, ReviewerOverrides: overrides, BriefBody: body, BriefRegions: regions, HasRunner: func(f string) bool { _, ok := cfg.RunnerFor(f); return ok }}
 		if e = panel.CheckCreate(dir, in); e != nil {
 			return panelCreateFailure(e, slug, in)
 		}

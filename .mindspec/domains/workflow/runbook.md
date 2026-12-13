@@ -457,6 +457,12 @@ merge, unset the `mindspec_merge_only` metadata key.
 
 ## Kernel loop
 
+After an agent submits, run `mindspec next-action --spec <id> --apply`.
+Let the binary run the completion check before the bead panel.
+Follow a fix action for a failed check. Retry an UNVERIFIED check after tool recovery.
+After a merge conflict, resolve it and run `mindspec complete <bead-id> --resolve-merge`.
+The retry reuses the recorded gates and checks the resolution diff.
+
 Run the full lifecycle tests with `go test ./cmd/mindspec/... -run '^TestS134E2E_' -count=1 -v -timeout 90m`.
 The group is sensitive to host load. Its long lifecycle tests skip in `-short` mode.
 The test deadline bounds each binary command and leaves time to report a timeout.

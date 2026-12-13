@@ -2,6 +2,13 @@
 
 ## Common Operations
 
+Run kernel commands with `--spec <id>` outside a spec worktree.
+Use a full spec slug when you repair requirements digests.
+Run `mindspec repair requirements-digest <spec-id>` after an intentional requirements change.
+For an unused closed lens, run `mindspec repair lens <step> --reason <text>`.
+Take a new lease before you submit its corrected record.
+Panel checkout pruning keeps verdicts and ledger evidence.
+
 ### Run Health Check
 
 ```bash

@@ -2,6 +2,12 @@
 
 ## What This Domain Owns
 
+The workflow requests a bead merge before it closes the work item.
+A merge conflict keeps the work item open and preserves the merge state.
+The executor reports resolution paths and the tree SHA for completion checks.
+Cleanup keeps a branch when a remaining worktree still holds it.
+Slot Git operations expose a lock-scope observation for tests.
+
 The **execution engine** owns all git, worktree, and filesystem operations — the "how" layer that implements operations delegated by the workflow layer. It dispatches beads to worktrees, executes code changes, merges results, and finalizes specs.
 
 - **Git operations** — branching, merging, diffstat, commit counting, push/PR creation

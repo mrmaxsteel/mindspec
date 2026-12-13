@@ -31,6 +31,13 @@ Core provides the CLI shell and health infrastructure that other domains plug in
 
 ## Current State
 
+Kernel commands resolve the full spec slug before they read tracker lists.
+Each list uses the exact spec label. Keyed reads resolve target ancestry.
+Each new epic, work item, gate, and step has that label from creation.
+Configuration inside a spec worktree uses that worktree's config file.
+A process reviewer submits through its bound tool server.
+The server stores the result before the launcher reads its outcome.
+
 Go CLI skeleton implemented (Spec 001). Doctor command validates docs structure and Beads hygiene.
 
 ### Doctor Checks (Spec 000)

@@ -327,6 +327,12 @@ They do not supply policy. `Runner` supplies skill guidance.
 
 ### Panel runners, local config and lenses
 
+A process runner uses `tool_attach: codex` to bind its submission tool.
+Config load warns when a process runner has no attachment. Launch refuses it.
+The runner key `output` has no effect. Config load warns when it is present.
+`LoadFromRoot` reads the named root without a cwd redirect.
+The config cache uses both the selected config root and the main root.
+
 `panel.runners` declares reviewer families with kind `harness` or `process`.
 The default is `{family: harness, kind: harness}`. A process timeout defaults to 60 minutes.
 Process `argv` permits `{prompt}`, `{prompt_file}`, `{model}`, `{slot_dir}` and `{tree}` as whole arguments after the command.
@@ -513,7 +519,8 @@ A registered panel with a failed decision leg still refuses.
 ## Phase lock
 
 `phase.WithPhaseLock(root, fn)` holds the repository phase lock while `fn` runs.
-Read all decision inputs inside `fn`.
+Read kernel decision inputs before the lock.
+Re-read only the write targets inside `fn`.
 Do not acquire the lock again inside `fn`.
 The operating system releases the lock when the process exits.
 The function returns lock errors and callback errors to the caller.

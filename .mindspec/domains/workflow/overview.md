@@ -40,6 +40,12 @@ Workflow **uses** context packs (from context-system) to provide mode-appropriat
 
 ## Current State
 
+The kernel runs the completion check after an implementation or fix submission.
+A failed check opens a fix step. A tool failure records UNVERIFIED for a retry.
+Completion stores passed gates, merges the branch, then closes the work item.
+A kernel review gate supplies coverage evidence without a separate manifest.
+Stored architecture override reasons apply to later completion attempts.
+
 Mode system is implemented. Beads is the single state store (ADR-0023) — no filesystem state files. Phase is derived from epic/child statuses. All git operations go through the Executor interface (Spec 077).
 
 ## JSONL as Artifact

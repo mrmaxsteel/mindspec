@@ -210,7 +210,7 @@ func (f *FakeBD) Run(args ...string) ([]byte, error) {
 			if err != nil {
 				return nil, err
 			}
-			r.Metadata = maps.Clone(r.Metadata)
+			r.Metadata = map[string]any{}
 			if err := json.Unmarshal(data, &r.Metadata); err != nil {
 				return nil, err
 			}
