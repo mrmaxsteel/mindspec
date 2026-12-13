@@ -251,3 +251,81 @@ func TestS134PanelKernelResumeGuards(t *testing.T) {
 		})
 	}
 }
+
+// The ledger may narrow the kernel slot set, but it cannot add slot authority.
+func TestS134PanelKernelResumeSlotMembership(t *testing.T) {
+	for _, field := range []string{"created_slots", "orphan_slots"} {
+		for _, suffix := range []string{".r3.R1", ".r1.R3"} {
+			t.Run(field+suffix, func(t *testing.T) {
+				f, gate, head := kernelPanelFixtureIDs(t, false)
+				kernelPanelAuthorise(f, gate, head, 1, 2)
+				s135Runner(t, f)
+				args := []string{"--bead", f.Items[0]}
+				t.Cleanup(panel.SetDispositionLockHookForTest(func(event string, _ bool) {
+					if event == "create:ledger" {
+						f.Fake.FailWrite = f.Fake.Writes + 1
+					}
+				}))
+				_, err := kernelPanelCreate(t, f, "review", args...)
+				if err == nil || !strings.Contains(err.Error(), "injected write failure") {
+					t.Fatalf("missing post-publication fault: %v", err)
+				}
+				f.Fake.FailWrite = 0
+				dir := filepath.Join(f.SpecDir, "reviews", "review")
+				foreign := gate + suffix
+				if field == "orphan_slots" {
+					// A same-round extra slot passes the old tuple filter.
+					f.Create(foreign, gate)
+					args = append(args, "--reuse-orphan-slots")
+				}
+				appendPanelRoundSlot(t, dir, field, foreign)
+				before := kerneltest.Snapshot(t, f)
+				writes := f.Fake.Writes
+				files := map[string][]byte{}
+				for _, name := range []string{panel.FileName, "dispositions.jsonl", "BRIEF.md"} {
+					files[name], err = os.ReadFile(filepath.Join(dir, name))
+					f.Must(err)
+				}
+				_, err = kernelPanelCreate(t, f, "review", args...)
+				if f.Fake.Writes != writes || kerneltest.Snapshot(t, f) != before {
+					t.Errorf("resume with unauthorized %s made tracker writes or changed state: %v", field, err)
+				}
+				for name, data := range files {
+					after, readErr := os.ReadFile(filepath.Join(dir, name))
+					f.Must(readErr)
+					if !bytes.Equal(data, after) {
+						t.Errorf("refused resume changed %s", name)
+					}
+				}
+				if err == nil || !strings.Contains(err.Error(), foreign) || !strings.Contains(err.Error(), "outside the authorized round") || !strings.Contains(err.Error(), "recovery: restore the panel round record from a valid backup, then run mindspec panel create ") {
+					t.Fatalf("want named membership refusal and backup recovery, got %v", err)
+				}
+			})
+		}
+	}
+}
+
+func appendPanelRoundSlot(t *testing.T, dir, field, id string) []byte {
+	t.Helper()
+	path := filepath.Join(dir, "dispositions.jsonl")
+	before, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	lines := strings.Split(strings.TrimSuffix(string(before), "\n"), "\n")
+	var event map[string]any
+	if err := json.Unmarshal([]byte(lines[len(lines)-1]), &event); err != nil {
+		t.Fatal(err)
+	}
+	ids, _ := event[field].([]any)
+	event[field] = append(ids, id)
+	data, err := json.Marshal(event)
+	if err != nil {
+		t.Fatal(err)
+	}
+	lines[len(lines)-1] = string(data)
+	if err := os.WriteFile(path, []byte(strings.Join(lines, "\n")+"\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	return before
+}

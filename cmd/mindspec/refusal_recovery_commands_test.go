@@ -14,8 +14,10 @@ import (
 
 	"github.com/mrmaxsteel/mindspec/internal/next/kernel"
 	"github.com/mrmaxsteel/mindspec/internal/next/kernel/kerneltest"
+	"github.com/mrmaxsteel/mindspec/internal/panel"
 	"github.com/mrmaxsteel/mindspec/internal/phase"
 	"github.com/mrmaxsteel/mindspec/internal/testroot"
+	"github.com/mrmaxsteel/mindspec/internal/workspace"
 	"github.com/spf13/cobra"
 )
 
@@ -199,12 +201,16 @@ func commandRecoveryRows() []refusalRecoveryRow {
 		}},
 		{"cmd/mindspec/brief.go:briefCmd:2", "cannot read brief state:", func(t *testing.T) refusalRecoveryFixture {
 			f, step := refusalCommandFixture(t)
-			withTestChdir(t, t.TempDir())
+			// Force discovery failure even when TMPDIR has a repository ancestor.
+			old := kernelFindRoot
+			kernelFindRoot = func(string) (string, error) { return "", workspace.ErrNoRoot }
+			t.Cleanup(func() { kernelFindRoot = old })
 			return refusalRecoveryFixture{fixture: f, refuse: func() error { return recoveryCommand(t, briefCmd, step) }, recover: func(line string) error {
 				const prefix = "change into a mindspec repository, then run "
 				if !strings.HasPrefix(line, prefix) {
 					return fmt.Errorf("wrong root recovery: %s", line)
 				}
+				kernelFindRoot = old
 				withTestChdir(t, f.Root)
 				return runRefusalRecovery(t, f, strings.TrimPrefix(line, prefix))
 			}}
@@ -500,6 +506,34 @@ func panelRecoveryRows() []refusalRecoveryRow {
 				}}
 		}})
 	}
+	rows = append(rows, refusalRecoveryRow{"cmd/mindspec/panel_kernel.go:checkKernelPanelSlots:1", "outside the authorized round", func(t *testing.T) refusalRecoveryFixture {
+		f, gate, head := kernelPanelFixtureIDs(t, false)
+		kernelPanelAuthorise(f, gate, head, 1, 2)
+		s135Runner(t, f)
+		restore := panel.SetDispositionLockHookForTest(func(event string, _ bool) {
+			if event == "create:ledger" {
+				f.Fake.FailWrite = f.Fake.Writes + 1
+			}
+		})
+		t.Cleanup(restore)
+		args := []string{"review", "--spec", f.SpecID, "--bead", f.Items[0]}
+		err := recoveryCommand(t, panelCreateCmd, args...)
+		restore()
+		if err == nil || !strings.Contains(err.Error(), "injected write failure") {
+			t.Fatalf("missing post-publication fault: %v", err)
+		}
+		f.Fake.FailWrite = 0
+		dir := filepath.Join(f.SpecDir, "reviews", "review")
+		backup := appendPanelRoundSlot(t, dir, "created_slots", gate+".r3.R1")
+		return refusalRecoveryFixture{fixture: f, refuse: func() error { return recoveryCommand(t, panelCreateCmd, args...) }, recover: func(line string) error {
+			const prefix = "restore the panel round record from a valid backup, then run "
+			if !strings.HasPrefix(line, prefix) {
+				return fmt.Errorf("wrong panel round recovery: %s", line)
+			}
+			f.Must(os.WriteFile(filepath.Join(dir, "dispositions.jsonl"), backup, 0600))
+			return runRefusalRecovery(t, f, strings.TrimPrefix(line, prefix))
+		}}
+	}})
 	return rows
 }
 

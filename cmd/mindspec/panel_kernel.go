@@ -421,6 +421,14 @@ func tryKernelPanelCreate(cmd *cobra.Command, slug, spec, kind string) (bool, er
 			}
 		}
 
+		retry := fmt.Sprintf("mindspec panel create %s --spec %s --gate %s --target %s", shellQuoteTarget(slug), shellQuoteTarget(idrender.Spec(s.SpecID)), p.Gate, shellQuoteTarget(expected))
+		if reuse {
+			retry += " --reuse-orphan-slots"
+		}
+		if e = checkKernelPanelSlots(round, taken, created, retry); e != nil {
+			return e
+		}
+
 		if !resume {
 			for _, id := range round.Slots {
 				if _, exists := s.Records[id]; !exists {
@@ -434,7 +442,7 @@ func tryKernelPanelCreate(cmd *cobra.Command, slug, spec, kind string) (bool, er
 		for _, id := range s.Steps {
 			r := s.Records[id]
 			t, _, _ := r.Tuple()
-			if t.Gate == gateBase(*s, gate) && t.Kind == "review-slot" && t.Round == round.Round && ((!resume && r.Status != "closed") || (resume && (slices.Contains(taken, id) || slices.Contains(created, id)))) {
+			if slices.Contains(round.Slots, id) && t.Gate == gateBase(*s, gate) && t.Kind == "review-slot" && t.Round == round.Round && ((!resume && r.Status != "closed") || (resume && (slices.Contains(taken, id) || slices.Contains(created, id)))) {
 				// Only an unpublished, empty slot can be reused. Stored evidence
 				// requires repair by the operator; do not overwrite it.
 				for _, key := range []string{kernel.KeyRecord, kernel.KeyClose, kernel.KeyClosing, kernel.KeyPending} {
@@ -553,6 +561,10 @@ func tryKernelPanelCreate(cmd *cobra.Command, slug, spec, kind string) (bool, er
 		}
 		ignored := newExecutor(s.Root).CheckSlotIgnore(s.Root, isolation) == nil
 		e = phase.WithPhaseLock(s.Root, func() error {
+			// The ledger can select from kernel slots; it cannot authorize slots.
+			if err := checkKernelPanelSlots(round, taken, created, retry); err != nil {
+				return err
+			}
 			if err := s.Store.CheckUnchanged(append(append([]string{gate}, orphans...), created...)...); err != nil {
 				return guard.NewFailure("panel inputs changed before the write", fmt.Sprintf("mindspec panel create %s --spec %s --gate %s", shellQuoteTarget(slug), shellQuoteTarget(idrender.Spec(s.SpecID)), p.Gate))
 			}
@@ -618,6 +630,17 @@ func tryKernelPanelCreate(cmd *cobra.Command, slug, spec, kind string) (bool, er
 		fmt.Fprintf(cmd.OutOrStdout(), "panel %s registered: round %d, %d expected reviewer(s), reviewed_head_sha %s\n", slug, round.Round, size, round.Subject)
 		return nil
 	}()
+}
+
+func checkKernelPanelSlots(round kernel.GateRound, orphans, created []string, retry string) error {
+	for _, ids := range [][]string{orphans, created} {
+		for _, id := range ids {
+			if !slices.Contains(round.Slots, id) {
+				return guard.NewFailure(fmt.Sprintf("panel round record lists slot %s outside the authorized round", termsafe.Escape(id)), "restore the panel round record from a valid backup, then run "+retry)
+			}
+		}
+	}
+	return nil
 }
 
 func withKernelPanelVerb(cmd *cobra.Command, slug string, rebind bool, mutate func() error) error {
