@@ -155,6 +155,7 @@ var CommandTokens = map[string]struct{}{
 // (commands with no subcommand). Verbs shared across parents (add, list,
 // show, set, start, status, …) appear once.
 var SubcommandTokens = map[string]struct{}{
+	"override-adr":        {},
 	"lens":                {},
 	"requirements-digest": {},
 

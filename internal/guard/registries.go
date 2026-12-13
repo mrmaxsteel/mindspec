@@ -155,6 +155,12 @@ type OpaqueOperandEntry struct {
 // matches; only once bead 4 makes it evidence-derived and sometimes
 // destructive does that call site become interesting to this scan).
 var OpaqueOperandRegistry = []OpaqueOperandEntry{
+	{File: "cmd/mindspec/panel_kernel.go", Func: "checkKernelPanelSlots", Detail: "arg1:unprovable",
+		Rationale:  "The retry shell quotes the panel slug and rendered spec ID. The slot ID uses termsafe.Escape. This renders guidance and executes no command.",
+		Obligation: "TestS134PanelKernelResumeSlotMembership pins the recovery prefix; TestS135RefusalRecovery checkKernelPanelSlots checks the destructive floor."},
+	{File: "internal/complete/stored_gates.go", Func: "resumeStoredCompletion", Detail: "arg1:unprovable",
+		Rationale:  "Every command recovery uses completionCommand, which renders the bead ID with idrender.Bead and preserves completion options. This renders guidance and executes no command.",
+		Obligation: "TestS135StoredCompletionRecovery pins the exact recovery text and checks the destructive floor."},
 	{File: "cmd/mindspec/repair_requirements.go", Func: "repairRequirementsRunE", Detail: "arg1:unprovable",
 		Rationale:  "The recovery retries the digest repair after tracker access is restored. SpecID validates its operand at entry and idrender.Spec renders it. The scan cannot fold the runtime operand.",
 		Obligation: "TestS135RepairRequirementsAtSpecTip checks the exact recovery and the destructive floor after a tracker read fails."},
@@ -497,13 +503,6 @@ var OpaqueOperandRegistry = []OpaqueOperandEntry{
 		Func:       "repairPhaseRunE",
 		Detail:     "arg1:unprovable",
 		Rationale:  "disclosed-residual: specID is this function's own args[0] and epicID is derived from it (`phase.FindEpicBySpecID(specID)`) — NEITHER is idvalidate'd inside this function before the command-position Sprintf calls that substitute them (`\"bd show %s\"`, `\"mindspec repair phase %s\"`). Unlike repairSpecTitleRunE's sibling command above, this function has no own-arg gate. Registered, not converted, pending that gate; the residual is stated honestly rather than assumed closed by analogy with the sibling command.",
-		Obligation: mindspecVerbTemplateObligation,
-	},
-	{
-		File:       "cmd/mindspec/repair.go",
-		Func:       "repairPhaseRunE",
-		Detail:     "arg2:unprovable",
-		Rationale:  "disclosed-residual (spec 128 R3.3, the backward-move guard's refusal): the same unprovable-specID/epicID residual as the arg1 entry above, now also reached by the second command-position Sprintf in the multi-command guard.NewFailure this bead adds (`\"bd show %s   (inspect the epic before forcing a backward move)\"`, `\"mindspec repair phase %s --force-backward ...\"`) — both idrender-rendered (idrender.Spec/idrender.Bead), same disclosed gap as arg1, not a new provenance class.",
 		Obligation: mindspecVerbTemplateObligation,
 	},
 	{

@@ -147,6 +147,8 @@
 # reuse, not a special case.
 
 [opaque_operand_registry]
+cmd/mindspec/panel_kernel.go	checkKernelPanelSlots	arg1:unprovable
+internal/complete/stored_gates.go	resumeStoredCompletion	arg1:unprovable
 cmd/mindspec/repair_requirements.go	repairRequirementsRunE	arg1:unprovable
 internal/executor/finalize_artifacts.go	finalizeArtifactRefusal	arg2:unprovable
 cmd/mindspec/panel_prompt.go	resolvePanelPrompt	arg1:unprovable
@@ -195,7 +197,6 @@ cmd/mindspec/reattest.go	reattestRefusalFailure	variadic-spread:recovery
 cmd/mindspec/reattest.go	runReattest	arg1:unprovable
 cmd/mindspec/release.go	runRelease	arg1:unprovable
 cmd/mindspec/repair.go	repairPhaseRunE	arg1:unprovable
-cmd/mindspec/repair.go	repairPhaseRunE	arg2:unprovable
 cmd/mindspec/repair.go	repairSpecTitleRunE	arg1:unprovable
 internal/approve/adopt.go	AdoptSpec	arg1:unprovable
 internal/approve/adopt.go	AdoptSpec	arg2:unprovable

@@ -58,6 +58,9 @@ func fixture(t testing.TB, enrolled bool, options ...Option) *Fixture {
 		f.Root = NewRepo(t)
 		run = Runner(t, f.Root)
 	}
+	resolvedRoot, err := filepath.EvalSymlinks(f.Root)
+	f.Must(err)
+	f.Root = resolvedRoot
 	f.SpecDir = filepath.Join(f.Root, ".mindspec", "specs", f.SpecID)
 	raw := func(args ...string) kernel.Record {
 		out, err := run(args...)

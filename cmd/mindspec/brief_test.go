@@ -184,7 +184,7 @@ func TestS134BriefCmd_ActorRecords(t *testing.T) {
 	actorCmdStore(t, f)
 	raw, err = f.BinaryCommand(bin, "brief", gate+".r2.fix")
 	f.Must(err)
-	if strings.Contains(string(raw), "Finding: R2") || !strings.Contains(string(raw), "mindspec complete '"+f.Items[0]+"' --check\n") || !strings.Contains(string(raw), "--token -") || strings.Contains(string(raw), "--lease") {
+	if strings.Contains(string(raw), "Finding: R2") || strings.Contains(string(raw), "mindspec complete '") || !strings.Contains(string(raw), "Run the plan verification commands") || !strings.Contains(string(raw), "--token -") || strings.Contains(string(raw), "--lease") {
 		t.Fatalf("wrong fix brief: %s", raw)
 	}
 }

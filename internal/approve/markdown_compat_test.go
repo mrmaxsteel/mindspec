@@ -158,7 +158,7 @@ func TestMarkdownCorpusCompatibility(t *testing.T) {
 	now := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
 	for name, text := range trackedMarkdown(t) {
 		counts["files"]++
-		if planResolutionsSection(text) != frozenPlanResolutionsSection(text) {
+		if !reflect.DeepEqual(resolutionIDSet(planResolutionsSection(text)), resolutionIDSet(frozenPlanResolutionsSection(text))) {
 			if name != ".mindspec/specs/133-document-final-gates/plan.md" {
 				t.Errorf("unexpected resolution section difference: %s", name)
 			}
@@ -205,4 +205,28 @@ func frozenPlanResolutionsSection(content string) string {
 		}
 	}
 	return strings.Join(section, "\n")
+}
+
+// Compare the identifiers the gate can find, independent of visible markup.
+func resolutionIDSet(section string) map[string]bool {
+	ids := map[string]bool{}
+	for _, id := range strings.FieldsFunc(section, func(r rune) bool {
+		return !((r >= 'a' && r <= 'z') || (r >= 'A' && r <= 'Z') || (r >= '0' && r <= '9') || r == '-' || r == '_')
+	}) {
+		if resolutionNamesID(section, id) {
+			ids[id] = true
+		}
+	}
+	return ids
+}
+
+func TestResolutionIDSetIgnoresMarkup(t *testing.T) {
+	plain := "## Resolutions\nResolve plan-one and plan-two.\n"
+	marked := "## Resolutions\nResolve **plan-one** and `plan-two`.\n"
+	want := map[string]bool{"Resolve": true, "plan-one": true, "and": true, "plan-two": true}
+	for _, text := range []string{plain, marked} {
+		if got := resolutionIDSet(planResolutionsSection(text)); !reflect.DeepEqual(got, want) {
+			t.Fatalf("resolution ids: got %v, want %v", got, want)
+		}
+	}
 }

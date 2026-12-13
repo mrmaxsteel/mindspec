@@ -97,7 +97,12 @@ func TestS134Final_GateCloseNeedsPanelEvidence(t *testing.T) {
 				e.git(e.cwd, "merge", "--no-ff", "-m", "raw merge", "bead/"+item)
 			}
 			forge := func(id string) {
-				raw, err := json.Marshal(kernel.Metadata(kernel.KeyClose, receipt))
+				m := map[string]any{}
+				for k, v := range e.row(id).Metadata {
+					m[k] = v
+				}
+				m[kernel.KeyClose] = receipt
+				raw, err := json.Marshal(m)
 				e.must(err)
 				e.tracker("update", e.f.ID(id), "--metadata", string(raw))
 				e.tracker("close", e.f.ID(id))
@@ -122,13 +127,13 @@ func TestS134Final_GateCloseNeedsPanelEvidence(t *testing.T) {
 				t.Fatalf("forged gate has no unreceipted-close flag: %s", raw)
 			}
 			if mode != "final-only" {
-				e.refuse("gate", "complete", item)
+				e.refuse("gate "+gate+" has no passing receipt", "complete", item)
 				if value := e.row(item).Metadata[kernel.KeyCompletion]; value != nil {
 					t.Fatalf("refusal wrote a completed subject: %v", value)
 				}
 				forge(e.f.Epic + ".final")
 			}
-			e.refuse("unreceipted-close", "impl", "approve", e.f.SpecID)
+			e.refuse("unreceipted-close: "+gate, "impl", "approve", e.f.SpecID)
 			if e.row(e.f.Epic).Status == "closed" {
 				t.Fatal("forged gate finalized the epic")
 			}
@@ -179,17 +184,25 @@ func TestS134Final_SlotRetryVerbs(t *testing.T) {
 				if mode == "wrong-gate" {
 					from = e.f.Epic + ".final.r1.R3"
 				}
-				raw, err := json.Marshal(kernel.Metadata(kernel.KeyFrom, from))
+				m := map[string]any{}
+				for k, v := range e.row(retry).Metadata {
+					m[k] = v
+				}
+				m[kernel.KeyFrom] = from
+				raw, err := json.Marshal(m)
 				e.must(err)
 				e.tracker("update", e.f.ID(retry), "--metadata", string(raw))
 				if mode == "valid-original" {
 					// A valid original slot holds its stored verdict and a
 					// receipt that names the hash of that record.
 					record := "verdict of " + last.Step
-					raw, err = json.Marshal(map[string]any{
-						kernel.KeyRecord: record,
-						kernel.KeyClose:  kernel.Receipt{Kind: "passed", RecordSHA256: fmt.Sprintf("%x", sha256.Sum256([]byte(record)))},
-					})
+					m := map[string]any{}
+					for k, v := range e.row(last.Step).Metadata {
+						m[k] = v
+					}
+					m[kernel.KeyRecord] = record
+					m[kernel.KeyClose] = kernel.Receipt{Kind: "passed", RecordSHA256: fmt.Sprintf("%x", sha256.Sum256([]byte(record)))}
+					raw, err = json.Marshal(m)
 					e.must(err)
 					e.tracker("update", e.f.ID(last.Step), "--metadata", string(raw))
 				}
@@ -214,8 +227,12 @@ func TestS134Final_SlotRetryVerbs(t *testing.T) {
 			}
 			raw, code := e.run(args...)
 			if bad {
-				if code == 0 {
-					t.Fatalf("invalid lineage accepted: %s", raw)
+				want := "slot retry has no valid predecessor"
+				if mode == "valid-original" {
+					want = "slot retry would duplicate a valid vote"
+				}
+				if code == 0 || !strings.Contains(raw, want) {
+					t.Fatalf("want %q refusal, got code %d: %s", want, code, raw)
 				}
 				return
 			}

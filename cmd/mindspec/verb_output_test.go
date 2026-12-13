@@ -128,11 +128,13 @@ var mutatingVerbAliases = map[string]string{
 // epic's mindspec_phase cache) — every entry here either mutates nothing
 // or mutates something else entirely.
 var nonMutatingAllowlist = map[string]string{
-	"mindspec brief":       "read-only: renders the enrolled actor brief; writes no tracker record, Git object, or temporary file",
-	"mindspec next-action": "reads or creates kernel steps; no lifecycle-phase state",
-	"mindspec lease":       "leases a kernel step; no lifecycle-phase state",
-	"mindspec submit":      "records kernel evidence or an answer; no lifecycle-phase state",
-	"mindspec setup":       "adds required project configuration; no lifecycle-phase state",
+	"mindspec bead override-adr":          "records a work-item override reason; no lifecycle-phase state mutation",
+	"mindspec repair requirements-digest": "refreshes design digests on open work items; no lifecycle-phase state mutation",
+	"mindspec brief":                      "read-only: renders the enrolled actor brief; writes no tracker record, Git object, or temporary file",
+	"mindspec next-action":                "reads or creates kernel steps; no lifecycle-phase state",
+	"mindspec lease":                      "leases a kernel step; no lifecycle-phase state",
+	"mindspec submit":                     "records kernel evidence or an answer; no lifecycle-phase state",
+	"mindspec setup":                      "adds required project configuration; no lifecycle-phase state",
 
 	"mindspec panel launch":   "runs a reviewer and records its verdict; no lifecycle-phase state",
 	"mindspec tool-server":    "records tool submissions; no lifecycle-phase state",

@@ -30,7 +30,7 @@ func TestS134ImplApprove_MergedForeignBlocker(t *testing.T) {
 		t.Fatalf("blocker diagnostic: %+v", flags)
 	}
 	refusal := kernel.CheckWorkItem(f.State(), item)
-	if refusal == nil || !strings.Contains(refusal.Error(), "recovery: "+strings.Join(flags[i].Repair, " ")) {
+	if refusal == nil || !strings.HasSuffix(refusal.Error(), strings.Join(flags[i].Repair, " ")) {
 		t.Fatalf("repair differs from work-item refusal: %v", refusal)
 	}
 	_, err = ApproveImpl(f.Root, f.SpecID, ex)

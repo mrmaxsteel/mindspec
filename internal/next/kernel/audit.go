@@ -1,10 +1,10 @@
 package kernel
 
 import (
+	"errors"
 	"fmt"
 	"io"
 	"sort"
-	"strings"
 	"time"
 
 	"github.com/mrmaxsteel/mindspec/internal/journal"
@@ -207,7 +207,11 @@ func ApprovalBlockers(s State) ([]Flag, error) {
 	}
 	for _, item := range s.Items {
 		if err := CheckWorkItem(s, item); err != nil {
-			message := strings.TrimSuffix(err.Error(), "\nrecovery: mindspec next-action")
+			message := err.Error()
+			var failure *termsafe.Failure
+			if errors.As(err, &failure) {
+				message = failure.Message()
+			}
 			flags = append(flags, Flag{Code: "work-item-blocked", Step: item, Message: message, Repair: []string{"mindspec", "next-action"}})
 		}
 	}

@@ -10,6 +10,7 @@ import (
 	"github.com/mrmaxsteel/mindspec/internal/config"
 	"github.com/mrmaxsteel/mindspec/internal/executor"
 	"github.com/mrmaxsteel/mindspec/internal/gitutil"
+	"github.com/mrmaxsteel/mindspec/internal/guard"
 	"github.com/mrmaxsteel/mindspec/internal/next/kernel"
 	"github.com/mrmaxsteel/mindspec/internal/panel"
 	"github.com/mrmaxsteel/mindspec/internal/phase"
@@ -154,6 +155,10 @@ func TestS135ResolveMergeNewDomain(t *testing.T) {
 	_, err = f.run(CompleteOpts{ResolveMerge: true})
 	if err == nil || !strings.Contains(err.Error(), "internal/other/new.go") || f.closed {
 		t.Fatalf("new domain path did not block: %v", err)
+	}
+	wantRecovery := "add the owning domain to ## Impacted Domains, then retry mindspec complete " + closingBead + " --resolve-merge --override-adr 'intentional existing divergence'"
+	if !strings.HasSuffix(err.Error(), "\nrecovery: "+wantRecovery) || guard.IsFloorMatch(wantRecovery) {
+		t.Fatalf("wrong resolution recovery: %v", err)
 	}
 }
 func TestS135KernelGateNoManifest(t *testing.T) {

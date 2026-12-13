@@ -45,10 +45,16 @@ func (e resolutionExecutor) ChangedFilesTree(string, string, string) ([]string, 
 
 func resumeStoredCompletion(root, beadID, specID, epicID string, gates CompleteGates, exec executor.Executor, opts CompleteOpts) (*Result, error) {
 	if gates.Content != "PASS" || gates.Review != "PASS" || gates.Commit == "" {
-		return nil, guard.NewFailure("stored completion gates are incomplete", "mindspec complete "+beadID)
+		return nil, guard.NewFailure("stored completion gates are incomplete", completionCommand(beadID, opts))
 	}
-	branch, _ := workspace.BeadBranch(beadID)
-	target, _ := workspace.SpecBranch(specID)
+	branch, err := workspace.BeadBranch(beadID)
+	if err != nil {
+		return nil, err
+	}
+	target, err := workspace.SpecBranch(specID)
+	if err != nil {
+		return nil, err
+	}
 	info, err := fetchBeadByIDFn(beadID)
 	if err != nil {
 		return nil, completionFailure(beadID, opts, "reading bead status", err)
@@ -87,7 +93,7 @@ func resumeStoredCompletion(root, beadID, specID, epicID string, gates CompleteG
 		return nil, err
 	}
 	if tree != gates.Tree {
-		return nil, guard.NewFailure("bead tree differs from its stored completion gates", "mindspec complete "+beadID)
+		return nil, guard.NewFailure("bead tree differs from its stored completion gates", completionCommand(beadID, opts))
 	}
 	opts.docAudit = &docCompletionAudit{declarations: gates.Declarations, deferrals: gates.Deferrals}
 
@@ -107,7 +113,10 @@ func resumeStoredCompletion(root, beadID, specID, epicID string, gates CompleteG
 	if err != nil {
 		return nil, err
 	}
-	name, _ := workspace.BeadWorktreeName(beadID)
+	name, err := workspace.BeadWorktreeName(beadID)
+	if err != nil {
+		return nil, err
+	}
 	beadWT, _ := resolveBeadWorktree(entries, name, branch)
 	cfg, err := config.Load(root)
 	if err != nil {

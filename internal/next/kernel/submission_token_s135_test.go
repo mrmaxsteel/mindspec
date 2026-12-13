@@ -645,3 +645,34 @@ func TestS135NoWriteRetryAuthority(t *testing.T) {
 		})
 	}
 }
+
+func TestS135SubmissionTargetAuthority(t *testing.T) {
+	for _, field := range []string{"step", "generation"} {
+		t.Run(field, func(t *testing.T) {
+			f, id, lease := s135Actor(t, "implement")
+			commit := actorCommit(t, f, "evidence", "proof", "bead/"+f.Items[0])
+			target := panel.ToolTarget{Kind: "step", Step: id, Generation: lease.Lease.Generation}
+			want := "payload target differs from the step\nrecovery: set the payload target to the leased step, then run the submit command again"
+			if field == "step" {
+				target.Step = id + ".a2"
+			} else {
+				target.Generation++
+				want = "submission target is no longer current\nrecovery: " + kernel.SubmissionRecovery(f.State(), id)
+			}
+			before := kerneltest.Snapshot(t, f)
+			_, err := kernel.Submit(f.State(), kernel.SubmitOptions{Step: id, Token: lease.SubmissionToken, Commit: commit, Target: &target})
+			if err == nil || err.Error() != want {
+				t.Fatalf("want %q refusal, got %v", want, err)
+			}
+			if kerneltest.Snapshot(t, f) != before {
+				t.Fatal("target refusal changed the store")
+			}
+			target.Step, target.Generation = id, lease.Lease.Generation
+			_, err = kernel.Submit(f.State(), kernel.SubmitOptions{Step: id, Token: lease.SubmissionToken, Commit: commit, Target: &target})
+			f.Must(err)
+			if actorRecord(t, f, id).Status != "closed" || actorReceipt(t, f, id).Commit != commit {
+				t.Fatal("corrected target did not close with its receipt")
+			}
+		})
+	}
+}

@@ -67,9 +67,19 @@ func roundFindings(s State, res *panel.Result) ([]Finding, map[string]string, er
 	if root == "" {
 		root = s.Root
 	}
+	// Both paths may name the same checkout through different symlink aliases.
+	// Freeze repository-relative keys so a later CLI read has the same read set.
+	root, err = filepath.EvalSymlinks(root)
+	if err != nil {
+		return nil, nil, pathFailure(err, "cannot locate round verdict: ", "restore the panel directory and retry")
+	}
+	dir, err := filepath.EvalSymlinks(res.Dir)
+	if err != nil {
+		return nil, nil, pathFailure(err, "cannot locate round verdict: ", "restore the panel directory and retry")
+	}
 	read := map[string]string{}
 	for name, data := range bytesByName {
-		rel, err := filepath.Rel(root, filepath.Join(res.Dir, name))
+		rel, err := filepath.Rel(root, filepath.Join(dir, name))
 		if err != nil {
 			return nil, nil, pathFailure(err, "cannot locate round verdict: ", "restore the panel directory and retry")
 		}
