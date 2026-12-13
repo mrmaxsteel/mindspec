@@ -2,6 +2,7 @@ package kernel
 
 import (
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
 	"strings"
@@ -157,8 +158,10 @@ func runCompletionChecks(s State) ([]Flag, map[string]CompletionCheck, error) {
 		if err != nil {
 			return flags, checks, err
 		}
-		// Keep a bound PASS or FAIL until the binding changes.
-		if ok && (prior.Status == "PASS" || prior.Status == "FAIL") && prior.Commit == receipt.Commit && prior.Generation == lease.Generation {
+		// Keep bound results. A missing fix still needs its create write.
+		fix, linked := completionFixFrom(s, id)
+		bound := ok && (prior.Status == "PASS" || prior.Status == "FAIL") && prior.Commit == receipt.Commit && prior.Generation == lease.Generation
+		if bound && (!linked || prior.Status == "FAIL" && prior.Fix == fix.Key()) && (prior.Fix == "" || owned(s, prior.Fix)) {
 			continue
 		}
 
@@ -175,7 +178,27 @@ func runCompletionChecks(s State) ([]Flag, map[string]CompletionCheck, error) {
 			check.Status, check.Output = "FAIL", termsafe.Escape(output)
 		}
 		checks[id] = check
-		if check.Status == "FAIL" {
+		// Another apply on this store can finish while the runner is outside the lock.
+		fresh, err := ReadState(s.Store, s.SpecID, s.SpecDir)
+		if err != nil {
+			return flags, checks, err
+		}
+		s = fresh
+		latest, has, err := Decode[CompletionCheck](s.Records[id].Metadata, KeyCompletionCheck)
+		if err != nil {
+			return flags, checks, err
+		}
+		if has && latest != prior && (latest.Status == "PASS" || latest.Status == "FAIL") && latest.Commit == receipt.Commit && latest.Generation == lease.Generation {
+			continue
+		}
+		fix, linked = completionFixFrom(s, id)
+		if linked {
+			check, _ = completionFixCheck(s, fix)
+		} else if bound && prior.Status == "FAIL" && prior.Fix != "" {
+			check, output = prior, prior.Output
+		}
+		checks[id] = check
+		if check.Status == "FAIL" && !linked {
 			gateBase := t.Gate
 			if t.Kind == "implement" {
 				gateBase = t.WorkItem + ".review"
@@ -251,17 +274,43 @@ func completionFixCheck(s State, r Record) (CompletionCheck, bool) {
 			break
 		}
 		source := s.Records[string(from)]
-		check, ok, err := Decode[CompletionCheck](source.Metadata, KeyCompletionCheck)
-		if err == nil && ok && source.Status == "closed" && check.Status == "FAIL" && check.Fix == r.Key() {
-			return check, true
+		next, _ := nextAttempt(string(from))
+		if next != r.Key() && needsCompletionCheck(s, source) {
+			receipt, _, _ := Decode[Receipt](source.Metadata, KeyClose)
+			lease, _, _ := Decode[LeaseRecord](source.Metadata, KeyLease)
+			subject, _, _ := Decode[Subject](r.Metadata, KeySubject)
+			if subject.Commit != receipt.Commit {
+				return CompletionCheck{}, false
+			}
+			findings, _, _ := Decode[[]Finding](r.Metadata, KeyReproduced)
+			var output []string
+			for _, finding := range findings {
+				output = append(output, finding.Text)
+			}
+			return CompletionCheck{Status: "FAIL", Commit: receipt.Commit, Generation: lease.Generation, Fix: r.Key(), Output: strings.Join(output, "\n")}, true
 		}
-		next, err := nextAttempt(string(from))
+		next, err = nextAttempt(string(from))
 		if err != nil || next != r.Key() || source.Status != "closed" {
 			break
 		}
 		r = source
 	}
 	return CompletionCheck{}, false
+}
+
+// completionFixFrom reads the authoritative link, not the source result's cache.
+func completionFixFrom(s State, source string) (Record, bool) {
+	for _, id := range s.Steps {
+		r := s.Records[id]
+		t, _, _ := r.Tuple()
+		from, _, _ := Decode[From](r.Metadata, KeyFrom)
+		if t.Kind == "fix" && string(from) == source {
+			if check, ok := completionFixCheck(s, r); ok && check.Fix == id {
+				return r, true
+			}
+		}
+	}
+	return Record{}, false
 }
 
 // VerificationText returns the approved work packet's verification section.
@@ -342,6 +391,10 @@ func recordUnverified(s State, checks map[string]CompletionCheck, cause error) e
 		return err
 	}
 	for id, check := range checks {
+		prior, ok, _ := Decode[CompletionCheck](s.Records[id].Metadata, KeyCompletionCheck)
+		if ok && (prior.Status == "PASS" || prior.Status == "FAIL") && prior.Commit == check.Commit && prior.Generation == check.Generation {
+			continue
+		}
 		check.Status, check.Output = "UNVERIFIED", termsafe.Escape(cause.Error())
 		if err := staged.WriteMetadata(id, Metadata(KeyCompletionCheck, check)); err != nil {
 			return err
@@ -353,6 +406,11 @@ func recordUnverified(s State, checks map[string]CompletionCheck, cause error) e
 // completionHoldsGate requires passed submissions and their bound check results.
 // Initial authorization alone may proceed while a result is absent.
 func completionHoldsGate(s State, item string, allowPending bool) bool {
+	if r := s.ExcludedStep; r != nil {
+		s.Records = maps.Clone(s.Records)
+		s.Records[r.Key()] = *r
+		s.Steps = append(append([]string{}, s.Steps...), r.Key())
+	}
 	var settled func(string, map[string]bool) bool
 	settled = func(id string, seen map[string]bool) bool {
 		if seen[id] {
@@ -373,11 +431,13 @@ func completionHoldsGate(s State, item string, allowPending bool) bool {
 		if !needsCompletionCheck(s, r) {
 			return true
 		}
+		if fix, ok := completionFixFrom(s, id); ok {
+			return settled(fix.Key(), seen)
+		}
 		if completionChecked(s, r, allowPending) {
 			return true
 		}
-		check, ok, _ := Decode[CompletionCheck](r.Metadata, KeyCompletionCheck)
-		return ok && check.Status == "FAIL" && check.Fix != "" && settled(check.Fix, seen)
+		return false
 	}
 	for _, id := range s.Steps {
 		r := s.Records[id]

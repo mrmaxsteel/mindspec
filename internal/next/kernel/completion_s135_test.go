@@ -719,3 +719,124 @@ func TestS135KernelCheckStoreFailureMarksOnlyRun(t *testing.T) {
 		t.Fatalf("new check did not retry with its binding and fix: calls=%d result=%+v", calls, got)
 	}
 }
+
+func TestS135KernelCheckPartialWriteKeepsLink(t *testing.T) {
+	s135PartialLink(t, 2, false)
+}
+
+func TestS135KernelCheckFailedCreateConverges(t *testing.T) {
+	for _, bound := range []bool{false, true} {
+		t.Run(fmt.Sprint(bound), func(t *testing.T) { s135PartialLink(t, 1, bound) })
+	}
+}
+
+func s135PartialLink(t *testing.T, write int, bound bool) {
+	t.Helper()
+	f, id, commit := s135Completion(t, "note.txt")
+	gate := f.Items[0] + ".review"
+	kerneltest.PassGate(f, gate, commit)
+	f.Must(f.Store.SetStatusIf(gate, "closed", "open"))
+	f.Must(f.Store.WriteMetadata(gate, kernel.Metadata(kernel.KeyClose, nil)))
+	f.Store.CompletionChecker = func(kernel.State, string, string) (string, error) { return "update the content", nil }
+	f.Fake.FailWrite = f.Fake.Writes + write
+	_, err := kernel.NextAction(f.State(), true)
+	if err == nil {
+		t.Fatal("write fault did not fire")
+	}
+	before := s135CheckRecord(t, f, id)
+	fix := before.Fix
+	if before.Status != "UNVERIFIED" || fix == "" {
+		t.Fatalf("lost partial result: %+v", before)
+	}
+	_, exists := f.State().Records[fix]
+	if exists != (write == 2) {
+		t.Fatalf("wrong partial create state: exists=%v write=%d", exists, write)
+	}
+	f.Fake.FailWrite = 0
+	if write == 2 {
+		// A clean rerun must retain the finding held by the existing fix.
+		f.Store.CompletionChecker = func(kernel.State, string, string) (string, error) { return "", nil }
+	} else if bound {
+		// Also recover a bound FAIL whose referenced create never landed.
+		before.Status, before.Output = "FAIL", "update the content"
+		f.Must(f.Store.WriteMetadata(id, kernel.Metadata(kernel.KeyCompletionCheck, before)))
+	}
+	out, err := kernel.NextAction(f.State(), true)
+	f.Must(err)
+	got := s135CheckRecord(t, f, id)
+	if got.Status != "FAIL" || got.Fix != fix || got.Commit != commit || got.Generation != before.Generation || got.Output != "update the content" {
+		t.Fatalf("fix link did not converge: before=%+v after=%+v", before, got)
+	}
+	out, err = kernel.NextAction(f.State(), true)
+	f.Must(err)
+	if kernel.CheckPassedGate(f.State(), gate) == nil || hasRun(out, "mindspec", "complete", f.Items[0]) || !action(out, fix) {
+		t.Fatal("open fix lost its hold or action")
+	}
+	for _, step := range f.State().Steps {
+		r := actorRecord(t, f, step)
+		from, _, _ := kernel.Decode[kernel.From](r.Metadata, kernel.KeyFrom)
+		tuple, _, _ := r.Tuple()
+		if tuple.Kind == "fix" && string(from) == id && step != fix {
+			t.Fatalf("second fix created: %s", step)
+		}
+	}
+	if write == 2 {
+		// From must also govern readers when the cached result has lost its link.
+		lost := got
+		lost.Status, lost.Fix = "PASS", ""
+		f.Must(f.Store.WriteMetadata(id, kernel.Metadata(kernel.KeyCompletionCheck, lost)))
+		f.Must(f.Store.WriteReceipt(gate, kernel.Receipt{Kind: "passed", Subject: commit, Retally: "passing-tally"}))
+		f.Must(f.Store.SetStatusIf(gate, "open", "closed"))
+		out, err = kernel.NextAction(f.State(), false)
+		f.Must(err)
+		if kernel.CheckPassedGate(f.State(), gate) == nil || hasRun(out, "mindspec", "complete", f.Items[0]) {
+			t.Fatal("lost cache link bypassed From ownership")
+		}
+		f.Must(f.Store.SetStatusIf(gate, "closed", "open"))
+		f.Must(f.Store.WriteMetadata(gate, kernel.Metadata(kernel.KeyClose, nil)))
+	}
+	lease := leaseActor(t, f, fix, kernel.LeaseDeps{})
+	fixed := actorCommit(t, f, "fixed.txt", "fixed\n", "bead/"+f.Items[0])
+	_, err = kernel.Submit(f.State(), kernel.SubmitOptions{Step: fix, Token: lease.SubmissionToken, Commit: fixed})
+	f.Must(err)
+	f.Store.CompletionChecker = func(kernel.State, string, string) (string, error) { return "", nil }
+	_, err = kernel.NextAction(f.State(), true)
+	f.Must(err)
+	if s135CheckRecord(t, f, id) != got || s135CheckRecord(t, f, fix).Status != "PASS" || tallyRound(t, f, gate).Subject != fixed {
+		t.Fatalf("fix did not settle: source=%+v fix=%+v round=%+v fixed=%s", s135CheckRecord(t, f, id), s135CheckRecord(t, f, fix), tallyRound(t, f, gate), fixed)
+	}
+	kerneltest.PassGate(f, gate, fixed)
+	f.Must(kernel.CheckPassedGate(f.State(), gate))
+	out, err = kernel.NextAction(f.State(), true)
+	f.Must(err)
+	if !hasRun(out, "mindspec", "complete", f.Items[0]) {
+		t.Fatal("settled fix did not release completion")
+	}
+}
+
+func TestS135KernelCheckSameStoreApplyKeepsOpenFix(t *testing.T) {
+	f, id, _ := s135Completion(t, "note.txt")
+	nested := false
+	var before kernel.CompletionCheck
+	f.Store.CompletionChecker = func(kernel.State, string, string) (string, error) {
+		if nested {
+			return "update the content", nil
+		}
+		nested = true
+		_, err := kernel.NextAction(f.State(), true)
+		f.Must(err)
+		before = s135CheckRecord(t, f, id)
+		return "", nil
+	}
+	_, err := kernel.NextAction(f.State(), true)
+	f.Must(err)
+	if before.Status != "FAIL" || before.Fix == "" || s135CheckRecord(t, f, id) != before {
+		t.Fatalf("clean apply replaced an open fix: before=%+v after=%+v", before, s135CheckRecord(t, f, id))
+	}
+	f.Store.CompletionChecker = func(kernel.State, string, string) (string, error) { return "", nil }
+	_, err = kernel.NextAction(f.State(), true)
+	f.Must(err)
+	if s135CheckRecord(t, f, id) != before {
+		t.Fatal("later apply dropped the open fix")
+	}
+}
