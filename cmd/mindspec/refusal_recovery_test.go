@@ -174,6 +174,15 @@ func TestS135RefusalRecovery(t *testing.T) {
 	for _, row := range refusalRecoveryRows {
 		t.Run(row.site, func(t *testing.T) {
 			c := row.setup(t)
+			if c.repeatReason != "" {
+				covered := false
+				for _, site := range permanentRecoverySites {
+					covered = covered || site == row.site
+				}
+				if !covered {
+					t.Fatal("permanent row has no inspection-only negative control")
+				}
+			}
 			before := kerneltest.Snapshot(t, c.fixture)
 			err := c.refuse()
 			if err == nil || !strings.Contains(err.Error(), row.message) {
@@ -287,6 +296,22 @@ func TestS135RefusalRecoveryRejectsInspection(t *testing.T) {
 	}
 }
 
+// Keep this explicit: every historical exception has a per-row negative control.
+var permanentRecoverySites = []string{
+	"internal/next/kernel/repair.go:RepairLens:7",
+	"internal/next/kernel/lease.go:refuseHalt:1",
+	"cmd/mindspec/panel_kernel.go:panelKernelGuard:1",
+	"internal/next/kernel/contract.go:ErrPreKernel:1",
+	"cmd/mindspec/next_kernel.go:liveLeaseRefusal:1",
+	"internal/next/kernel/submit.go:submitOnce:6",
+	"internal/next/kernel/submit.go:submitOnce:10",
+	"internal/next/kernel/submit.go:activeActorRound:5",
+	"internal/next/kernel/submit.go:answerLocked:2",
+	"internal/next/kernel/closes.go:SlotLineageRoot:5",
+	"internal/next/kernel/judge.go:validateJudgement:2",
+	"internal/next/kernel/repair.go:repairable:4",
+}
+
 func TestS135RefusalRecoveryExceptionsRejectInspection(t *testing.T) {
 	refusalRecoveryParent = t
 	refusalRecoveryBases = map[string]refusalRecoveryBase{}
@@ -295,13 +320,7 @@ func TestS135RefusalRecoveryExceptionsRejectInspection(t *testing.T) {
 	t.Setenv("GIT_CONFIG_SYSTEM", "/dev/null")
 	t.Setenv("GIT_TERMINAL_PROMPT", "0")
 	t.Setenv("GIT_ASKPASS", "/usr/bin/false")
-	for _, site := range []string{
-		"internal/next/kernel/repair.go:RepairLens:7",
-		"internal/next/kernel/lease.go:refuseHalt:1",
-		"cmd/mindspec/panel_kernel.go:panelKernelGuard:1",
-		"internal/next/kernel/contract.go:ErrPreKernel:1",
-		"cmd/mindspec/next_kernel.go:liveLeaseRefusal:1",
-	} {
+	for _, site := range permanentRecoverySites {
 		t.Run(site, func(t *testing.T) {
 			for _, row := range refusalRecoveryRows {
 				if row.site != site {

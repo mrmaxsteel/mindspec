@@ -99,6 +99,16 @@ func briefRecoveryRows() []refusalRecoveryRow {
 				return err
 			}, recover: func(line string) error {
 				switch row.shape {
+				case "absent", "gate":
+					const suffix = "; select an actor step and rerun brief"
+					if !strings.HasSuffix(line, suffix) {
+						return runRefusalRecovery(t, f, line)
+					}
+					if err := runRefusalRecovery(t, f, strings.TrimSuffix(line, suffix)); err != nil {
+						return err
+					}
+					step = f.Items[0] + ".impl.a1"
+					return executeRecovery(t, briefCmd, step)
 				case "lease", "claim":
 					want := "restore the passed implementation claim and its original lease for work item '" + f.Items[0] + "'; no command can recover the original lease"
 					if line != want {

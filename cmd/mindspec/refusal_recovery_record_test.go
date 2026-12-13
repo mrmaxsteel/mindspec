@@ -56,6 +56,8 @@ func recordSubmitRecoveryRows() []refusalRecoveryRow {
 			data, err := os.ReadFile(args[4])
 			f.Must(err)
 			original := append([]byte(nil), data...)
+			originalFindings := f.State().Records[args[0]].Metadata[kernel.KeyFindings]
+			var restoreHook func()
 			o := kernel.SubmitOptions{Step: args[0], Token: args[2]}
 			var v kernel.VerifyRecord
 			if kind == "verify" {
@@ -112,11 +114,19 @@ func recordSubmitRecoveryRows() []refusalRecoveryRow {
 			case "pin-differs":
 				f.Must(f.Store.WriteMetadata(o.Step, kernel.Metadata(kernel.KeyClosing, kernel.Closing{Generation: 1, At: kernel.Now(), RecordSHA256: fmt.Sprintf("%x", sha256.Sum256([]byte("different")))})))
 			case "hook-kind":
-				t.Cleanup(kernel.ReplaceCloseWriteHookForTest("lens", func(kernel.State, kernel.Record, kernel.Receipt) ([]kernel.Write, error) {
+				restoreHook = kernel.ReplaceCloseWriteHookForTest("lens", func(kernel.State, kernel.Record, kernel.Receipt) ([]kernel.Write, error) {
 					return []kernel.Write{{Kind: "status", ID: o.Step}}, nil
-				}))
+				})
+				t.Cleanup(restoreHook)
 			case "step-absent", "closing-conflict":
+				injected := false
 				o.BeforeClose = func(s kernel.State, _ kernel.Receipt) error {
+					if row.shape == "closing-conflict" {
+						if injected {
+							return nil
+						}
+						injected = true
+					}
 					if row.shape == "step-absent" {
 						r := s.Records[o.Step]
 						r.Metadata = maps.Clone(r.Metadata)
@@ -142,63 +152,93 @@ func recordSubmitRecoveryRows() []refusalRecoveryRow {
 			}
 			state := f.State()
 			retrying := false
-			return refusalRecoveryFixture{fixture: f, refuse: func() error {
-				if retrying {
-					state = refreshRefusalState(f, state)
-				}
-				retrying = true
+			return refusalRecoveryFixture{fixture: f,
+				refuse: func() error {
+					if retrying {
+						state = refreshRefusalState(f, state)
+					}
+					retrying = true
 
-				if strings.HasPrefix(row.shape, "record-") {
-					_, err := kernel.ReceiptBytes(r, kernel.Receipt{})
-					return err
-				}
-				_, err := kernel.Submit(state, o)
-				return err
-			}, recover: func(line string) error {
-				const correction = "correct the record, then run "
-				if strings.HasPrefix(line, correction) {
-					// Bind the corrected record named by the recovery to valid
-					// fixture input. Keep all store and Git changes from the refusal.
-					corrected := args[4]
-					if row.shape == "verify-veto" {
-						v.Returns[0].Return = "reproduced"
-						corrected = refusalExternalRecord(t, f, refusalJSON(t, v))
+					if strings.HasPrefix(row.shape, "record-") {
+						r = state.Records[o.Step]
+						_, err := kernel.ReceiptBytes(r, kernel.Receipt{RecordSHA256: refusalDigest(original)})
+						return err
 					}
-					line = strings.TrimPrefix(line, correction)
-					line = strings.ReplaceAll(line, "<step>", shellQuoteTarget(o.Step))
-					line = strings.ReplaceAll(line, "<token>", shellQuoteTarget(o.Token))
-					line = strings.ReplaceAll(line, "<file>", shellQuoteTarget(corrected))
-					o.Record = corrected
-					return runRefusalRecovery(t, f, line)
-				}
-				switch row.shape {
-				case "identity":
-					if line != "rerun the submit with a record file that is not being changed" {
-						t.Fatalf("wrong recovery: %s", line)
-					}
-					_, err := kernel.Submit(f.State(), o)
+					_, err := kernel.Submit(state, o)
 					return err
-				case "lens-slots":
-					if !strings.HasPrefix(line, "in the lens record, give one non-empty lens") {
-						t.Fatalf("wrong recovery: %s", line)
+				}, recover: func(line string) error {
+					const correction = "correct the record, then run "
+					if strings.HasPrefix(line, correction) {
+						// Bind the corrected record named by the recovery to valid
+						// fixture input. Keep all store and Git changes from the refusal.
+						corrected := args[4]
+						if row.shape == "verify-veto" {
+							v.Returns[0].Return = "reproduced"
+							corrected = refusalExternalRecord(t, f, refusalJSON(t, v))
+						}
+						line = strings.TrimPrefix(line, correction)
+						line = strings.ReplaceAll(line, "<step>", shellQuoteTarget(o.Step))
+						line = strings.ReplaceAll(line, "<token>", shellQuoteTarget(o.Token))
+						line = strings.ReplaceAll(line, "<file>", shellQuoteTarget(corrected))
+						o.Record = corrected
+						return runRefusalRecovery(t, f, line)
 					}
-					f.Must(os.WriteFile(path, original, 0600))
-					_, err := kernel.Submit(f.State(), o)
-					return err
-				case "verify-ground":
-					if !strings.HasPrefix(line, "set ground of the refuted return to ") {
-						t.Fatalf("wrong recovery: %s", line)
+					switch row.shape {
+					case "record-absent", "verify-findings":
+						key := kernel.KeyRecord
+						backup := any(string(original))
+						if row.shape == "verify-findings" {
+							key, backup = kernel.KeyFindings, originalFindings
+						}
+						prefix := "restore " + key + " from a valid backup, then run "
+						if !strings.HasPrefix(line, prefix) {
+							return runRefusalRecovery(t, f, line)
+						}
+						f.Must(f.Store.WriteMetadata(o.Step, kernel.Metadata(key, backup)))
+						return runRefusalRecovery(t, f, strings.TrimPrefix(line, prefix))
+					case "pin-conflict", "pin-differs", "closing-conflict":
+						return runRefusalRecovery(t, f, line)
+					case "hook-kind":
+						if line != "correct the record close hook, then run the submit command again" {
+							return runRefusalRecovery(t, f, line)
+						}
+						restoreHook()
+						return executeRefusalSubmit(t, f, o)
+					case "step-absent":
+						if line != "restore the step from a valid backup, then run the submit command again" {
+							return runRefusalRecovery(t, f, line)
+						}
+						// The fixture's BeforeClose adapter made the cached step unreadable.
+						// Restoring access removes that fault; the durable step is intact.
+						o.BeforeClose = nil
+						return executeRefusalSubmit(t, f, o)
+					case "identity":
+						if line != "rerun the submit with a record file that is not being changed" {
+							t.Fatalf("wrong recovery: %s", line)
+						}
+						_, err := kernel.Submit(f.State(), o)
+						return err
+					case "lens-slots":
+						if !strings.HasPrefix(line, "in the lens record, give one non-empty lens") {
+							t.Fatalf("wrong recovery: %s", line)
+						}
+						f.Must(os.WriteFile(path, original, 0600))
+						_, err := kernel.Submit(f.State(), o)
+						return err
+					case "verify-ground":
+						if !strings.HasPrefix(line, "set ground of the refuted return to ") {
+							t.Fatalf("wrong recovery: %s", line)
+						}
+						v.Returns[0].Ground = "disproven"
+						v.Returns[0].Reason = "The evidence disproves the finding"
+						v.Returns[0].Evidence = "https://example.invalid/proof"
+						f.Must(os.WriteFile(path, refusalJSON(t, v), 0600))
+						_, err := kernel.Submit(f.State(), o)
+						return err
+					default:
+						return runRefusalRecovery(t, f, line)
 					}
-					v.Returns[0].Ground = "disproven"
-					v.Returns[0].Reason = "The evidence disproves the finding"
-					v.Returns[0].Evidence = "https://example.invalid/proof"
-					f.Must(os.WriteFile(path, refusalJSON(t, v), 0600))
-					_, err := kernel.Submit(f.State(), o)
-					return err
-				default:
-					return runRefusalRecovery(t, f, line)
-				}
-			}}
+				}}
 		}})
 	}
 	return rows

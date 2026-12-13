@@ -9,9 +9,11 @@ import (
 	"testing"
 	"time"
 
+	"github.com/mrmaxsteel/mindspec/internal/config"
 	"github.com/mrmaxsteel/mindspec/internal/next/kernel"
 	"github.com/mrmaxsteel/mindspec/internal/next/kernel/kerneltest"
 	"github.com/mrmaxsteel/mindspec/internal/panel"
+	"gopkg.in/yaml.v3"
 )
 
 func submissionTokenRecoveryRows() []refusalRecoveryRow {
@@ -40,51 +42,43 @@ func submissionTokenRecoveryRows() []refusalRecoveryRow {
 	var rows []refusalRecoveryRow
 	for _, row := range cases {
 		rows = append(rows, refusalRecoveryRow{fmt.Sprintf("internal/next/kernel/submission_token.go:%s:%d", row.fn, row.ordinal), row.message, func(t *testing.T) refusalRecoveryFixture {
-			var f *kerneltest.Fixture
-			var o kernel.SubmitOptions
-			var cleanPayload []byte
-			slot := row.shape == "no-evidence" || row.shape == "no-panel" || row.shape == "slot-target" || row.shape == "runner"
-			if slot || row.shape == "invalid-token" || row.shape == "credential" {
-				kind := "review-slot"
-				if !slot {
-					kind = "lens"
-				}
-				if row.shape == "credential" {
-					kind = "implement"
-				}
-				var args []string
-				f, args = sharedRefusalBase(t, kind, func(t *testing.T) (*kerneltest.Fixture, []string) { return s135SubmitCase(t, kind) })
-				o = kernel.SubmitOptions{Step: args[0], Token: args[2]}
-				if slot {
-					o.Artifact = args[4]
-				} else if row.shape == "credential" {
-					cleanPayload = refusalJSON(t, map[string]string{"step": o.Step, "commit": args[4]})
-				} else {
-					o.Record = args[4]
-				}
-				s135Runner(t, f)
-				actorCmdGit(t, f, "symbolic-ref", "HEAD", "refs/heads/spec/"+f.SpecID)
-			} else {
-				var step string
-				var seed []string
-				f, seed = sharedRefusalBase(t, "actor", func(t *testing.T) (*kerneltest.Fixture, []string) {
-					f, step := actorCmdFixture(t)
-					return f, []string{step}
-				})
-				step = seed[0]
-				withTestChdir(t, f.Root)
-				s135Runner(t, f)
-				o = kernel.SubmitOptions{Step: step, Token: "submission-secret"}
-				f.Must(f.Store.WriteMetadata(step, kernel.Metadata(kernel.KeyLease, kernel.LeaseRecord{Generation: 1, TokenHash: "sha256:lease", Expires: kernel.Now().Add(time.Hour)})))
+			kind := "implement"
+			switch row.shape {
+			case "no-evidence", "no-panel", "slot-target", "runner", "not-slot":
+				kind = "review-slot"
+			case "invalid-token":
+				kind = "lens"
 			}
+			f, args := sharedRefusalBase(t, kind, func(t *testing.T) (*kerneltest.Fixture, []string) { return s135SubmitCase(t, kind) })
+			o := kernel.SubmitOptions{Step: args[0], Token: args[2]}
+			switch kind {
+			case "review-slot":
+				o.Artifact = args[4]
+			case "lens":
+				o.Record = args[4]
+			default:
+				o.Commit = args[4]
+			}
+			original := o
+			cleanPayload := refusalJSON(t, map[string]string{"step": o.Step, "commit": o.Commit})
+			toolTarget := panel.ToolTarget{Kind: "step", Step: o.Step, Spec: f.SpecID}
+			gate := f.Items[0] + ".review"
+			originalRegistration := f.State().Records[gate].Metadata[kernel.KeyRegistration]
+			s135Runner(t, f)
 			actorCmdGit(t, f, "symbolic-ref", "HEAD", "refs/heads/spec/"+f.SpecID)
 			switch row.shape {
+			case "foreign-tool":
+				toolTarget.Step = "foreign"
+			case "wrong-tool":
+				toolTarget.Kind = "slot"
+			case "not-slot":
+				o.Step = f.Items[0] + ".impl.a1"
 			case "no-lease":
 				delete(f.Fake.Records[f.ID(o.Step)].Metadata, kernel.KeyLease)
 			case "lease-token":
 				o.Lease = "wrong-credential"
 			case "evidence-kind":
-				o.Record = "wrong-kind.json"
+				o.Record = refusalExternalRecord(t, f, cleanPayload)
 			case "credential":
 				o.Payload = []byte(`{"credential":"` + o.Token + `"}`)
 			case "target-step":
@@ -137,22 +131,101 @@ func submissionTokenRecoveryRows() []refusalRecoveryRow {
 					return err
 				}
 				if row.shape == "foreign-tool" {
-					_, err := kernel.StepToolSubmit(state, panel.ToolTarget{Kind: "step", Step: "foreign"}, "", nil)
+					_, err := kernel.StepToolSubmit(state, toolTarget, o.Token, cleanPayload)
 					return err
 				}
 				if row.shape == "wrong-tool" {
-					_, err := kernel.StepToolSubmit(state, panel.ToolTarget{Kind: "slot", Step: o.Step}, "", nil)
+					_, err := kernel.StepToolSubmit(state, toolTarget, o.Token, cleanPayload)
 					return err
 				}
 				_, err := kernel.Submit(state, o)
 				return err
 			}, recover: func(line string) error {
 				switch row.shape {
+				case "evidence-kind", "target-step", "utf8", "payload-step", "no-evidence", "slot-target":
+					want := map[string]string{
+						"evidence-kind": "correct the evidence flags for this step, then run the submit command again",
+						"target-step":   "set the payload target to the leased step, then run the submit command again",
+						"utf8":          "write the record as valid UTF-8, then run the submit command again",
+						"payload-step":  "set the payload step to the leased step, then run the submit command again",
+						"no-evidence":   "add the verdict with --artifact, then run the submit command again",
+						"slot-target":   "set the payload target to the registered slot, then run the submit command again",
+					}[row.shape]
+					if line != want {
+						return runRefusalRecovery(t, f, line)
+					}
+					switch row.shape {
+					case "evidence-kind":
+						o.Record = ""
+					case "target-step", "slot-target":
+						o.Target = nil
+					case "utf8", "payload-step":
+						o.Payload = cleanPayload
+					case "no-evidence":
+						o.Artifact = original.Artifact
+					}
+					_, err := kernel.Submit(f.State(), o)
+					return err
+				case "no-panel":
+					const prefix = "restore the gate registration from a valid backup, then run "
+					if !strings.HasPrefix(line, prefix) {
+						return runRefusalRecovery(t, f, line)
+					}
+					f.Must(f.Store.WriteMetadata(gate, kernel.Metadata(kernel.KeyRegistration, originalRegistration)))
+					return runRefusalRecovery(t, f, strings.TrimPrefix(line, prefix))
+				case "runner":
+					const prefix = "configure a runner for the slot family, then run "
+					if !strings.HasPrefix(line, prefix) {
+						return runRefusalRecovery(t, f, line)
+					}
+					// Configure the missing family without changing its published substitution.
+					configPath := filepath.Join(f.Root, ".mindspec", "config.yaml")
+					original, err := os.ReadFile(configPath)
+					if err != nil {
+						return err
+					}
+					cfg, err := config.Load(f.Root)
+					if err != nil {
+						return err
+					}
+					cfg.Panel.Runners = append(cfg.Panel.Runners, config.Runner{Family: "unknown", Kind: "harness"})
+					data, err := yaml.Marshal(cfg)
+					if err != nil {
+						return err
+					}
+					f.Must(os.WriteFile(configPath, data, 0600))
+					t.Cleanup(func() { f.Must(os.WriteFile(configPath, original, 0600)) })
+					return runRefusalRecovery(t, f, strings.TrimPrefix(line, prefix))
+				case "not-slot":
+					const suffix = "; select a review slot and rerun the command"
+					if !strings.HasSuffix(line, suffix) {
+						return runRefusalRecovery(t, f, line)
+					}
+					if err := runRefusalRecovery(t, f, strings.TrimSuffix(line, suffix)); err != nil {
+						return err
+					}
+					o.Step = original.Step
+					_, err := kernel.SlotLease(f.State(), o.Step)
+					return err
+				case "foreign-tool", "wrong-tool":
+					const suffix = "; set the tool target to an agent step in this spec and call the submit tool again"
+					if !strings.HasSuffix(line, suffix) {
+						return runRefusalRecovery(t, f, line)
+					}
+					if err := runRefusalRecovery(t, f, strings.TrimSuffix(line, suffix)); err != nil {
+						return err
+					}
+					toolTarget = panel.ToolTarget{Kind: "step", Step: o.Step, Spec: f.SpecID}
+					_, err := kernel.StepToolSubmit(f.State(), toolTarget, o.Token, cleanPayload)
+					return err
 				case "no-lease":
 					if line != "mindspec lease '"+o.Step+"'" {
 						t.Fatalf("wrong recovery: %s", line)
 					}
-					_, err := kernel.Lease(f.State(), kernel.LeaseOptions{Step: o.Step}, kernel.LeaseDeps{EnsureWorktree: func(string, string, string) (string, error) { return f.Root, nil }})
+					lease, err := kernel.Lease(f.State(), kernel.LeaseOptions{Step: o.Step}, kernel.LeaseDeps{EnsureWorktree: func(string, string, string) (string, error) { return f.Root, nil }})
+					if err == nil {
+						o.Token = lease.SubmissionToken
+					}
 					return err
 				case "credential":
 					if line != "remove the credential from the payload" {

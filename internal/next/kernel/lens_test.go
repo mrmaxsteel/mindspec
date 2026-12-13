@@ -94,7 +94,7 @@ func TestS134Lens_PassedThenSubjectMove(t *testing.T) {
 		t.Fatal("passed lens accepted after its authorized subject moved")
 	}
 	text := err.Error()
-	if !strings.Contains(text, "lens step "+id+" is closed passed, but the authorized subject moved after it") || strings.Contains(text, "must be closed passed") || !strings.HasSuffix(text, "\nrecovery: mindspec next-action") {
+	if !strings.Contains(text, "lens step "+id+" is closed passed, but the authorized subject moved after it") || strings.Contains(text, "must be closed passed") || !strings.HasSuffix(text, "\nrecovery: mindspec next-action --apply; complete the current lens step, then run panel create again") {
 		t.Fatalf("untrue stale-lens refusal: %q", text)
 	}
 }
@@ -116,7 +116,7 @@ func TestS134Lens_RoundRebindWithoutLens(t *testing.T) {
 		t.Fatal("lens step accepted for a round subject it did not see")
 	}
 	text := err.Error()
-	if !strings.Contains(text, "lens step "+id+" is closed passed, but the authorized subject moved after it") || !strings.HasSuffix(text, "\nrecovery: mindspec next-action") {
+	if !strings.Contains(text, "lens step "+id+" is closed passed, but the authorized subject moved after it") || !strings.HasSuffix(text, "\nrecovery: mindspec next-action --apply; complete the current lens step, then run panel create again") {
 		t.Fatalf("untrue rebound-round refusal: %q", text)
 	}
 }

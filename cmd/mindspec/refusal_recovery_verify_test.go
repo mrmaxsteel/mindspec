@@ -37,6 +37,9 @@ func verifyRecoveryRows() []refusalRecoveryRow {
 			v := kernel.VerifyRecord{}
 			f.Must(json.Unmarshal(data, &v))
 			gate := f.Items[0] + ".review"
+			originalRegistration := f.State().Records[gate].Metadata[kernel.KeyRegistration]
+			originalRead := f.State().Records[args[0]].Metadata[kernel.KeyRead]
+			originalVerdicts := f.State().Records[args[0]].Metadata[kernel.KeyVerifyVerdicts]
 			o := kernel.SubmitOptions{Step: args[0], Token: args[2], Record: args[4]}
 			var result *panel.Result
 			switch row.shape {
@@ -45,6 +48,7 @@ func verifyRecoveryRows() []refusalRecoveryRow {
 				// persisted outcome, before corrupting the input guarded by this site.
 				_, err := kernel.Submit(f.State(), o)
 				f.Must(err)
+				originalRead = f.State().Records[o.Step].Metadata[kernel.KeyRead]
 				result, err = kernel.TallyPanel(f.State(), f.State().Panels[0])
 				f.Must(err)
 				if row.shape == "read" {
@@ -96,8 +100,39 @@ func verifyRecoveryRows() []refusalRecoveryRow {
 				return err
 			}, recover: func(line string) error {
 				kernel.ReplaceRulesForTest(kernel.DefaultRegistry)
-				if row.shape == "at" {
+				switch row.shape {
+				case "read", "coverage":
+					const prefix = "restore the pinned panel verdicts and read set from a valid backup, then run "
+					if !strings.HasPrefix(line, prefix) {
+						return runRefusalRecovery(t, f, line)
+					}
+					f.Must(f.Store.WriteMetadata(o.Step, kernel.Metadata(kernel.KeyRead, originalRead)))
+					var err error
+					result, err = kernel.TallyPanel(f.State(), f.State().Panels[0])
+					if err != nil {
+						return err
+					}
+					line = strings.TrimPrefix(line, prefix)
+				case "registration":
+					const prefix = "restore the gate registration and panel directory from a valid backup, then run "
+					if !strings.HasPrefix(line, prefix) {
+						return runRefusalRecovery(t, f, line)
+					}
+					f.Must(f.Store.WriteMetadata(gate, kernel.Metadata(kernel.KeyRegistration, originalRegistration)))
+					line = strings.TrimPrefix(line, prefix)
+				case "source":
+					const prefix = "restore the pinned source verdicts and read set from a valid backup, then run "
+					if !strings.HasPrefix(line, prefix) {
+						return runRefusalRecovery(t, f, line)
+					}
+					f.Must(f.Store.WriteMetadata(o.Step, map[string]any{kernel.KeyRead: originalRead, kernel.KeyVerifyVerdicts: originalVerdicts}))
+					line = strings.TrimPrefix(line, prefix)
+				case "at":
+					if line != "correct the system clock, then run the submit command again" {
+						return runRefusalRecovery(t, f, line)
+					}
 					kerneltest.SetClock(t, time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC))
+					return executeRefusalSubmit(t, f, o)
 				}
 				return runRefusalRecovery(t, f, line)
 			}}

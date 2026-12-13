@@ -1,12 +1,15 @@
 package main
 
 import (
+	"encoding/json"
 	"fmt"
 	"os"
+	"path/filepath"
 	"testing"
 
 	"github.com/mrmaxsteel/mindspec/internal/next/kernel"
 	"github.com/mrmaxsteel/mindspec/internal/next/kernel/kerneltest"
+	"github.com/mrmaxsteel/mindspec/internal/panel/paneltest"
 )
 
 func repairEvidenceRecoveryRows() []refusalRecoveryRow {
@@ -27,6 +30,9 @@ func repairEvidenceRecoveryRows() []refusalRecoveryRow {
 			kind := "lens"
 			if row.shape == "slot" {
 				kind = "review-slot"
+			}
+			if row.shape == "pin" {
+				kind = "verify"
 			}
 			f, args := sharedRefusalBase(t, kind, func(t *testing.T) (*kerneltest.Fixture, []string) { return s135SubmitCase(t, kind) })
 			actorCmdGit(t, f, "symbolic-ref", "HEAD", "refs/heads/spec/"+f.SpecID)
@@ -54,16 +60,47 @@ func repairEvidenceRecoveryRows() []refusalRecoveryRow {
 			}
 			state := f.State()
 			retrying := false
-			return refusalRecoveryFixture{fixture: f, refuse: func() error {
-				if retrying {
-					state = refreshRefusalState(f, state)
-				}
-				retrying = true
-				_, err := kernel.Submit(state, o)
-				return err
-			}, recover: func(line string) error {
-				return runRefusalRecovery(t, f, line)
-			}}
+			return refusalRecoveryFixture{fixture: f,
+				repeatReason: map[string]string{"pin": "The closed attempt has a conflicting closing generation. No supported command can replace that original pin."}[row.shape],
+				refuse: func() error {
+					if retrying {
+						state = refreshRefusalState(f, state)
+					}
+					retrying = true
+					_, err := kernel.Submit(state, o)
+					return err
+				}, recover: func(line string) error {
+					switch row.shape {
+					case "open", "valid":
+						token := "current"
+						if row.shape == "valid" {
+							token = "original"
+						}
+						if line != "remove --repair and --reason, then submit with the "+token+" token and evidence" {
+							return runRefusalRecovery(t, f, line)
+						}
+						o = kernel.SubmitOptions{Step: args[0], Token: args[2], Record: args[4]}
+						return executeRefusalSubmit(t, f, o)
+					case "unleased", "slot":
+						expected := "mindspec next-action --apply; select the current actor step and submit its result"
+						command := "mindspec next-action --apply"
+						if row.shape == "slot" {
+							expected = "run mindspec next-action " + shellQuoteTarget(f.SpecID) + " --apply; it opens the retry " + o.Step + ".a2, then submit the verdict of that retry"
+							command = "mindspec next-action " + shellQuoteTarget(f.SpecID) + " --apply"
+						}
+						if line != expected {
+							return runRefusalRecovery(t, f, line)
+						}
+						if err := runRefusalRecovery(t, f, command); err != nil {
+							return err
+						}
+						return completeRefusalRetry(t, f, &o, args[4], kind)
+					case "pin":
+						return permanentRefusalRecovery(t, f, line, "mindspec next-action --apply", o.Step)
+					default:
+						return runRefusalRecovery(t, f, line)
+					}
+				}}
 		}})
 	}
 	return rows
@@ -122,4 +159,45 @@ func TestS135RepairEvidenceUsesRetry(t *testing.T) {
 			}
 		})
 	}
+}
+
+// Finish the retry that the recovery created. The historical attempt and its
+// evidence stay intact, and replay retains the newly selected target.
+func completeRefusalRetry(t *testing.T, f *kerneltest.Fixture, o *kernel.SubmitOptions, file, kind string) error {
+	t.Helper()
+	prior := o.Step
+	next := ""
+	for _, step := range f.State().Steps {
+		from, _, err := kernel.Decode[kernel.From](f.State().Records[step].Metadata, kernel.KeyFrom)
+		if err != nil {
+			return err
+		}
+		if string(from) == prior {
+			next = step
+		}
+	}
+	if next == "" {
+		return fmt.Errorf("recovery did not create a retry of %s", prior)
+	}
+	lease, err := kernel.Lease(f.State(), kernel.LeaseOptions{Step: next}, kernel.LeaseDeps{})
+	if err != nil {
+		return err
+	}
+	*o = kernel.SubmitOptions{Step: next, Token: lease.SubmissionToken}
+	if kind == "review-slot" {
+		o.Token = paneltest.Dispatch(t, filepath.Dir(file), "R1", next, lease.Lease.Generation)
+		o.Artifact = file
+	} else {
+		data, err := os.ReadFile(file)
+		if err != nil {
+			return err
+		}
+		var record kernel.LensRecord
+		if err := json.Unmarshal(data, &record); err != nil {
+			return err
+		}
+		record.Step = next
+		o.Record = refusalExternalRecord(t, f, refusalJSON(t, record))
+	}
+	return executeRefusalSubmit(t, f, *o)
 }

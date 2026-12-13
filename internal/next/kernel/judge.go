@@ -602,7 +602,7 @@ func validateJudgement(s State, r Record, current bool) error {
 	g := s.Records[gate]
 	source := judgementGate(s, g)
 	if source.Status == "closed" && !passed(s, source) {
-		return actorFailure("judgement needs a passing gate or an open review")
+		return actorFailure("judgement needs a passing gate or an open review", "mindspec next-action --apply")
 	}
 	ended, err := judgeEnded(s, gate)
 	if err != nil {
@@ -648,7 +648,7 @@ func validateJudgement(s State, r Record, current bool) error {
 		return actorFailure(fmt.Sprintf("judgement subject is stale; expected old subject %s and new subject %s; slot ceiling %d", accepted, expectedNew, ceiling), judgementRecordRecovery)
 	}
 	if !registered {
-		return actorFailure("judgement needs a registered panel directory")
+		return actorFailure("judgement needs a registered panel directory", "restore the gate registration from a valid backup, then run mindspec next-action")
 	}
 	switch j.Value {
 	case "carry-over":

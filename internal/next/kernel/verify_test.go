@@ -768,7 +768,7 @@ func TestS134Verify_RetallyReadSet(t *testing.T) {
 		}
 		relative, err := filepath.Rel(f.Root, stray)
 		f.Must(err)
-		assertSubmitRefusal(t, kernel.VerifyRetallyFits(f.State(), gate, res), "verify read set differs at: "+filepath.ToSlash(relative), "mindspec next-action")
+		assertSubmitRefusal(t, kernel.VerifyRetallyFits(f.State(), gate, res), "verify read set differs at: "+filepath.ToSlash(relative), "restore the pinned panel verdicts and read set from a valid backup, then run mindspec next-action")
 	})
 	f := reducerFixture(t)
 	gate := f.Items[0] + ".review"
@@ -817,7 +817,7 @@ func TestS134Verify_RetallyReadSet(t *testing.T) {
 	if err := kernel.CheckPassedGate(s, gate); err == nil || !strings.Contains(err.Error(), "has no passing receipt") {
 		t.Fatalf("gatePassEvidence accepted a retally with a changed read set: %v", err)
 	}
-	assertSubmitRefusal(t, kernel.VerifyRetallyFits(f.State(), gate, res), "verify read set differs at: ", "mindspec next-action")
+	assertSubmitRefusal(t, kernel.VerifyRetallyFits(f.State(), gate, res), "verify read set differs at: ", "restore the pinned panel verdicts and read set from a valid backup, then run mindspec next-action")
 }
 
 func TestS134Verify_ExcludedOutcome(t *testing.T) {
@@ -921,7 +921,7 @@ func TestS134Verify_CrashRetiredDeferrals(t *testing.T) {
 	v.Returns[0].Return, v.Returns[0].Target, v.Returns[0].Reason = "reproduced", "", ""
 	beforeRetry := kerneltest.Snapshot(t, f)
 	_, err = submitVerify(t, f, v, lease, nil)
-	assertSubmitRefusal(t, err, "mindspec_closing differs from this submission", "mindspec next-action")
+	assertSubmitRefusal(t, err, "mindspec_closing differs from this submission", "mindspec next-action --apply")
 	if kerneltest.Snapshot(t, f) != beforeRetry {
 		t.Fatal("conflicting submission changed the store")
 	}

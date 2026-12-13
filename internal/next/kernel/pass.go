@@ -203,7 +203,7 @@ func applyWrite(s *Store, w Write) error {
 	switch w.Kind {
 	case "panel":
 		if w.Panel == nil {
-			return actorFailure("panel close write is absent")
+			return actorFailure("panel close write is absent", pendingRecovery)
 		}
 		if s.stage != nil {
 			s.stage.writes = append(s.stage.writes, stagedWrite{Kind: "panel", Panel: w.Panel})

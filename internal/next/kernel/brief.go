@@ -28,12 +28,12 @@ func Brief(s State, step string) (body string, err error) {
 	r, exists := s.Records[step]
 	t, has, e := r.Tuple()
 	if !s.Enrolled || !exists || !owned(s, step) || e != nil || !has {
-		return "", termsafe.NewFailure("brief requires an actor step of an enrolled spec", briefRecovery)
+		return "", termsafe.NewFailure("brief requires an actor step of an enrolled spec", "mindspec next-action; select an actor step and rerun brief")
 	}
 	switch t.Kind {
 	case "implement", "review-slot", "lens", "verify", "fix", "change-judge":
 	default:
-		return "", termsafe.NewFailure("brief requires an actor step of an enrolled spec", briefRecovery)
+		return "", termsafe.NewFailure("brief requires an actor step of an enrolled spec", "mindspec next-action; select an actor step and rerun brief")
 	}
 	var b strings.Builder
 	fmt.Fprintf(&b, "## %s\n\nStep: %s\n", t.Kind, termsafe.Escape(step))

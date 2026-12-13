@@ -23,20 +23,20 @@ var (
 
 func repairable(r Record, lease LeaseRecord, valid bool) error {
 	if r.Status != "closed" {
-		return actorFailure("repair requires a closed step")
+		return actorFailure("repair requires a closed step", "remove --repair and --reason, then submit with the current token and evidence")
 	}
 	if lease.Generation < 1 {
-		return actorFailure("repair refused: step was never leased")
+		return actorFailure("repair refused: step was never leased", "mindspec next-action --apply; select the current actor step and submit its result")
 	}
 	if valid {
-		return actorFailure("repair refused: step already has a valid receipt")
+		return actorFailure("repair refused: step already has a valid receipt", "remove --repair and --reason, then submit with the original token and evidence")
 	}
 	pin, has, err := Decode[Closing](r.Metadata, KeyClosing)
 	if err != nil {
 		return err
 	}
 	if has && (pin.Conflict != nil || pin.Generation != lease.Generation) {
-		return actorFailure("repair refused: mindspec_closing has a conflict or a different generation")
+		return actorFailure("repair refused: mindspec_closing has a conflict or a different generation", "mindspec next-action --apply")
 	}
 	return nil
 }

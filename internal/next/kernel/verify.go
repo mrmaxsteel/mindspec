@@ -298,10 +298,10 @@ func VerifyRetallyFits(s State, gate string, res *panel.Result) error {
 	}
 	sort.Strings(changed)
 	if len(changed) != 0 {
-		return actorFailure("verify read set differs at: " + strings.Join(changed, ", "))
+		return actorFailure("verify read set differs at: "+strings.Join(changed, ", "), "restore the pinned panel verdicts and read set from a valid backup, then run mindspec next-action")
 	}
 	if !ok || !returnsContain(findings, returns) {
-		return actorFailure("verify returns do not cover the round findings")
+		return actorFailure("verify returns do not cover the round findings", "restore the pinned panel verdicts and read set from a valid backup, then run mindspec next-action")
 	}
 	return nil
 }
@@ -390,7 +390,7 @@ func verifyCloseWrites(s State, r Record, receipt Receipt) ([]Write, error) {
 		return nil, pathFailure(err, "cannot read verify panel: ", "restore the panel directory and retry submit")
 	}
 	if res == nil || res.Panel == nil || res.Intact() != nil {
-		return nil, actorFailure("verify close needs an intact registered panel")
+		return nil, actorFailure("verify close needs an intact registered panel", "restore the gate registration and panel directory from a valid backup, then run mindspec next-action")
 	}
 	p := *res.Panel
 	p.Refutations = append([]panel.Refutation{}, p.Refutations...)
@@ -462,7 +462,7 @@ func verifyCloseWrites(s State, r Record, receipt Receipt) ([]Write, error) {
 				}
 			}
 			if source == "" {
-				return nil, actorFailure("deferred finding has no pinned source verdict")
+				return nil, actorFailure("deferred finding has no pinned source verdict", "restore the pinned source verdicts and read set from a valid backup, then run mindspec next-action")
 			}
 			d := panel.Deferral{Slot: ret.Slot, Round: ret.Round, Finding: ret.Finding, FindingSHA256: ret.FindingSHA256, FindingText: text, Bead: ret.Target, By: r.Key(), CreatedAt: receipt.At, VerifyStep: r.Key(), Enrolled: true, SourceVerdict: panel.VerdictRequestChanges, SourceFileSHA256: source}
 			event = panel.DeferralRecord{Record: panel.RecordDeferral, Spec: panel.RecordSpec(p), Panel: registration.Slug, Deferral: d}
@@ -476,7 +476,7 @@ func verifyCloseWrites(s State, r Record, receipt Receipt) ([]Write, error) {
 			}
 			at, err := time.Parse(time.RFC3339Nano, receipt.At)
 			if err != nil {
-				return nil, actorFailure("verify receipt needs a valid at")
+				return nil, actorFailure("verify receipt needs a valid at", "correct the system clock, then run the submit command again")
 			}
 			dr := DeferRecord{Panel: registration.Slug, Round: ret.Round, Slot: ret.Slot, Finding: ret.Finding, FindingSHA256: ret.FindingSHA256, To: ret.Target, Reason: ret.Reason, At: at.UTC(), SourceVerdict: d.SourceVerdict, SourceFileSHA256: source, VerifyStep: r.Key()}
 			found = false

@@ -108,7 +108,7 @@ func TestS134Submit_FixPanelOnlyCommit(t *testing.T) {
 	f.Must(err)
 	commit := actorCommit(t, f, path, "review note", "bead/"+f.Items[0])
 	_, err = submitActor(t, f, kernel.SubmitOptions{Step: id, Token: lease.SubmissionToken, Commit: commit})
-	assertSubmitRefusal(t, err, "outside panel directories", "mindspec next-action")
+	assertSubmitRefusal(t, err, "outside panel directories", "commit the fix outside panel directories, then run the submit command with --commit and the new commit")
 	if err == nil || !strings.Contains(err.Error(), "outside panel directories") || actorRecord(t, f, id).Status == "closed" {
 		t.Fatalf("panel-only fix accepted: %v", err)
 	}

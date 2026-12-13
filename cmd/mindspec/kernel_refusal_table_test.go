@@ -154,6 +154,7 @@ func TestS134SubmitCmd_RefusalProducers(t *testing.T) {
 				kerneltest.Register(f, gate, kernel.RegistrationRecord{Slug: "review", Round: 1, Subject: subject, Slots: []string{"R1", "R2"}})
 				ret.Return, ret.Reason, ret.Target = "deferred", "follow up", "follow-up"
 				want = "deferred finding has no pinned source verdict"
+				recovery = "restore the pinned source verdicts and read set from a valid backup, then run mindspec next-action"
 				if producer == "recordCloseWrites.disposition" || producer == "recordCloseWrites.append" || producer == "recordCloseWrites.snapshot" {
 					ret.Return, ret.Ground, ret.Reason, ret.Evidence = "refuted", "disproven", "/Users/hostile", "https://example.invalid/proof"
 					want = "disposition record field $.returns[0].reason contains a forbidden path token /Users/: /Users/" + "hostile"
@@ -181,9 +182,11 @@ func TestS134SubmitCmd_RefusalProducers(t *testing.T) {
 				var child kernel.Record
 				f.Must(json.Unmarshal(raw, &child))
 				want = "open child prevents close: " + child.Key()
+				recovery = "finish or close the named child, then run mindspec next-action"
 			case "verifyCloseWrites.registration":
 				ret.Return, ret.Ground, ret.Reason, ret.Evidence = "refuted", "disproven", "checked", "https://example.invalid/proof"
 				want = "verify close needs an intact registered panel"
+				recovery = "restore the gate registration and panel directory from a valid backup, then run mindspec next-action"
 			case "checkVerify.unknown-field":
 				want = `invalid record: json: unknown field "extra"`
 			case "checkVerify.empty":

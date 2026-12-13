@@ -92,13 +92,16 @@ func scopeRecoveryRows() []refusalRecoveryRow {
 					spec = selected
 					if row.shape != "other" {
 						target = ""
+						if row.shape == "orphan" {
+							target = f.Items[0] + ".impl.a1"
+						}
 					}
 					store = kernel.NewStore(f.Root, "", f.Fake.Run)
 					if row.shape == "other" {
 						_, err := kernel.ResolveScope(kernel.NewStore(f.Root, "", f.Fake.Run), f.Root, selected, target)
 						return err
 					}
-					_, err := kernel.ResolveScope(kernel.NewStore(f.Root, "", f.Fake.Run), f.Root, selected, "")
+					_, err := kernel.ResolveScope(kernel.NewStore(f.Root, "", f.Fake.Run), f.Root, selected, target)
 					return err
 				}
 				if row.shape == "witness" {

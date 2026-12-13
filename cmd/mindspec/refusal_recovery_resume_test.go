@@ -46,7 +46,7 @@ func resumeRecoveryRows() []refusalRecoveryRow {
 				retrying = true
 				_, err := kernel.Submit(state, o)
 				return err
-			}, recover: func(line string) error { return runRefusalRecovery(t, f, line) }}
+			}, recover: func(line string) error { return renewRefusalSubmission(t, f, line, &o) }}
 		}})
 	}
 	return rows

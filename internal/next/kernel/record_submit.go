@@ -150,7 +150,7 @@ func hasRecord(r Record) bool {
 func recordBytes(r Record) ([]byte, error) {
 	text, present, err := Decode[string](r.Metadata, KeyRecord)
 	if err != nil || !present {
-		return nil, actorFailure("mindspec_record is absent or invalid")
+		return nil, actorFailure("mindspec_record is absent or invalid", "restore mindspec_record from a valid backup, then run mindspec next-action")
 	}
 	return []byte(text), nil
 }
@@ -257,7 +257,7 @@ func checkVerify(s State, r Record, _ Receipt) error {
 		return err
 	}
 	if !present || len(findings) == 0 {
-		return actorFailure("verify step has no mindspec_findings")
+		return actorFailure("verify step has no mindspec_findings", "restore mindspec_findings from a valid backup, then run mindspec next-action")
 	}
 	identity := func(slot string, round int, finding, sha string) string {
 		return fmt.Sprintf("%s/%d/%s/%s", slot, round, finding, sha)
@@ -352,7 +352,7 @@ func recordCloseWrites(s State, r Record, receipt Receipt, pending map[string]an
 			return receipt, err
 		}
 		if has && pin.Conflict != nil {
-			return receipt, actorFailure("mindspec_closing has a conflict")
+			return receipt, actorFailure("mindspec_closing has a conflict", "mindspec next-action --apply")
 		}
 		if has {
 			receipt.At = pin.At.UTC().Format(timeLayout)
@@ -399,7 +399,7 @@ func recordCloseWrites(s State, r Record, receipt Receipt, pending map[string]an
 			continue
 		}
 		if w.Kind != "metadata" {
-			return receipt, actorFailure("record close hook must return metadata or panel writes")
+			return receipt, actorFailure("record close hook must return metadata or panel writes", "correct the record close hook, then run the submit command again")
 		}
 		if err := overlay(&projected, w); err != nil {
 			return receipt, err
@@ -429,7 +429,7 @@ func recordCloseWrites(s State, r Record, receipt Receipt, pending map[string]an
 			if err := s.Store.WriteMetadata(r.Key(), Metadata(KeyClosing, pin)); err != nil {
 				return receipt, err
 			}
-			return receipt, actorFailure("mindspec_closing differs from this submission")
+			return receipt, actorFailure("mindspec_closing differs from this submission", "mindspec next-action --apply")
 		}
 		if !has {
 			if err := s.Store.WriteMetadata(r.Key(), Metadata(KeyClosing, pin)); err != nil {
@@ -459,14 +459,14 @@ func checkClosingConflict(s State, r Record) error {
 		return err
 	}
 	if fresh == nil {
-		return actorFailure("mindspec_closing step is absent")
+		return actorFailure("mindspec_closing step is absent", "restore the step from a valid backup, then run the submit command again")
 	}
 	pin, _, err := Decode[Closing](fresh.Metadata, KeyClosing)
 	if err != nil {
 		return err
 	}
 	if pin.Conflict != nil {
-		return actorFailure("mindspec_closing has a conflict")
+		return actorFailure("mindspec_closing has a conflict", "mindspec next-action --apply")
 	}
 	return nil
 }

@@ -62,6 +62,8 @@ func submitRecoveryRows() []refusalRecoveryRow {
 				kind = "review-slot"
 			case "fix-attempt", "panel-only":
 				kind = "fix"
+			case "repair-pin":
+				kind = "verify"
 			case "different-answer", "closed-answer", "bad-answer":
 				kind = "decision"
 			}
@@ -83,6 +85,8 @@ func submitRecoveryRows() []refusalRecoveryRow {
 			}
 			original := o
 			gate := f.Items[0] + ".review"
+			originalGate := f.Fake.Records[f.ID(gate)]
+			originalSubject := f.State().Records[o.Step].Metadata[kernel.KeySubject]
 			switch row.shape {
 			case "answer-evidence":
 				o.Answer = "fix"
@@ -240,40 +244,143 @@ func submitRecoveryRows() []refusalRecoveryRow {
 				state.Store = nil
 			}
 			retrying := false
-			return refusalRecoveryFixture{fixture: f, refuse: func() error {
-				if retrying {
-					state = refreshRefusalState(f, state)
-				}
-				retrying = true
+			return refusalRecoveryFixture{fixture: f,
+				repeatReason: map[string]string{
+					"repair-pin":    "The closed record conflicts with its immutable closing pin. A retry cannot repair the original attempt.",
+					"superseded":    "The receipt permanently retired this attempt. Only the current attempt can accept new evidence.",
+					"fix-attempt":   "A newer fix attempt exists. The original attempt cannot accept a new result.",
+					"closed-answer": "This decision is already closed without an answer. No supported command can reopen it or invent its lost answer.",
+				}[row.shape],
+				refuse: func() error {
+					if retrying {
+						state = refreshRefusalState(f, state)
+					}
+					retrying = true
 
-				if isolatedRules {
-					restore := kernel.ReplaceRulesForTest(kernel.NewRegistry())
-					defer restore()
-				}
-				_, err := kernel.Submit(state, o)
-				return err
-			}, recover: func(line string) error {
-				switch row.shape {
-				case "repair-reason", "repair-lease", "stray-reason":
-					if !strings.Contains(line, "then run") {
-						t.Fatalf("wrong recovery: %s", line)
+					if isolatedRules {
+						restore := kernel.ReplaceRulesForTest(kernel.NewRegistry())
+						defer restore()
 					}
-					next := o
-					switch row.shape {
-					case "repair-reason":
-						next.Reason = "Recover"
-					case "repair-lease":
-						next.Lease = ""
-					case "stray-reason":
-						next.Reason = ""
-					}
-					o = next
-					_, err := kernel.Submit(f.State(), o)
+					_, err := kernel.Submit(state, o)
 					return err
-				default:
-					return runRefusalRecovery(t, f, line)
-				}
-			}}
+				}, recover: func(line string) error {
+					switch row.shape {
+					case "repair-pin", "fix-attempt":
+						return permanentRefusalRecovery(t, f, line, "mindspec next-action --apply", o.Step)
+					case "superseded", "closed-answer":
+						return permanentRefusalRecovery(t, f, line, "mindspec next-action", o.Step)
+					case "round-stale", "subject-stale", "lens-attempt":
+						return runRefusalRecovery(t, f, line)
+					case "verdict-subject", "unlisted-slot":
+						prefix := "restore the gate round slot list from a valid backup, then run "
+						if row.shape == "verdict-subject" {
+							prefix = "restore the slot subject and gate round from a valid backup, then run "
+						}
+						if !strings.HasPrefix(line, prefix) {
+							return runRefusalRecovery(t, f, line)
+						}
+						f.Must(f.Store.WriteMetadata(gate, kernel.Metadata(kernel.KeyRound, originalGate.Metadata[kernel.KeyRound])))
+						if row.shape == "verdict-subject" {
+							f.Must(f.Store.WriteMetadata(o.Step, kernel.Metadata(kernel.KeySubject, originalSubject)))
+						}
+						return runRefusalRecovery(t, f, strings.TrimPrefix(line, prefix))
+					case "store":
+						if err := runRefusalRecovery(t, f, line); err != nil {
+							return err
+						}
+						if line == "mindspec next-action" {
+							state = f.State()
+						}
+						return nil
+					case "no-gate":
+						const prefix = "restore the parent gate from a valid backup, then run "
+						if !strings.HasPrefix(line, prefix) {
+							return runRefusalRecovery(t, f, line)
+						}
+						f.Fake.Records[originalGate.ID] = originalGate
+						return runRefusalRecovery(t, f, strings.TrimPrefix(line, prefix))
+					case "expired":
+						if line != "mindspec lease "+shellQuoteTarget(o.Step) {
+							return runRefusalRecovery(t, f, line)
+						}
+						out, err := invokeRefusalCommand(t, leaseCmd, o.Step)
+						if err != nil {
+							return err
+						}
+						tokens := strings.Fields(out)
+						if len(tokens) != 4 {
+							return fmt.Errorf("lease did not issue both tokens")
+						}
+						o.Token = tokens[3]
+						return nil
+					case "answer-evidence", "slot-repair-record", "repair-record", "repair-artifact", "evidence-count", "slot-kind", "evidence-kind", "different-result", "short-commit", "empty-tree", "same-base", "unrelated", "other-branch", "panel-only", "different-answer", "bad-answer":
+						want := map[string]string{
+							"answer-evidence":    "remove the extra evidence flags, then run the submit command again",
+							"slot-repair-record": "replace --record with --artifact and the slot verdict file, then run the repair command again",
+							"repair-record":      "omit --record to use the stored record, then run the repair command again",
+							"repair-artifact":    "omit --artifact to use the stored verdict, then run the repair command again",
+							"evidence-count":     "supply one --record, --artifact or --commit for this step kind, then run the submit command again",
+							"slot-kind":          "correct the evidence flags for this step, then run the submit command again",
+							"evidence-kind":      "correct the evidence flags for this step, then run the submit command again",
+							"different-result":   "use the original evidence and token, then run the submit command again",
+							"short-commit":       "set --commit to a full commit object id, then run the submit command again",
+							"empty-tree":         "set --commit to a commit with a file, then run the submit command again",
+							"same-base":          "commit the change after the claim base or round subject, then run the submit command with --commit and the new commit",
+							"unrelated":          "commit the change after the claim base or round subject, then run the submit command with --commit and the new commit",
+							"other-branch":       "commit the change on bead/" + f.Items[0] + ", then run the submit command with --commit and the new commit",
+							"panel-only":         "commit the fix outside panel directories, then run the submit command with --commit and the new commit",
+							"verdict-subject":    "correct the verdict slot, round and subject, then run the submit command again",
+							"different-answer":   "use the stored answer, then run the submit command again",
+							"bad-answer":         "set --answer to a listed option, then run the submit command again",
+						}[row.shape]
+						if line != want {
+							return runRefusalRecovery(t, f, line)
+						}
+						switch row.shape {
+						case "repair-record":
+							o.Record = ""
+						case "repair-artifact":
+							o.Artifact = ""
+						case "slot-repair-record":
+							o.Record, o.Artifact = "", original.Artifact
+						case "slot-kind":
+							o.Commit = ""
+							o.Artifact = original.Artifact
+						case "other-branch":
+							actorCmdGit(t, f, "update-ref", "refs/heads/bead/"+f.Items[0], original.Commit)
+						case "panel-only":
+							// Make a real fix commit after the reviewed subject on the work branch.
+							rebindWrite(t, f.Root, "proof.txt", "corrected fix\n")
+							actorCmdGit(t, f, "add", "proof.txt")
+							actorCmdGit(t, f, "-c", "user.name=Refusal Test", "-c", "user.email=refusal@example.invalid", "commit", "-qm", "corrected fix")
+							o.Commit = actorCmdGit(t, f, "rev-parse", "HEAD")
+							actorCmdGit(t, f, "update-ref", "refs/heads/bead/"+f.Items[0], o.Commit)
+						case "different-answer":
+							o.Answer = "fix"
+						default:
+							o = original
+						}
+						return executeRefusalSubmit(t, f, o)
+					case "repair-reason", "repair-lease", "stray-reason":
+						if !strings.Contains(line, "then run") {
+							t.Fatalf("wrong recovery: %s", line)
+						}
+						next := o
+						switch row.shape {
+						case "repair-reason":
+							next.Reason = "Recover"
+						case "repair-lease":
+							next.Lease = ""
+						case "stray-reason":
+							next.Reason = ""
+						}
+						o = next
+						_, err := kernel.Submit(f.State(), o)
+						return err
+					default:
+						return runRefusalRecovery(t, f, line)
+					}
+				}}
 		}})
 	}
 	return rows

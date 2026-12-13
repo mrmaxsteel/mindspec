@@ -538,7 +538,18 @@ func repairRecoveryRows() []refusalRecoveryRow {
 					if line != "bd ready" {
 						t.Fatalf("unexpected ready command: %s", line)
 					}
-					return runFakeReady(f)
+					if err := runFakeReady(f); err != nil {
+						return err
+					}
+					epic = f.Epic
+					return nil
+				case 2:
+					const prefix = "restore spec_num from a valid backup, then run "
+					if !strings.HasPrefix(line, prefix) {
+						return fmt.Errorf("wrong metadata recovery: %s", line)
+					}
+					f.Must(f.Store.WriteMetadata(f.Epic, map[string]any{"spec_num": 1}))
+					line = strings.TrimPrefix(line, prefix)
 				case 3:
 					_, line, _ = strings.Cut(line, "then re-run: ")
 					line = strings.ReplaceAll(line, "<corrected-title>", "Correct title")
@@ -598,7 +609,15 @@ func repairRecoveryRows() []refusalRecoveryRow {
 				if i != 1 {
 					return successfulRefusalRecovery(t, f, line, repairPhaseCmd)
 				}
-				return runRefusalRecovery(t, f, line)
+				const suffix = "; select a listed spec and rerun the command"
+				if !strings.HasSuffix(line, suffix) {
+					return fmt.Errorf("wrong spec selection recovery: %s", line)
+				}
+				if err := runRefusalRecovery(t, f, strings.TrimSuffix(line, suffix)); err != nil {
+					return err
+				}
+				spec = f.SpecID
+				return recoveryCommand(t, repairPhaseCmd, spec)
 			}}
 		}})
 	}

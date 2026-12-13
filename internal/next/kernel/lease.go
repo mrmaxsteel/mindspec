@@ -363,7 +363,7 @@ func actorBlockers(s State, target Record) error {
 			held = true
 		}
 		if held || (upstream && r.Status != "closed") {
-			return actorFailure("step is held or blocked by " + r.Key())
+			return actorFailure("step is held or blocked by "+r.Key(), "clear the hold or finish the named blocker, then run mindspec next-action")
 		}
 		if seen[r.ID] {
 			return nil
@@ -383,7 +383,7 @@ func actorBlockers(s State, target Record) error {
 				if !ok {
 					found, err := s.Store.ReadKey(id)
 					if err != nil || found == nil {
-						return actorFailure("cannot read blocker " + id)
+						return actorFailure("cannot read blocker "+id, "correct the missing blocker link or restore the blocker from a valid backup, then run mindspec next-action")
 					}
 					up = *found
 					records[id] = up
@@ -398,7 +398,7 @@ func actorBlockers(s State, target Record) error {
 			if !ok {
 				found, err := s.Store.ReadKey(parent)
 				if err != nil || found == nil {
-					return actorFailure("cannot read ancestor " + parent)
+					return actorFailure("cannot read ancestor "+parent, "correct the missing parent link or restore the parent from a valid backup, then run mindspec next-action")
 				}
 				p = *found
 				records[parent] = p
@@ -416,7 +416,7 @@ func actorBlockers(s State, target Record) error {
 	for _, decision := range s.OpenDecisions() {
 		dt, _, _ := decision.Tuple()
 		if dt.Gate == tuple.Gate && (dt.Cause != "limit" || tuple.Kind == "fix") {
-			return actorFailure("answer the decision first: " + decision.Key())
+			return actorFailure("answer the decision first: "+decision.Key(), "mindspec submit "+briefQuote(decision.Key())+" --answer <option>")
 		}
 	}
 	return nil
@@ -445,7 +445,7 @@ func actorChildren(s State, target Record) error {
 			}
 		}
 		if parent == target.ID || parent == target.Key() {
-			return &openActorChild{termsafe.NewFailure("open child prevents close: "+child.Key(), "mindspec next-action")}
+			return &openActorChild{termsafe.NewFailure("open child prevents close: "+child.Key(), "finish or close the named child, then run mindspec next-action")}
 		}
 	}
 	return nil

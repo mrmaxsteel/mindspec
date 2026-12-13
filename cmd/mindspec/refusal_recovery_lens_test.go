@@ -1,7 +1,9 @@
 package main
 
 import (
+	"encoding/json"
 	"fmt"
+	"strings"
 	"testing"
 
 	"github.com/mrmaxsteel/mindspec/internal/config"
@@ -34,6 +36,8 @@ func lensRecoveryRows() []refusalRecoveryRow {
 			gate := args[0]
 			round, _, err := kernel.Decode[kernel.GateRound](f.State().Records[gate].Metadata, kernel.KeyRound)
 			f.Must(err)
+			validRound := round
+			rosterRound := kernel.GateRound{SlotCount: 1, Paths: []string{"proof.txt"}}
 			validLensRecord, _, err := kernel.Decode[string](f.State().Records[round.Lens].Metadata, kernel.KeyRecord)
 			f.Must(err)
 			switch row.shape {
@@ -52,6 +56,7 @@ func lensRecoveryRows() []refusalRecoveryRow {
 				f.Must(f.Store.WriteMetadata(round.Lens, kernel.Metadata(kernel.KeySubject, kernel.Subject{Commit: "other"})))
 			case "judge":
 				f.Create(gate+".judge.a1", gate)
+				f.Must(f.Store.WriteMetadata(gate+".judge.a1", kernel.Metadata(kernel.KeySubject, kernel.Subject{Commit: round.Subject})))
 			}
 			state := f.State()
 			retrying := false
@@ -65,7 +70,7 @@ func lensRecoveryRows() []refusalRecoveryRow {
 				case "RoundReviewerSlots":
 					cfg, err := config.Load(f.Root)
 					f.Must(err)
-					_, err = kernel.RoundReviewerSlots(cfg, "bead", kernel.GateRound{SlotCount: 1, Paths: []string{"proof.txt"}})
+					_, err = kernel.RoundReviewerSlots(cfg, "bead", rosterRound)
 					return err
 				case "RoundLenses":
 					_, err := kernel.RoundLenses(state, round)
@@ -74,22 +79,78 @@ func lensRecoveryRows() []refusalRecoveryRow {
 					return kernel.CheckRoundLens(state, round)
 				}
 			}, recover: func(line string) error {
-				if err := runRefusalRecovery(t, f, line); err != nil {
-					return err
-				}
-				if row.shape == "open" && line == "mindspec next-action" {
-					// next-action selects the unfinished lens. Complete that
-					// work with the fixture's valid record, then replay the check.
-					lease, err := kernel.Lease(f.State(), kernel.LeaseOptions{Step: round.Lens, Take: true, Reason: "Complete the lens"}, kernel.LeaseDeps{})
+				switch row.shape {
+				case "roster":
+					if line != "set slot_count from 2 through the configured roster size, then run the command again" {
+						return runRefusalRecovery(t, f, line)
+					}
+					rosterRound.SlotCount = 2
+					cfg, err := config.Load(f.Root)
 					if err != nil {
 						return err
 					}
-					path, err := f.RecordFile([]byte(validLensRecord))
+					_, err = kernel.RoundReviewerSlots(cfg, "bead", rosterRound)
+					return err
+				case "absent":
+					const prefix = "restore the lens step and the round lens link from a valid backup, then run "
+					if !strings.HasPrefix(line, prefix) {
+						return runRefusalRecovery(t, f, line)
+					}
+					round.Lens = validRound.Lens
+					f.Must(f.Store.WriteMetadata(gate, kernel.Metadata(kernel.KeyRound, round)))
+					return runRefusalRecovery(t, f, strings.TrimPrefix(line, prefix))
+				case "record":
+					const prefix = "restore the lens record from a valid backup, then run "
+					if !strings.HasPrefix(line, prefix) {
+						return runRefusalRecovery(t, f, line)
+					}
+					f.Must(f.Store.WriteMetadata(round.Lens, kernel.Metadata(kernel.KeyRecord, validLensRecord)))
+					return runRefusalRecovery(t, f, strings.TrimPrefix(line, prefix))
+				case "open", "subject":
+					const suffix = "; complete the current lens step, then run panel create again"
+					if !strings.HasSuffix(line, suffix) {
+						return runRefusalRecovery(t, f, line)
+					}
+					if err := runRefusalRecovery(t, f, strings.TrimSuffix(line, suffix)); err != nil {
+						return err
+					}
+					var err error
+					round, _, err = kernel.Decode[kernel.GateRound](f.State().Records[gate].Metadata, kernel.KeyRound)
 					if err != nil {
 						return err
 					}
-					_, err = kernel.Submit(f.State(), kernel.SubmitOptions{Step: round.Lens, Token: lease.SubmissionToken, Record: path})
-					return err
+					lens := f.State().Records[round.Lens]
+					if lens.Status != "closed" {
+						lease, err := kernel.Lease(f.State(), kernel.LeaseOptions{Step: round.Lens, Take: true, Reason: "Complete the lens"}, kernel.LeaseDeps{})
+						if err != nil {
+							return err
+						}
+						var record kernel.LensRecord
+						f.Must(json.Unmarshal([]byte(validLensRecord), &record))
+						record.Step = round.Lens
+						path, err := f.RecordFile(refusalJSON(t, record))
+						if err != nil {
+							return err
+						}
+						_, err = kernel.Submit(f.State(), kernel.SubmitOptions{Step: round.Lens, Token: lease.SubmissionToken, Record: path})
+						if err != nil {
+							return err
+						}
+					}
+					return kernel.CheckRoundLens(f.State(), round)
+				case "judge":
+					const suffix = "; complete any open change judge, then run panel create again"
+					if !strings.HasSuffix(line, suffix) {
+						return runRefusalRecovery(t, f, line)
+					}
+					if err := runRefusalRecovery(t, f, strings.TrimSuffix(line, suffix)); err != nil {
+						return err
+					}
+					if f.State().Records[gate+".judge.a1"].Status != "closed" {
+						return fmt.Errorf("stale judge did not close")
+					}
+				default:
+					return runRefusalRecovery(t, f, line)
 				}
 				return nil
 			}}

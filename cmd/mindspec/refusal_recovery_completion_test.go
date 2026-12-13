@@ -37,6 +37,14 @@ func completionRecoveryRows() []refusalRecoveryRow {
 				retrying = true
 				return kernel.OverrideADR(state, item, reason)
 			}, recover: func(line string) error {
+				const suffix = "; select a work item and rerun the override command"
+				if shape == "item" && strings.HasSuffix(line, suffix) {
+					if err := runRefusalRecovery(t, f, strings.TrimSuffix(line, suffix)); err != nil {
+						return err
+					}
+					item = f.Items[0]
+					return executeRecovery(t, beadOverrideADRCmd, item, "--reason", reason)
+				}
 				line = strings.ReplaceAll(line, "<bead-id>", f.Items[0])
 				line = strings.ReplaceAll(line, "<text>", shellQuoteTarget("Accept the design"))
 				if err := runRefusalRecovery(t, f, line); err != nil {

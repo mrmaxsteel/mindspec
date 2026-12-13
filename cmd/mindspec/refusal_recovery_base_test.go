@@ -4,7 +4,9 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io/fs"
 	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -23,6 +25,7 @@ type refusalRecoveryBase struct {
 	fixture *kerneltest.Fixture
 	records []byte
 	args    []string
+	files   map[string][]byte
 }
 
 var refusalRecoveryParent *testing.T
@@ -36,10 +39,34 @@ func sharedRefusalBase(t *testing.T, group string, build func(*testing.T) (*kern
 		refusalReadyWork(f)
 		data, err := json.Marshal(f.Fake.Records)
 		f.Must(err)
-		base = refusalRecoveryBase{f, data, args}
+		files := map[string][]byte{}
+		err = filepath.WalkDir(filepath.Join(f.SpecDir, "reviews"), func(path string, entry fs.DirEntry, walkErr error) error {
+			if os.IsNotExist(walkErr) {
+				return nil
+			}
+			if walkErr != nil {
+				return walkErr
+			}
+			if entry.IsDir() {
+				return nil
+			}
+			bytes, err := os.ReadFile(path)
+			if err != nil {
+				return err
+			}
+			files[path] = bytes
+			return nil
+		})
+		f.Must(err)
+		base = refusalRecoveryBase{fixture: f, records: data, args: args, files: files}
 		refusalRecoveryBases[group] = base
 	}
 	f := base.fixture
+	// Restore panel bytes only between rows. A row's refusal, recovery and
+	// replay share their real ledger and files without restoration.
+	for path, data := range base.files {
+		f.Must(os.WriteFile(path, data, 0600))
+	}
 	f.Fake.Records = map[string]kernel.Record{}
 	f.Must(json.Unmarshal(base.records, &f.Fake.Records))
 	f.Fake.Hook = nil
@@ -180,4 +207,74 @@ func refreshRefusalState(f *kerneltest.Fixture, previous kernel.State) kernel.St
 		fresh.Epic = previous.Epic
 	}
 	return fresh
+}
+
+// Execute the corrected command and keep its options in the caller for replay.
+func executeRefusalSubmit(t *testing.T, f *kerneltest.Fixture, o kernel.SubmitOptions) error {
+	t.Helper()
+	if o.Payload != nil || o.Target != nil || o.BeforeClose != nil {
+		_, err := kernel.Submit(f.State(), o)
+		return err
+	}
+	args := []string{o.Step}
+	for _, flag := range []struct{ name, value string }{{"--token", o.Token}, {"--record", o.Record}, {"--artifact", o.Artifact}, {"--commit", o.Commit}, {"--answer", o.Answer}, {"--reason", o.Reason}, {"--lease", o.Lease}} {
+		if flag.value != "" {
+			args = append(args, flag.name, flag.value)
+		}
+	}
+	if o.Repair {
+		args = append(args, "--repair")
+	}
+	return executeRecovery(t, submitCmd, args...)
+}
+
+// Permanent rows pin the supported continuation. This also rejects an exit-zero
+// inspection even though replay must retain the historical refusal.
+func permanentRefusalRecovery(t *testing.T, f *kerneltest.Fixture, line, continuation string, steps ...string) error {
+	t.Helper()
+	if line != continuation {
+		return fmt.Errorf("wrong continuation for a permanent refusal: %s", line)
+	}
+	evidence := func() []byte {
+		state := f.State()
+		records := map[string]map[string]any{}
+		for _, step := range steps {
+			r, exists := state.Records[step]
+			if !exists {
+				t.Fatalf("historical step disappeared: %s", step)
+			}
+			records[step] = map[string]any{}
+			for _, key := range []string{kernel.KeyRecord, kernel.KeyClose, kernel.KeyClosing, kernel.KeyAnswer, kernel.KeySubject} {
+				records[step][key] = r.Metadata[key]
+			}
+		}
+		return refusalJSON(t, records)
+	}
+	before := string(evidence())
+	if err := runRefusalRecovery(t, f, line); err != nil {
+		return err
+	}
+	if string(evidence()) != before {
+		return fmt.Errorf("continuation changed historical evidence")
+	}
+	return nil
+}
+
+// Follow the new-grant recovery and retain its token for the replay.
+func renewRefusalSubmission(t *testing.T, f *kerneltest.Fixture, line string, o *kernel.SubmitOptions) error {
+	t.Helper()
+	const command = "mindspec lease <step> --take --reason 'Replace the pending submission'; submit the same evidence with the new submission token"
+	if line != command {
+		return runRefusalRecovery(t, f, line)
+	}
+	out, err := invokeRefusalCommand(t, leaseCmd, o.Step, "--take", "--reason", "Replace the pending submission")
+	if err != nil {
+		return err
+	}
+	tokens := strings.Fields(out)
+	if len(tokens) != 4 {
+		return fmt.Errorf("lease did not issue both tokens")
+	}
+	o.Token = tokens[3]
+	return executeRefusalSubmit(t, f, *o)
 }

@@ -30,6 +30,7 @@ func judgementRecoveryRows() []refusalRecoveryRow {
 			f, args := sharedRefusalBase(t, "change-judge", func(t *testing.T) (*kerneltest.Fixture, []string) { return s135SubmitCase(t, "change-judge") })
 			actorCmdGit(t, f, "symbolic-ref", "HEAD", "refs/heads/spec/"+f.SpecID)
 			gate := f.Items[0] + ".review"
+			originalRegistration := f.State().Records[gate].Metadata[kernel.KeyRegistration]
 			data, err := os.ReadFile(args[4])
 			f.Must(err)
 			var judgement kernel.Judgement
@@ -74,27 +75,42 @@ func judgementRecoveryRows() []refusalRecoveryRow {
 			// Keep the malformed gate shape intact until the actor validates it.
 			state := f.State()
 			retrying := false
-			return refusalRecoveryFixture{fixture: f, refuse: func() error {
-				if retrying {
-					state = refreshRefusalState(f, state)
-				}
-				retrying = true
+			return refusalRecoveryFixture{fixture: f,
+				repeatReason: map[string]string{
+					"ended": "The spec is closed. No supported command can reopen this finished review subject for a judgement.",
+				}[row.shape],
+				refuse: func() error {
+					if retrying {
+						state = refreshRefusalState(f, state)
+					}
+					retrying = true
 
-				restore := kernel.ReplaceRulesForTest(kernel.NewRegistry())
-				defer restore()
-				_, err := kernel.Submit(state, o)
-				return err
-			}, recover: func(line string) error {
-				const correction = "correct the record, then run "
-				if strings.HasPrefix(line, correction) {
-					line = strings.TrimPrefix(line, correction)
-					line = strings.ReplaceAll(line, "<step>", shellQuoteTarget(o.Step))
-					line = strings.ReplaceAll(line, "<token>", shellQuoteTarget(o.Token))
-					line = strings.ReplaceAll(line, "<file>", shellQuoteTarget(args[4]))
-					o.Record = args[4]
-				}
-				return runRefusalRecovery(t, f, line)
-			}}
+					restore := kernel.ReplaceRulesForTest(kernel.NewRegistry())
+					defer restore()
+					_, err := kernel.Submit(state, o)
+					return err
+				}, recover: func(line string) error {
+					if row.shape == "gate" {
+						return runRefusalRecovery(t, f, line)
+					}
+					if row.shape == "ended" {
+						return permanentRefusalRecovery(t, f, line, "mindspec next-action", o.Step)
+					}
+					const restore = "restore the gate registration from a valid backup, then run "
+					if row.shape == "registration" && strings.HasPrefix(line, restore) {
+						f.Must(f.Store.WriteMetadata(gate, kernel.Metadata(kernel.KeyRegistration, originalRegistration)))
+						line = strings.TrimPrefix(line, restore)
+					}
+					const correction = "correct the record, then run "
+					if strings.HasPrefix(line, correction) {
+						line = strings.TrimPrefix(line, correction)
+						line = strings.ReplaceAll(line, "<step>", shellQuoteTarget(o.Step))
+						line = strings.ReplaceAll(line, "<token>", shellQuoteTarget(o.Token))
+						line = strings.ReplaceAll(line, "<file>", shellQuoteTarget(args[4]))
+						o.Record = args[4]
+					}
+					return runRefusalRecovery(t, f, line)
+				}}
 		}})
 	}
 	return rows

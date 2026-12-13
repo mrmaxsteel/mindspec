@@ -19,7 +19,7 @@ func TestS134Judge_MissingArtifactRefusal(t *testing.T) {
 		t.Fatalf("init: %v %s", err, out)
 	}
 	_, err := readJudgement(Record{})
-	if err == nil || !strings.Contains(err.Error(), "mindspec_record is absent or invalid\nrecovery: mindspec next-action") {
+	if err == nil || !strings.Contains(err.Error(), "mindspec_record is absent or invalid\nrecovery: restore mindspec_record from a valid backup, then run mindspec next-action") {
 		t.Fatalf("missing artifact refusal: %v", err)
 	}
 }

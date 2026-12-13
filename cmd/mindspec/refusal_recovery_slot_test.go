@@ -31,8 +31,11 @@ func slotRecordRecoveryRows() []refusalRecoveryRow {
 	for _, row := range cases {
 		rows = append(rows, refusalRecoveryRow{fmt.Sprintf("internal/next/kernel/slot_record.go:%s:%d", row.fn, row.ordinal), row.message, func(t *testing.T) refusalRecoveryFixture {
 			f, args := sharedRefusalBase(t, "review-slot", func(t *testing.T) (*kerneltest.Fixture, []string) { return s135SubmitCase(t, "review-slot") })
+			actorCmdGit(t, f, "symbolic-ref", "HEAD", "refs/heads/spec/"+f.SpecID)
 			o := kernel.SubmitOptions{Step: args[0], Token: args[2], Artifact: args[4]}
 			gate := f.Items[0] + ".review"
+			originalRegistration := f.State().Records[gate].Metadata[kernel.KeyRegistration]
+			selectedSlot := f.Items[0] + ".impl.a1"
 			originalVerdict, err := os.ReadFile(args[4])
 			f.Must(err)
 			// Register seeds ledger/store evidence; panel prompt also needs its brief file.
@@ -73,19 +76,46 @@ func slotRecordRecoveryRows() []refusalRecoveryRow {
 
 				switch row.shape {
 				case "not-slot":
-					_, err := kernel.SlotVerdictPath(state, f.Items[0]+".impl.a1")
+					_, err := kernel.SlotVerdictPath(state, selectedSlot)
 					return err
 				case "no-registration", "no-directory":
 					_, err := kernel.SlotVerdictPath(state, o.Step)
 					return err
 				case "hash":
-					_, err := kernel.ReceiptBytes(state.Records[o.Step], kernel.Receipt{RecordSHA256: "other"})
+					_, err := kernel.ReceiptBytes(state.Records[o.Step], kernel.Receipt{RecordSHA256: refusalDigest(originalVerdict)})
 					return err
 				default:
 					_, err := kernel.Submit(state, o)
 					return err
 				}
 			}, recover: func(line string) error {
+				switch row.shape {
+				case "not-slot":
+					const suffix = "; select a review slot and rerun the command"
+					if !strings.HasSuffix(line, suffix) {
+						return runRefusalRecovery(t, f, line)
+					}
+					if err := runRefusalRecovery(t, f, strings.TrimSuffix(line, suffix)); err != nil {
+						return err
+					}
+					selectedSlot = o.Step
+					_, err := kernel.SlotVerdictPath(f.State(), selectedSlot)
+					return err
+				case "no-registration", "no-directory":
+					const prefix = "restore the gate registration from a valid backup, then run "
+					if !strings.HasPrefix(line, prefix) {
+						return runRefusalRecovery(t, f, line)
+					}
+					f.Must(f.Store.WriteMetadata(gate, kernel.Metadata(kernel.KeyRegistration, originalRegistration)))
+					return runRefusalRecovery(t, f, strings.TrimPrefix(line, prefix))
+				case "hash":
+					const prefix = "restore mindspec_record and its original receipt from a valid backup, then run "
+					if !strings.HasPrefix(line, prefix) {
+						return runRefusalRecovery(t, f, line)
+					}
+					f.Must(f.Store.WriteMetadata(o.Step, kernel.Metadata(kernel.KeyRecord, string(originalVerdict))))
+					return runRefusalRecovery(t, f, strings.TrimPrefix(line, prefix))
+				}
 				if strings.Contains(line, ", then write the verdict") {
 					line, _, _ = strings.Cut(line, ", then ")
 				}
@@ -124,8 +154,10 @@ func lineageRecoveryRows() []refusalRecoveryRow {
 	for _, row := range cases {
 		rows = append(rows, refusalRecoveryRow{fmt.Sprintf("internal/next/kernel/closes.go:%s:%d", row.fn, row.ordinal), row.message, func(t *testing.T) refusalRecoveryFixture {
 			f, args := sharedRefusalBase(t, "review-slot", func(t *testing.T) (*kerneltest.Fixture, []string) { return s135SubmitCase(t, "review-slot") })
+			actorCmdGit(t, f, "symbolic-ref", "HEAD", "refs/heads/spec/"+f.SpecID)
 			step := args[0]
 			root := step
+			var missingAttempt kernel.Record
 			switch row.shape {
 			case "foreign", "absent":
 				step = "absent"
@@ -134,6 +166,12 @@ func lineageRecoveryRows() []refusalRecoveryRow {
 			case "root-from":
 				f.Must(f.Store.WriteMetadata(step, kernel.Metadata(kernel.KeyFrom, kernel.From("other"))))
 			case "retry-from", "duplicate", "invalid":
+				if row.shape == "duplicate" {
+					_, err := kernel.Submit(f.State(), kernel.SubmitOptions{Step: root, Token: args[2], Artifact: args[4]})
+					f.Must(err)
+				} else {
+					closeUnreceiptedActor(t, f, root)
+				}
 				step = root + ".a2"
 				f.Create(step, f.Items[0]+".review")
 				if row.shape == "duplicate" {
@@ -144,25 +182,72 @@ func lineageRecoveryRows() []refusalRecoveryRow {
 				r.Status = "closed"
 				r.Metadata[kernel.KeyClose] = kernel.Receipt{Kind: "superseded"}
 				f.Fake.Records[r.ID] = r
+				next := root + ".a2"
+				f.Create(next, f.Items[0]+".review")
+				f.Must(f.Store.WriteMetadata(next, kernel.Metadata(kernel.KeyFrom, kernel.From(root))))
+				missingAttempt = f.Fake.Records[f.ID(next)]
+				delete(f.Fake.Records, missingAttempt.ID)
 			}
 			state := f.State()
 			retrying := false
-			return refusalRecoveryFixture{fixture: f, refuse: func() error {
-				if retrying {
-					state = refreshRefusalState(f, state)
-				}
-				retrying = true
+			return refusalRecoveryFixture{fixture: f,
+				repeatReason: map[string]string{"duplicate": "The predecessor has a valid immutable vote. No supported command can count a second vote in its retry lineage."}[row.shape],
+				refuse: func() error {
+					if retrying {
+						state = refreshRefusalState(f, state)
+					}
+					retrying = true
 
-				if row.fn == "SlotLineageRoot" {
-					_, err := kernel.SlotLineageRoot(state, step)
+					if row.fn == "SlotLineageRoot" {
+						_, err := kernel.SlotLineageRoot(state, step)
+						return err
+					}
+					if row.shape == "invalid" {
+						step = root
+					}
+					_, err := kernel.SlotLineageHead(state, step)
 					return err
-				}
-				if row.shape == "invalid" {
-					step = root
-				}
-				_, err := kernel.SlotLineageHead(state, step)
-				return err
-			}, recover: func(line string) error { return runRefusalRecovery(t, f, line) }}
+				}, recover: func(line string) error {
+					switch row.shape {
+					case "foreign", "kind", "absent":
+						const suffix = "; select a registered review slot and rerun the command"
+						if !strings.HasSuffix(line, suffix) {
+							return runRefusalRecovery(t, f, line)
+						}
+						if err := runRefusalRecovery(t, f, strings.TrimSuffix(line, suffix)); err != nil {
+							return err
+						}
+						step = root
+						if row.fn == "SlotLineageRoot" {
+							_, err := kernel.SlotLineageRoot(f.State(), step)
+							return err
+						}
+						_, err := kernel.SlotLineageHead(f.State(), step)
+						return err
+					case "root-from", "retry-from", "invalid":
+						const prefix = "restore the slot lineage from a valid backup, then run "
+						if !strings.HasPrefix(line, prefix) {
+							return runRefusalRecovery(t, f, line)
+						}
+						if row.shape == "root-from" {
+							delete(f.Fake.Records[f.ID(root)].Metadata, kernel.KeyFrom)
+						} else {
+							f.Must(f.Store.WriteMetadata(root+".a2", kernel.Metadata(kernel.KeyFrom, kernel.From(root))))
+						}
+						return runRefusalRecovery(t, f, strings.TrimPrefix(line, prefix))
+					case "retired":
+						const prefix = "restore the missing slot attempt from a valid backup, then run "
+						if !strings.HasPrefix(line, prefix) {
+							return runRefusalRecovery(t, f, line)
+						}
+						f.Fake.Records[missingAttempt.ID] = missingAttempt
+						return runRefusalRecovery(t, f, strings.TrimPrefix(line, prefix))
+					case "duplicate":
+						return permanentRefusalRecovery(t, f, line, "mindspec next-action", root)
+					default:
+						return runRefusalRecovery(t, f, line)
+					}
+				}}
 		}})
 	}
 	return rows

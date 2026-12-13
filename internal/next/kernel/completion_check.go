@@ -369,7 +369,7 @@ func OverrideADR(s State, item, reason string) error {
 		workItem = recordParent(r) == s.Epic && r.Type != "epic" && r.Type != "step" && r.Type != "decision"
 	}
 	if !ok || !workItem {
-		return termsafe.NewFailure("select a work item in this spec", "mindspec state show --spec "+s.SpecID)
+		return termsafe.NewFailure("select a work item in this spec", "mindspec state show --spec "+s.SpecID+"; select a work item and rerun the override command")
 	}
 	if prior, ok := r.Metadata[KeyADROverride].(string); ok && prior != "" {
 		if prior == reason {

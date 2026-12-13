@@ -46,6 +46,7 @@ func leaseRecoveryRows() []refusalRecoveryRow {
 			if row.shape == "adapter" {
 				deps = kernel.LeaseDeps{}
 			}
+			originalActor := f.Fake.Records[f.ID(step)]
 			originalPolicy := f.Fake.Records[f.Epic].Metadata[kernel.KeyRun]
 			oldExecutor := newExecutorFn
 			newExecutorFn = func(string) executor.Executor {
@@ -129,6 +130,23 @@ func leaseRecoveryRows() []refusalRecoveryRow {
 					_, err := kernel.Lease(state, options, deps)
 					return err
 				}, recover: func(line string) error {
+					switch row.shape {
+					case "held", "blocker", "ancestor":
+						prefix := map[string]string{"held": "clear the hold or finish the named blocker, then run ", "blocker": "correct the missing blocker link or restore the blocker from a valid backup, then run ", "ancestor": "correct the missing parent link or restore the parent from a valid backup, then run "}[row.shape]
+						if !strings.HasPrefix(line, prefix) {
+							return fmt.Errorf("wrong blocker recovery: %s", line)
+						}
+						r := f.Fake.Records[f.ID(step)]
+						if row.shape == "held" {
+							r.Status = "open"
+						} else {
+							r.Dependencies, r.Parent = originalActor.Dependencies, originalActor.Parent
+						}
+						f.Fake.Records[r.ID] = r
+						line = strings.TrimPrefix(line, prefix)
+					case "decision":
+						line = strings.ReplaceAll(line, "<option>", "fix")
+					}
 					const restore = "restore the pinned lease duration from a valid backup, then run "
 					if row.shape == "ttl" && strings.HasPrefix(line, restore) {
 						f.Must(f.Store.WriteMetadata(f.Epic, kernel.Metadata(kernel.KeyRun, originalPolicy)))
@@ -197,7 +215,16 @@ func leaseRecoveryRows() []refusalRecoveryRow {
 
 			_, err := kernel.Submit(f.State(), kernel.SubmitOptions{Step: args[0], Token: args[2], Record: args[4]})
 			return err
-		}, recover: func(line string) error { return runRefusalRecovery(t, f, line) }}
+		}, recover: func(line string) error {
+			const prefix = "finish or close the named child, then run "
+			if !strings.HasPrefix(line, prefix) {
+				return runRefusalRecovery(t, f, line)
+			}
+			if _, err := f.Fake.Run("update", "foreign-child", "--status", "closed"); err != nil {
+				return err
+			}
+			return runRefusalRecovery(t, f, strings.TrimPrefix(line, prefix))
+		}}
 	}})
 	return rows
 }
