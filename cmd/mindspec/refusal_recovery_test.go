@@ -34,7 +34,8 @@ var refusalRecoveryRows = func() []refusalRecoveryRow {
 	for _, group := range [][]refusalRecoveryRow{
 		commandRecoveryRows(), append(leaseRecoveryRows(), leaseCacheRecoveryRow()),
 		submissionTokenRecoveryRows(), recordSubmitRecoveryRows(), submitRecoveryRows(),
-		resumeRecoveryRows(), slotRecordRecoveryRows(), lineageRecoveryRows(), judgementRecoveryRows(),
+		resumeRecoveryRows(), slotRecordRecoveryRows(), lineageRecoveryRows(), judgementRecoveryRows(), briefRecoveryRows(), repairEvidenceRecoveryRows(), scopeRecoveryRows(), lensRecoveryRows(), verifyRecoveryRows(), kernelStateRecoveryRows(), completionRecoveryRows(), suppliedPathRecoveryRows(), storeRecoveryRows(),
+		[]refusalRecoveryRow{rejectedRoundRecoveryRow(), passRecoveryRow(), metadataRecoveryRow(), contractRecoveryRow(), submitChangedRecoveryRow()},
 	} {
 		rows = append(rows, group...)
 	}

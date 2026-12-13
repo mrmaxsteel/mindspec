@@ -391,7 +391,7 @@ func briefBase(s State, item, subject string) (string, error) {
 		}
 		return checked, nil
 	}
-	claimRecovery := "restore the passed implementation claim and its original lease for work item " + briefQuote(item) + " before rendering the brief"
+	claimRecovery := "bd show " + briefQuote(item) + "; inspect the passed implementation claim and restore its original lease"
 	for _, id := range s.Steps {
 		r := s.Records[id]
 		t, _, _ := r.Tuple()
@@ -431,14 +431,7 @@ func strictBriefBase(root, base, subject string) (string, error) {
 }
 
 func briefForkRecovery(s State, subject string) string {
-	ref, _ := briefDefaultRef(s.Root)
-	base, err := actorGit(s.Root, "merge-base", ref, subject)
-	if err == nil {
-		if checked, err := strictBriefBase(s.Root, base, subject); err == nil {
-			return fmt.Sprintf("bd update %s --set-metadata mindspec_fork_sha=%s", briefQuote(s.Epic), briefQuote(checked))
-		}
-	}
-	return fmt.Sprintf("Select a fork commit that is a strict ancestor of subject %s; run bd update %s --set-metadata mindspec_fork_sha='<strict-ancestor-commit>'", subject, briefQuote(s.Epic))
+	return "mindspec state show --spec " + briefQuote(s.SpecID) + "; inspect the fork commit, then restore a strict ancestor of subject " + briefQuote(subject)
 }
 
 const inlineDiffLimit = 256 * 1024

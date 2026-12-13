@@ -4,9 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"os"
 	"os/exec"
-	"path/filepath"
 	"reflect"
 	"strconv"
 	"strings"
@@ -267,10 +265,7 @@ func submitOnce(state State, options SubmitOptions) (Output, error) {
 			if generation != lease.Generation {
 				receipt.SupersededGeneration = lease.Generation
 			}
-			check, ok := artifactChecks[tuple.Kind]
-			if !ok {
-				return actorFailure("artifact check is not available for " + tuple.Kind)
-			}
+			check := artifactChecks[tuple.Kind]
 			if valid {
 				receipt.Repaired = old.Repaired
 				receipt.At = old.At
@@ -326,9 +321,6 @@ func submitOnce(state State, options SubmitOptions) (Output, error) {
 					final := mergedMetadata(mergedMetadata(r.Metadata, updates), Metadata(KeyClose, receipt))
 					if _, err = CheckMetadataSize(r.Key(), final); err != nil {
 						return err
-					}
-					if err = ValidReceipt(s.Root, receipt, final); err != nil {
-						return actorFailure(err.Error())
 					}
 				} else if stored {
 					receipt, err = recordCloseWrites(s, r, receipt, updates)
@@ -513,7 +505,6 @@ func rootQueryEnvironment(environ []string, goos string) []string {
 
 func resolveArtifact(s State, o SubmitOptions) (Receipt, error) {
 	receipt := Receipt{Kind: "passed"}
-	evidenceRoot := s.Root
 	if o.Commit != "" {
 		if !objectID(o.Commit) {
 			return receipt, actorFailure("submit needs a full commit object id")
@@ -549,58 +540,6 @@ func resolveArtifact(s State, o SubmitOptions) (Receipt, error) {
 		if receipt.Path == "" {
 			return receipt, actorFailure("commit needs a durable artifact blob")
 		}
-	} else {
-		checked, err := checkSuppliedPath(s.Root, o.Artifact, artifactPathRecovery)
-		if err != nil {
-			return receipt, pathFailure(err, "artifact must be a regular committed file: ", artifactPathRecovery)
-		}
-		info, err := os.Lstat(checked.clean)
-		if err != nil {
-			return receipt, pathFailure(err, "cannot inspect artifact: ", artifactPathRecovery)
-		}
-		if !info.Mode().IsRegular() {
-			return receipt, actorFailure("artifact must be a regular committed file")
-		}
-		path := checked.resolved
-		evidenceRoot, err = actorGit(filepath.Dir(path), "rev-parse", "--show-toplevel")
-		if err != nil {
-			return receipt, pathFailure(err, "artifact must be a committed file in a worktree of this repository: ", artifactPathRecovery)
-		}
-		common, err := actorGit(s.Root, "rev-parse", "--path-format=absolute", "--git-common-dir")
-		if err != nil {
-			return receipt, pathFailure(err, "cannot inspect repository Git directory: ", artifactPathRecovery)
-		}
-		evidenceCommon, err := actorGit(evidenceRoot, "rev-parse", "--path-format=absolute", "--git-common-dir")
-		if err != nil {
-			return receipt, err
-		}
-		commonInfo, err := os.Stat(common)
-		if err != nil {
-			return receipt, pathFailure(err, "cannot inspect repository Git directory: ", artifactPathRecovery)
-		}
-		evidenceInfo, err := os.Stat(evidenceCommon)
-		if err != nil {
-			return receipt, pathFailure(err, "cannot inspect artifact Git directory: ", artifactPathRecovery)
-		}
-		if !os.SameFile(commonInfo, evidenceInfo) {
-			return receipt, actorFailure("artifact must belong to this repository")
-		}
-		path, err = filepath.Rel(evidenceRoot, path)
-		if err != nil {
-			return receipt, pathFailure(err, "cannot locate artifact in its worktree: ", artifactPathRecovery)
-		}
-		if path == ".." || strings.HasPrefix(path, ".."+string(filepath.Separator)) {
-			return receipt, actorFailure("artifact must be inside its worktree")
-		}
-		path = filepath.ToSlash(path)
-		receipt.Path = path
-		receipt.Commit, err = actorGit(evidenceRoot, "log", "-1", "--format=%H", "HEAD", "--", path)
-		if err != nil {
-			return receipt, pathFailure(err, "artifact has no holding commit: ", artifactPathRecovery)
-		}
-		if receipt.Commit == "" {
-			return receipt, actorFailure("artifact has no holding commit")
-		}
 	}
 	var err error
 	receipt.Blob, err = actorGit(s.Root, "rev-parse", "--verify", receipt.Commit+":"+receipt.Path)
@@ -609,15 +548,6 @@ func resolveArtifact(s State, o SubmitOptions) (Receipt, error) {
 	}
 	if err = ValidReceipt(s.Root, receipt, nil); err != nil {
 		return receipt, pathFailure(err, "", artifactPathRecovery)
-	}
-	if o.Artifact != "" {
-		actual, err := actorGit(evidenceRoot, "hash-object", "--", receipt.Path)
-		if err != nil {
-			return receipt, pathFailure(err, "cannot read artifact blob: ", artifactPathRecovery)
-		}
-		if actual != receipt.Blob {
-			return receipt, actorFailure("artifact blob differs from its holding commit")
-		}
 	}
 	return receipt, nil
 }

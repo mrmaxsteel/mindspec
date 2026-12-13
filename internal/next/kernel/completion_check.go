@@ -375,7 +375,7 @@ func OverrideADR(s State, item, reason string) error {
 		if prior == reason {
 			return nil
 		}
-		return termsafe.NewFailure("this work item already has an override reason", "use its stored reason when you retry the check")
+		return termsafe.NewFailure("this work item already has an override reason", "mindspec bead override-adr "+briefQuote(item)+" --reason "+briefQuote(prior))
 	}
 	return WithWritePlan(s, func(fresh State) error { return fresh.Store.WriteMetadata(item, Metadata(KeyADROverride, reason)) })
 }

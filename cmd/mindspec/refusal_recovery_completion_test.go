@@ -1,0 +1,40 @@
+package main
+
+import (
+	"fmt"
+	"strings"
+	"testing"
+
+	"github.com/mrmaxsteel/mindspec/internal/next/kernel"
+	"github.com/mrmaxsteel/mindspec/internal/next/kernel/kerneltest"
+)
+
+func completionRecoveryRows() []refusalRecoveryRow {
+	var rows []refusalRecoveryRow
+	for i, shape := range []string{"reason", "item", "prior"} {
+		message := map[string]string{"reason": "an override needs a non-empty reason", "item": "select a work item in this spec", "prior": "this work item already has an override reason"}[shape]
+		rows = append(rows, refusalRecoveryRow{fmt.Sprintf("internal/next/kernel/completion_check.go:OverrideADR:%d", i+1), message, func(t *testing.T) refusalRecoveryFixture {
+			f, _ := sharedRefusalBase(t, "scope", func(t *testing.T) (*kerneltest.Fixture, []string) {
+				f, step := refusalCommandFixture(t)
+				return f, []string{step}
+			})
+			actorCmdGit(t, f, "symbolic-ref", "HEAD", "refs/heads/spec/"+f.SpecID)
+			item, reason := f.Items[0], "Accept the design"
+			switch shape {
+			case "reason":
+				reason = ""
+			case "item":
+				item = f.Epic
+			case "prior":
+				f.Must(f.Store.WriteMetadata(item, kernel.Metadata(kernel.KeyADROverride, "Original reason")))
+			}
+			state := f.State()
+			return refusalRecoveryFixture{f, func() error { return kernel.OverrideADR(state, item, reason) }, func(line string) error {
+				line = strings.ReplaceAll(line, "<bead-id>", f.Items[0])
+				line = strings.ReplaceAll(line, "<text>", shellQuoteTarget("Accept the design"))
+				return runRefusalRecovery(t, f, line)
+			}}
+		}})
+	}
+	return rows
+}

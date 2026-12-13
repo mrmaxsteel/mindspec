@@ -60,6 +60,9 @@ func runRefusalRecovery(t *testing.T, f *kerneltest.Fixture, line string) error 
 		cmd    *cobra.Command
 	}{
 		{"mindspec repair lens", repairLensCmd},
+		{"mindspec bead override-adr", beadOverrideADRCmd},
+		{"mindspec setup", setupCmd},
+		{"mindspec next", nextCmd},
 		{"mindspec repair spec-title", repairSpecTitleCmd},
 		{"mindspec repair phase", repairPhaseCmd},
 		{"mindspec repair requirements-digest", repairRequirementsCmd},

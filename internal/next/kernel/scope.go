@@ -105,7 +105,7 @@ func NoEpicFailure(store *Store) error {
 	if store.keyed[store.Epic] != nil {
 		recovery = "finish the spec with the release that started it"
 	}
-	return termsafe.NewFailure(fmt.Sprintf("no epic found for spec %s", store.Spec), recovery)
+	return termsafe.NewFailure(fmt.Sprintf("no epic found for spec %s", store.Spec), "mindspec state show --spec "+briefQuote(store.Spec)+"; "+recovery)
 }
 
 // EnrolmentWitness applies the kernel rule without requiring a spec label.
@@ -125,7 +125,7 @@ func EnrolmentWitness(epic Record, rows []Record, dir string) (bool, error) {
 	if dir != "" {
 		w.Orchestrated, err = kernelid.PanelOrchestrated(dir)
 		if err != nil {
-			return false, termsafe.NewWrappedFailure(err, fmt.Sprintf("read panel witnesses for spec %s: %s", filepath.Base(dir), err), "repair the named panel.json file, then rerun the command")
+			return false, termsafe.NewWrappedFailure(err, fmt.Sprintf("read panel witnesses for spec %s: %s", filepath.Base(dir), err), "bd show "+briefQuote(epic.ID)+"; inspect and repair the named panel.json file, then retry")
 		}
 	}
 	enrolled, _ := kernelid.Enrolled(w)

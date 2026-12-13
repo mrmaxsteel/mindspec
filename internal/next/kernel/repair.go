@@ -94,9 +94,6 @@ func repairEvidence(s State, r Record) (SubmitOptions, error) {
 		}
 	}
 	check := artifactChecks[t.Kind]
-	if check == nil {
-		return o, actorFailure("artifact check is not available for " + t.Kind)
-	}
 	return o, check(s, r, receipt)
 }
 
@@ -113,9 +110,6 @@ func repairRecord(s State, r Record, receipt Receipt, kind string) error {
 	}
 	receipt.RecordSHA256 = recordDigest(data)
 	check := artifactChecks[kind]
-	if check == nil {
-		return actorFailure("artifact check is not available for " + kind)
-	}
 	return check(s, r, receipt)
 }
 

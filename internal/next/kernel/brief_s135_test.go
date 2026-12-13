@@ -144,7 +144,7 @@ func s135RefuseFork(t *testing.T, f *kerneltest.Fixture, base, reason string) {
 			if err == nil {
 				t.Fatalf("invalid recorded fork accepted: %s", base)
 			}
-			if body != "" || !strings.Contains(err.Error(), reason) || !strings.Contains(err.Error(), "recovery: bd update '"+f.Epic+"' --set-metadata mindspec_fork_sha=") {
+			if body != "" || !strings.Contains(err.Error(), reason) || !strings.Contains(err.Error(), "recovery: mindspec state show --spec '"+f.SpecID+"'; inspect the fork commit, then restore a strict ancestor of subject ") {
 				t.Fatalf("wrong fork refusal: body=%q error=%v", body, err)
 			}
 		})
@@ -248,15 +248,11 @@ func TestS135FinalBriefUnrelatedRecovery(t *testing.T) {
 
 func s135ApplyForkRecovery(t *testing.T, f *kerneltest.Fixture, recovery, base string) {
 	t.Helper()
-	_, command, _ := strings.Cut(recovery, "; run ")
-	want := "bd update '" + f.Epic + "' --set-metadata mindspec_fork_sha='<strict-ancestor-commit>'"
-	if command != want {
-		t.Fatalf("wrong fork command: %s", recovery)
+	want := "mindspec state show --spec '" + f.SpecID + "'; inspect the fork commit, then restore a strict ancestor of subject "
+	if !strings.HasPrefix(recovery, want) || strings.Contains(recovery, "bd update") {
+		t.Fatalf("wrong fork recovery: %s", recovery)
 	}
-	command = strings.ReplaceAll(command, "<strict-ancestor-commit>", base)
-	_, value, _ := strings.Cut(command, "mindspec_fork_sha='")
-	// Apply the printed field and value to the isolated store, without a real CLI.
-	f.Must(f.Store.WriteMetadata(f.Epic, map[string]any{"mindspec_fork_sha": strings.TrimSuffix(value, "'")}))
+	f.Must(f.Store.WriteMetadata(f.Epic, map[string]any{"mindspec_fork_sha": base}))
 }
 func TestS135FinalBriefFallbackContainsSubject(t *testing.T) {
 	f, _, subject := s135Final(t, 0, "feature\n")
@@ -292,16 +288,7 @@ func TestS135FinalBriefRecovery(t *testing.T) {
 		if !ok {
 			t.Fatal(err)
 		}
-		if contains {
-			s135ApplyForkRecovery(t, f, recovery, base)
-		} else {
-			want := "bd update '" + f.Epic + "' --set-metadata mindspec_fork_sha='" + base + "'"
-			if recovery != want {
-				t.Fatalf("wrong recovery: %s", recovery)
-			}
-			// Apply the printed metadata update through the isolated store.
-			base = strings.TrimSuffix(strings.TrimPrefix(recovery, "bd update '"+f.Epic+"' --set-metadata mindspec_fork_sha='"), "'")
-		}
+		s135ApplyForkRecovery(t, f, recovery, base)
 		f.Must(f.Store.WriteMetadata(f.Epic, map[string]any{"mindspec_fork_sha": base}))
 		body, err := kernel.ReviewSlotBody(f.State(), f.Epic+".final")
 		f.Must(err)
@@ -538,7 +525,7 @@ func TestS135BriefClaimRecovery(t *testing.T) {
 			gate := item + ".review"
 			f.Must(f.Store.WriteMetadata(gate, kernel.Metadata(kernel.KeyRound, kernel.GateRound{Round: 1, Subject: subject})))
 			_, err := kernel.ReviewSlotBody(f.State(), gate)
-			if err == nil || !strings.Contains(err.Error(), "recovery: restore the passed implementation claim and its original lease for work item '"+item+"' before rendering the brief") {
+			if err == nil || !strings.Contains(err.Error(), "recovery: bd show '"+item+"'; inspect the passed implementation claim and restore its original lease") {
 				t.Fatalf("claim refusal has no repair: %v", err)
 			}
 			// Restore the original claim and lease as the recovery directs.
@@ -651,7 +638,7 @@ func TestS135FinalBriefRemoteTagCollision(t *testing.T) {
 			}
 			f.Must(f.Store.WriteMetadata(f.Epic, map[string]any{"mindspec_fork_sha": subject}))
 			_, err = kernel.ReviewSlotBody(f.State(), f.Epic+".final")
-			if err == nil || !strings.Contains(err.Error(), "recovery: bd update '"+f.Epic+"' --set-metadata mindspec_fork_sha='"+base+"'") {
+			if err == nil || !strings.Contains(err.Error(), "recovery: mindspec state show --spec '"+f.SpecID+"'; inspect the fork commit, then restore a strict ancestor of subject '"+subject+"'") {
 				t.Fatalf("recovery used the tag: %v", err)
 			}
 		})
