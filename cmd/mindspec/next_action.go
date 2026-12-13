@@ -52,9 +52,12 @@ func init() {
 	rootCmd.AddCommand(nextActionCmd)
 }
 
+// kernelFindRoot is a test seam for root discovery failures.
+var kernelFindRoot = workspace.FindRoot
+
 // kernelCommandState resolves an epic without migration or lifecycle writes.
 func kernelCommandState(spec, target string) (kernel.State, error) {
-	root, err := workspace.FindRoot(".")
+	root, err := kernelFindRoot(".")
 	if err != nil {
 		return kernel.State{}, err
 	}
@@ -105,7 +108,7 @@ func kernelCommandStateAt(root, cwd, spec, target string) (kernel.State, error) 
 		if errors.As(err, &failure) {
 			return state, termsafe.PrefixFailure(err, "read kernel state: ")
 		}
-		return state, termsafe.NewWrappedFailure(err, "read kernel state: "+err.Error(), "mindspec state show")
+		return state, termsafe.NewWrappedFailure(err, "read kernel state: "+err.Error(), "restore the spec metadata from a valid backup, then run mindspec next-action --spec "+shellQuoteTarget(spec))
 	}
 	return state, nil
 }

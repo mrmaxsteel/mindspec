@@ -229,7 +229,8 @@ func TestS134Judge_RePanelValidationAndScope(t *testing.T) {
 			}
 			before := kerneltest.Snapshot(t, f)
 			_, err := submitActor(t, f, kernel.SubmitOptions{Step: id, Token: lease.SubmissionToken, Record: artifact})
-			assertSubmitRefusal(t, err, "", "mindspec next-action")
+			recovery := "correct the record, then run mindspec submit <step> --token <token> --record <file>"
+			assertSubmitRefusal(t, err, "", recovery)
 			if err == nil || actorRecord(t, f, id).Status != "in_progress" {
 				t.Fatalf("invalid judgement accepted: %v", err)
 			}

@@ -9,6 +9,7 @@
   "reviewed_head_sha": "subject",
   "subject_digest": "subject-digest",
   "gate": "bead",
+  "lens": "test-1.1.review.r2.lens",
   "roster": [
     {
       "slot": "R1",

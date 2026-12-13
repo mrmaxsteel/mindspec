@@ -5,6 +5,7 @@ import (
 
 	"github.com/mrmaxsteel/mindspec/internal/next/kernel/kernelid"
 	"github.com/mrmaxsteel/mindspec/internal/panel"
+	"github.com/mrmaxsteel/mindspec/internal/termsafe"
 )
 
 const decisionTitle = "decision: halt stops the spec and every work item"
@@ -186,7 +187,7 @@ func refusedRound(s State) (Changes, error) {
 				continue
 			}
 			if len(findings) == 0 {
-				return Changes{}, actorFailure("internal error: a complete refused round has no findings")
+				return Changes{}, termsafe.NewFailure("internal error: a complete refused round has no findings", "restore the findings in the closing record for "+briefQuote(round.Verify)+"; no command can recover lost findings")
 			}
 			id := fmt.Sprintf("%s.r%d.verify", t.Gate, round.Round)
 			previous := ""

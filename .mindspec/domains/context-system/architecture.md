@@ -13,6 +13,14 @@ This is deterministic — same input always produces same context.
 
 ### Context Pack Assembly (ADR-0001)
 
+Requirements references replace copied requirements text in new designs.
+The renderer expands a reference only when its digest matches the branch tip.
+Final-review briefs use the recorded fork commit as their diff base.
+Without a recorded base, they use the remote default branch merge base.
+They refuse when no valid base resolves. They do not use local main.
+Diff text above 256 KiB gives path counts and a command to read the diff.
+Final-review context lists work-item titles and plan section links.
+
 Context packs are assembled using DDD-informed rules:
 
 1. **Start** from impacted domains declared in the spec bead

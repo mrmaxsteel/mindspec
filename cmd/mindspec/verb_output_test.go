@@ -200,6 +200,7 @@ var nonMutatingAllowlist = map[string]string{
 	"mindspec bead worktree":         "deprecated manual worktree show/create; `next`'s row covers the normal automatic path",
 	"mindspec cleanup":               "post-lifecycle worktree/branch janitorial cleanup, after `impl approve` already transitioned to idle",
 	"mindspec repair spec-title":     "repairs one epic's spec_title metadata key; never mindspec_phase",
+	"mindspec repair lens":           "reopens one unused lens step and records its repair audit",
 
 	// --- deprecated no-op/stub commands (print guidance and return,
 	// or exit non-zero; never mutate) ---

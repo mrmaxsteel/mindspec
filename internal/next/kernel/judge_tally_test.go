@@ -285,7 +285,7 @@ func TestS134Judge_PathCover(t *testing.T) {
 	if err == nil || !strings.Contains(err.Error(), "two.txt") || record(t, f, id).Status == "closed" {
 		t.Fatalf("incomplete path cover accepted: %v", err)
 	}
-	assertSubmitRefusal(t, err, "two.txt", "mindspec next-action")
+	assertSubmitRefusal(t, err, "two.txt", "correct the record, then run mindspec submit <step> --token <token> --record <file>")
 }
 
 func TestS134Judge_PriorFromPinnedVerify(t *testing.T) {

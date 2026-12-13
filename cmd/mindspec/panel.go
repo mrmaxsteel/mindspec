@@ -183,6 +183,9 @@ Ad-hoc panels are never scanned by mindspec complete.`,
 		if handled, err := tryKernelPanelCreate(cmd, slug, specID, gate); handled || err != nil {
 			return err
 		}
+		if reuse, _ := cmd.Flags().GetBool("reuse-orphan-slots"); reuse {
+			return panelVerbFailure(fmt.Errorf("--reuse-orphan-slots requires an authorized kernel round"))
+		}
 		if gate != "adhoc" && strings.TrimSpace(specID) == "" {
 			return fmt.Errorf("--spec is required")
 		}
@@ -511,6 +514,7 @@ func init() {
 	panelVerifyCmd.Flags().Bool("json", false, "Print the slot roster and statuses as JSON")
 	panelVerifyCmd.Flags().String("spec", "", "Select the owning spec when the slug is ambiguous")
 	panelTallyCmd.Flags().String("spec", "", "Select the owning spec when the slug is ambiguous")
+	panelCreateCmd.Flags().Bool("reuse-orphan-slots", false, "Reuse unpublished slots of the authorized kernel round")
 	panelCreateCmd.Flags().String("brief-file", "", "Absolute path to a filled authored body; preserves the managed header on every round")
 	panelCreateCmd.Flags().String("spec", "", "Owning spec ID")
 	panelCreateCmd.Flags().String("target", "", "Reviewed ref (e.g. bead/<id>)")

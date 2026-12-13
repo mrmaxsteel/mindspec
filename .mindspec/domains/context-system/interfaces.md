@@ -2,6 +2,12 @@
 
 ## Provided Interfaces
 
+`RequirementsDesign` returns a compact reference for a nonempty section.
+`RequirementsAtTip` reads the Requirements section from the spec branch.
+`ResolveRequirements` checks the path and digest before it expands the section.
+`RefreshRequirementsDesign` replaces the reference and keeps other sections.
+An empty requirements section removes its reference.
+
 ### Glossary Parsing
 
 ```go

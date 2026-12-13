@@ -538,7 +538,7 @@ func TestS135BriefClaimRecovery(t *testing.T) {
 			gate := item + ".review"
 			f.Must(f.Store.WriteMetadata(gate, kernel.Metadata(kernel.KeyRound, kernel.GateRound{Round: 1, Subject: subject})))
 			_, err := kernel.ReviewSlotBody(f.State(), gate)
-			if err == nil || !strings.Contains(err.Error(), "recovery: restore the passed implementation claim and its original lease for work item '"+item+"' before rendering the brief") {
+			if err == nil || !strings.Contains(err.Error(), "recovery: restore the passed implementation claim and its original lease for work item '"+item+"'; no command can recover the original lease") {
 				t.Fatalf("claim refusal has no repair: %v", err)
 			}
 			// Restore the original claim and lease as the recovery directs.

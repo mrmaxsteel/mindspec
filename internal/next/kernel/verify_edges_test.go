@@ -184,7 +184,7 @@ func TestS134Verify_DeferralAttemptHistory(t *testing.T) {
 	f.Must(err)
 	beforeRetry := kerneltest.Snapshot(t, f)
 	_, err = submitVerify(t, f, v, lease, nil)
-	assertSubmitRefusal(t, err, "mindspec_closing differs from this submission", "mindspec next-action")
+	assertSubmitRefusal(t, err, "mindspec_closing differs from this submission", "mindspec next-action --apply")
 	if kerneltest.Snapshot(t, f) != beforeRetry {
 		t.Fatal("conflicting submission changed the store")
 	}

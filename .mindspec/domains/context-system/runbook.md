@@ -47,6 +47,12 @@ The doctor command checks for broken glossary links as part of health validation
 
 ## Troubleshooting
 
+A requirements digest refusal stops brief rendering.
+Review the Requirements section on the spec branch.
+Run `mindspec repair requirements-digest <spec-id>` to accept that section.
+The repair updates each open work item of that spec. It keeps closed items unchanged.
+Render the brief again after the repair.
+
 ### Broken Glossary Link
 
 If `mindspec doctor` reports a broken link:

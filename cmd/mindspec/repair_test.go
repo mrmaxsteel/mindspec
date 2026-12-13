@@ -197,8 +197,8 @@ func TestRepairPhase_BackwardMoveRefused(t *testing.T) {
 	if calls != 0 {
 		t.Errorf("merge seam calls = %d, want 0 — stored mindspec_phase must be left unchanged on refusal", calls)
 	}
-	if !strings.Contains(err.Error(), "bd show 'epic-92'") {
-		t.Errorf("inspection recovery must quote the epic: %v", err)
+	if !strings.Contains(err.Error(), "recovery: mindspec repair phase '092-agent-contract-hardening' --force-backward \"<reason>\"") {
+		t.Errorf("recovery must name the forced repair and quote the spec: %v", err)
 	}
 	if !strings.Contains(err.Error(), "force-backward") {
 		t.Errorf("refusal should name the --force-backward escape: %v", err)

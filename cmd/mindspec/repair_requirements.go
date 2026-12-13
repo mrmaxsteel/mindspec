@@ -77,7 +77,7 @@ func repairRequirementsRunE(cmd *cobra.Command, args []string) error {
 		}
 	}
 	if epic == "" {
-		return guard.NewFailure("no epic found for spec "+idrender.Spec(specID), "approve the spec before repairing its requirements digest; finish an older spec with the release that started it")
+		return guard.NewFailure("no epic found for spec "+idrender.Spec(specID), "mindspec spec approve "+idrender.Spec(specID)+" for an unapproved spec; for a spec started by an older release, finish the spec with the release that started it")
 	}
 	var open []requirementsBead
 	for _, r := range records {

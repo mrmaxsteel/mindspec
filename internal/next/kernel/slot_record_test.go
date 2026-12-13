@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -185,7 +186,7 @@ func TestS134Submit_SlotRecordRetryIsIdempotent(t *testing.T) {
 	}
 	file = attemptVerdict(t, f, "R1", strings.Replace(data, `"reviewed"`, `"reviewed again"`, 1))
 	_, err := submitActor(t, f, kernel.SubmitOptions{Step: id, Token: lease.SubmissionToken, Artifact: file})
-	assertSubmitRefusal(t, err, "step already has a different result", "mindspec next-action")
+	assertSubmitRefusal(t, err, "step already has a different result", "use the original evidence and token, then run the submit command again")
 }
 
 // A refused slot submit writes no record, ref or commit.
@@ -249,7 +250,7 @@ func TestS134Submit_SlotVerdictSizeBound(t *testing.T) {
 	file := attemptVerdict(t, f, "R1", data)
 	before := kerneltest.Snapshot(t, f)
 	_, err := submitActor(t, f, kernel.SubmitOptions{Step: id, Token: lease.SubmissionToken, Artifact: file})
-	assertSubmitRefusal(t, err, fmt.Sprintf("verdict file is larger than %d bytes", panel.MaxVerdictBytes), fmt.Sprintf("make the verdict shorter than %d bytes (put long evidence in a file and name its path), then run the same submit command again", panel.MaxVerdictBytes))
+	assertSubmitRefusal(t, err, fmt.Sprintf("verdict file is larger than %d bytes", panel.MaxVerdictBytes), "make the verdict shorter than "+strconv.Itoa(panel.MaxVerdictBytes)+" bytes. Put long evidence in a file and name its path; "+kernel.SlotPromptRecovery(f.State(), id))
 	if kerneltest.Snapshot(t, f) != before {
 		t.Fatal("an oversized verdict wrote state")
 	}
@@ -348,13 +349,13 @@ func TestS134Submit_SlotRepairUsesStoredRecord(t *testing.T) {
 			_, err := submitActor(t, f, o)
 			switch name {
 			case "other-record":
-				assertSubmitRefusal(t, err, "repair --record differs from mindspec_record", "mindspec next-action")
+				assertSubmitRefusal(t, err, "repair --record differs from mindspec_record", "omit --record to use the stored record, then run the repair command again")
 			case "other-artifact":
-				assertSubmitRefusal(t, err, "repair --artifact differs from mindspec_record", "mindspec next-action")
+				assertSubmitRefusal(t, err, "repair --artifact differs from mindspec_record", "omit --artifact to use the stored verdict, then run the repair command again")
 			case "no-record":
 				assertSubmitRefusal(t, err, "verdict file is not readable", kernel.SlotPromptRecovery(f.State(), id))
 			case "no-record-record":
-				assertSubmitRefusal(t, err, "slot has no mindspec_record", "mindspec next-action")
+				assertSubmitRefusal(t, err, "slot has no mindspec_record", "replace --record with --artifact and the slot verdict file, then run the repair command again")
 			case "no-record-wrong-round":
 				assertSubmitRefusal(t, err, "/round: differs from the target round", "correct the verdict and submit it again")
 			default:

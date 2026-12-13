@@ -131,7 +131,7 @@ func repairSpecTitleRunE(cmd *cobra.Command, args []string) error {
 	if specNum <= 0 {
 		return guard.NewFailure(
 			fmt.Sprintf("repair spec-title: epic %s has no spec_num metadata to pair with the new title", epicID),
-			fmt.Sprintf("bd show %s", shellQuoteTarget(epicID)),
+			fmt.Sprintf("restore spec_num from a valid backup, then run mindspec repair spec-title %s %s", shellQuoteTarget(epicID), shellQuoteTarget(newTitle)),
 		)
 	}
 
@@ -209,7 +209,7 @@ func repairPhaseRunE(cmd *cobra.Command, args []string) error {
 	if err != nil {
 		return guard.NewFailure(
 			fmt.Sprintf("repair phase: %v", err),
-			fmt.Sprintf("cd into a mindspec-managed repository and re-run `mindspec repair phase %s`", shellQuoteTarget(idrender.Spec(specID))),
+			fmt.Sprintf("change into a mindspec repository, then run mindspec repair phase %s", shellQuoteTarget(idrender.Spec(specID))),
 		)
 	}
 
@@ -226,7 +226,7 @@ func repairPhaseRunE(cmd *cobra.Command, args []string) error {
 			// at this render sink.
 			msg += fmt.Sprintf(": %v", next.RenderBDError(err))
 		}
-		return guard.NewFailure(msg, "mindspec spec list")
+		return guard.NewFailure(msg, "mindspec spec list; select a listed spec and rerun the command")
 	}
 
 	// Spec 128 Bead 2 (plan step 7): the v2 phase-semantics self-heal
@@ -325,8 +325,7 @@ func repairPhaseRunE(cmd *cobra.Command, args []string) error {
 		return guard.NewFailure(
 			fmt.Sprintf("repair phase: refusing backward move for spec %s (epic %s): stored phase %q is ahead of the re-derived phase %q in lifecycle order (spec < plan < implement < review < done) — the derivation may be stale, or the epic genuinely regressed",
 				idrender.Spec(specID), idrender.Bead(epicID), freshStored, freshDerived),
-			fmt.Sprintf("bd show %s   (inspect the epic before forcing a backward move)", shellQuoteTarget(idrender.Bead(epicID))),
-			fmt.Sprintf("mindspec repair phase %s --force-backward \"<reason>\"   (only if the backward move is intentional)", shellQuoteTarget(idrender.Spec(specID))),
+			fmt.Sprintf("mindspec repair phase %s --force-backward \"<reason>\"", shellQuoteTarget(idrender.Spec(specID))),
 		)
 	}
 

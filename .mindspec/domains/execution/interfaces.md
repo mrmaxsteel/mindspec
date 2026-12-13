@@ -437,12 +437,19 @@ both completion and finalization. It reads no state and executes no commands.
 
 ## Separate bead merge, publication, and cleanup
 
+`Executor.TreeSHA(workdir, ref)` returns the exact gated tree identity.
+`Executor.ResolutionPaths(workdir, commit)` returns paths changed by the resolution.
+These methods run no completion gate and make no new merge.
+`PublishBeadClose` omits an absent export when the index does not track it.
+A remaining worktree keeps its checked-out branch and emits a cleanup command.
+
 `Executor.MergeBead` keeps the layout guard, live work-destruction
 preflight, and preserved-merge dispatch. It makes no binding or cleanup
 write. `MergeBeadOptions.Closed` selects the re-entry command. For a closed
 child of the spec epic, the workflow sets `Closed: true`. The executor then
-omits `--merge-only` from every re-entry hint. The default keeps `--merge-only`.
-Both modes leave binding and cleanup to the caller. The workflow returns
+omits `--merge-only` from every re-entry hint. `MergeBeadOptions.MergeOnly`
+selects merge-only recovery. Normal completion uses the pre-close merge route.
+All modes leave binding and cleanup to the caller. The workflow returns
 executor refusals with final recovery lines unchanged.
 Other merge guard failures keep their recovery.
 

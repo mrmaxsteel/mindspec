@@ -25,7 +25,7 @@ var briefCmd = &cobra.Command{
 			if errors.As(err, &failure) {
 				return err
 			}
-			return termsafe.NewWrappedFailure(err, "cannot read brief state: "+err.Error(), "mindspec next-action")
+			return termsafe.NewWrappedFailure(err, "cannot read brief state: "+err.Error(), "change into a mindspec repository, then run mindspec next-action")
 		}
 		body, err := kernel.Brief(s, args[0])
 		if err != nil {

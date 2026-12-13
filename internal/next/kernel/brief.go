@@ -28,12 +28,12 @@ func Brief(s State, step string) (body string, err error) {
 	r, exists := s.Records[step]
 	t, has, e := r.Tuple()
 	if !s.Enrolled || !exists || !owned(s, step) || e != nil || !has {
-		return "", termsafe.NewFailure("brief requires an actor step of an enrolled spec", briefRecovery)
+		return "", termsafe.NewFailure("brief requires an actor step of an enrolled spec", "mindspec next-action; select an actor step and rerun brief")
 	}
 	switch t.Kind {
 	case "implement", "review-slot", "lens", "verify", "fix", "change-judge":
 	default:
-		return "", termsafe.NewFailure("brief requires an actor step of an enrolled spec", briefRecovery)
+		return "", termsafe.NewFailure("brief requires an actor step of an enrolled spec", "mindspec next-action; select an actor step and rerun brief")
 	}
 	var b strings.Builder
 	fmt.Fprintf(&b, "## %s\n\nStep: %s\n", t.Kind, termsafe.Escape(step))
@@ -391,7 +391,7 @@ func briefBase(s State, item, subject string) (string, error) {
 		}
 		return checked, nil
 	}
-	claimRecovery := "restore the passed implementation claim and its original lease for work item " + briefQuote(item) + " before rendering the brief"
+	claimRecovery := "restore the passed implementation claim and its original lease for work item " + briefQuote(item) + "; no command can recover the original lease"
 	for _, id := range s.Steps {
 		r := s.Records[id]
 		t, _, _ := r.Tuple()
@@ -438,7 +438,7 @@ func briefForkRecovery(s State, subject string) string {
 			return fmt.Sprintf("bd update %s --set-metadata mindspec_fork_sha=%s", briefQuote(s.Epic), briefQuote(checked))
 		}
 	}
-	return fmt.Sprintf("Select a fork commit that is a strict ancestor of subject %s; run bd update %s --set-metadata mindspec_fork_sha='<strict-ancestor-commit>'", subject, briefQuote(s.Epic))
+	return fmt.Sprintf("select a fork commit that is a strict ancestor of subject %s; run bd update %s --set-metadata mindspec_fork_sha='<strict-ancestor-commit>'", subject, briefQuote(s.Epic))
 }
 
 const inlineDiffLimit = 256 * 1024

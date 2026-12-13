@@ -326,6 +326,44 @@ func s135SubmitFaults(t *testing.T, f *kerneltest.Fixture, args []string, initia
 }
 
 func TestS135ScopedRead(t *testing.T) {
+	for _, verb := range []string{"repair-lens", "repair-requirements-digest"} {
+		t.Run(verb, func(t *testing.T) {
+			var counts []int
+			for _, size := range []int{50, 2000} {
+				t.Run(fmt.Sprint(size), func(t *testing.T) {
+					f, gate, head := kernelPanelFixtureIDs(t, false)
+					kernelPanelAuthorise(f, gate, head, 1, 2)
+					s135Bulk(f, size)
+					s135Runner(t, f)
+					oldRoot, oldRun := repairFindRootFn, repairRequirementsRunBD
+					repairFindRootFn = func() (string, error) { return f.Root, nil }
+					repairRequirementsRunBD = func(_ string, args ...string) ([]byte, error) {
+						phase.ObserveOperation("bd:" + args[0])
+						return f.Fake.Run(args...)
+					}
+					t.Cleanup(func() { repairFindRootFn = oldRoot; repairRequirementsRunBD = oldRun })
+					round, _, err := kernel.Decode[kernel.GateRound](f.State().Records[gate].Metadata, kernel.KeyRound)
+					f.Must(err)
+					tr := s135StartTrace(t, f)
+					if verb == "repair-lens" {
+						_, err = kernelPanelRun(t, repairLensCmd, round.Lens, "--reason", "Correct the focus")
+					} else {
+						_, err = kernelPanelRun(t, repairRequirementsCmd, f.SpecID)
+					}
+					f.Must(err)
+					count := s135CheckTrace(t, f, tr, "")
+					if count == 0 {
+						t.Fatal("repair made no writes")
+					}
+					counts = append(counts, count)
+				})
+			}
+			if len(counts) != 2 || counts[0] != counts[1] {
+				t.Fatalf("writes scale with store: %v", counts)
+			}
+		})
+	}
+
 	t.Run("completion-check", func(t *testing.T) {
 		counts := []int{}
 		for _, size := range []int{50, 2000} {

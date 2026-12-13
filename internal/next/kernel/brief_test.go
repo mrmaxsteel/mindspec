@@ -214,7 +214,7 @@ func TestS134Brief_RefusesNonActors(t *testing.T) {
 	for _, id := range []string{f.Epic, f.Items[0], f.Items[0] + ".review", "missing"} {
 		before := kerneltest.Snapshot(t, f)
 		_, err := kernel.Brief(f.State(), id)
-		if err == nil || !strings.HasSuffix(err.Error(), "\nrecovery: mindspec next-action") {
+		if err == nil || !strings.HasSuffix(err.Error(), "\nrecovery: mindspec next-action; select an actor step and rerun brief") {
 			t.Fatalf("nonactor brief accepted: %v", err)
 		}
 		if before != kerneltest.Snapshot(t, f) {

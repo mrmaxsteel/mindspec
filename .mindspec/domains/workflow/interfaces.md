@@ -1579,6 +1579,12 @@ Panel creation on a halted spec directs the operator to `mindspec next-action`.
 
 ## next-action
 
+After an implementation or fix closes, `next-action --apply` runs its completion check.
+The check stores PASS, FAIL, or UNVERIFIED in the step metadata.
+FAIL opens a fix step. A later apply retries UNVERIFIED.
+`bead override-adr <bead-id> --reason <text>` stores an override for completion checks.
+`complete --check --override-adr <reason>` applies the reason without a write.
+
 `next-action` reads the approved plan and the enrolled tree.
 It returns one JSON document with actions, leases, decisions, commands and flags.
 JSON is the default output format; `--json` selects the same format.

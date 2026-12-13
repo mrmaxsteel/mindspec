@@ -76,7 +76,7 @@ func Lease(state State, options LeaseOptions, deps LeaseDeps) (LeaseResult, erro
 			}
 			if options.ToolBinding != "" {
 				if t.Kind == "review-slot" || options.Renew != "" || options.Release != "" {
-					return actorFailure("tool binding requires a new lease of an agent step other than a review slot")
+					return actorFailure("tool binding requires a new lease of an agent step other than a review slot", "mindspec lease "+briefQuote(r.Key()))
 				}
 				cfg, err := config.Load(s.Root)
 				if err != nil {
@@ -91,7 +91,7 @@ func Lease(state State, options LeaseOptions, deps LeaseDeps) (LeaseResult, erro
 				return err
 			}
 			if r.Status == "closed" {
-				return actorFailure("step is closed: " + r.Key())
+				return actorFailure("step is closed: "+r.Key(), actorSelectionRecovery)
 			}
 			if err = actorBlockers(s, r); err != nil {
 				return err
@@ -103,11 +103,11 @@ func Lease(state State, options LeaseOptions, deps LeaseDeps) (LeaseResult, erro
 				}
 			}
 			if modes > 1 || (options.Take && strings.TrimSpace(options.Reason) == "") || (!options.Take && options.Reason != "") {
-				return actorFailure("use one lease operation; lease --take requires --reason")
+				return actorFailure("use one lease operation; lease --take requires --reason", "mindspec lease "+briefQuote(r.Key())+" --take --reason <text>")
 			}
 			ttl, err := time.ParseDuration(s.Policy.LeaseTTL)
 			if err != nil || ttl <= 0 {
-				return actorFailure("pinned lease duration is invalid")
+				return actorFailure("pinned lease duration is invalid", "restore the pinned lease duration from a valid backup, then run mindspec lease "+briefQuote(r.Key()))
 			}
 			lease, _, err := CurrentLease(s, r)
 			if err != nil {
@@ -121,7 +121,7 @@ func Lease(state State, options LeaseOptions, deps LeaseDeps) (LeaseResult, erro
 					token = options.Release
 				}
 				if !matchesToken(lease, token) {
-					return actorFailure("lease token is not current")
+					return actorFailure("lease token is not current", "mindspec lease "+briefQuote(r.Key())+" --take --reason <text>")
 				}
 				if options.Release != "" {
 					lease.TokenHash = ""
@@ -165,7 +165,7 @@ func Lease(state State, options LeaseOptions, deps LeaseDeps) (LeaseResult, erro
 				lease.Expires = s.At.Add(ttl)
 				if t.Kind == "implement" {
 					if deps.EnsureWorktree == nil {
-						return actorFailure("implementation lease needs a worktree adapter")
+						return actorFailure("implementation lease needs a worktree adapter", "mindspec lease "+briefQuote(r.Key()))
 					}
 					result.Worktree, err = deps.EnsureWorktree(s.Root, t.WorkItem, s.SpecID)
 					if err != nil {
@@ -258,8 +258,15 @@ func tokenHash(token string) string {
 func matchesToken(lease LeaseRecord, token string) bool {
 	return token != "" && lease.Generation > 0 && lease.TokenHash != "" && panel.TokenMatches(token, strings.TrimPrefix(lease.TokenHash, "sha256:"))
 }
-func actorFailure(message string) error {
-	return termsafe.NewFailure(message, "mindspec next-action")
+
+const actorSelectionRecovery = "mindspec next-action --apply; select an open actor step from the actions and rerun the command"
+
+func actorFailure(message string, recovery ...string) error {
+	command := "mindspec next-action"
+	if len(recovery) != 0 {
+		command = recovery[0]
+	}
+	return termsafe.NewFailure(message, command)
 }
 func refuseHalt(s State) error {
 	ids := []string{}
@@ -312,7 +319,7 @@ func actorRecord(s State, id string, decision bool) (Record, Tuple, error) {
 	t, err := kernelid.Parse(r.Key())
 	have, present, e := r.Tuple()
 	if !ok || err != nil || e != nil || !present || t != have || t.Epic != s.Epic {
-		return Record{}, Tuple{}, actorFailure("foreign step: " + id)
+		return Record{}, Tuple{}, actorFailure("foreign step: "+id, actorSelectionRecovery)
 	}
 	if t.WorkItem != "" {
 		recorded := false
@@ -320,7 +327,7 @@ func actorRecord(s State, id string, decision bool) (Record, Tuple, error) {
 			recorded = recorded || item == t.WorkItem
 		}
 		if !recorded {
-			return Record{}, Tuple{}, actorFailure("work item is not in the approved plan: " + t.WorkItem)
+			return Record{}, Tuple{}, actorFailure("work item is not in the approved plan: "+t.WorkItem, actorSelectionRecovery)
 		}
 	}
 	valid := t.Kind == "implement" || t.Kind == "review-slot" || t.Kind == "fix" || recordKind(t.Kind)
@@ -328,7 +335,7 @@ func actorRecord(s State, id string, decision bool) (Record, Tuple, error) {
 		valid = t.Kind == "decision"
 	}
 	if !valid {
-		return Record{}, Tuple{}, actorFailure("identity is not an actor step: " + id)
+		return Record{}, Tuple{}, actorFailure("identity is not an actor step: "+id, actorSelectionRecovery)
 	}
 	return r, t, nil
 }
@@ -356,7 +363,7 @@ func actorBlockers(s State, target Record) error {
 			held = true
 		}
 		if held || (upstream && r.Status != "closed") {
-			return actorFailure("step is held or blocked by " + r.Key())
+			return actorFailure("step is held or blocked by "+r.Key(), "clear the hold or finish the named blocker, then run mindspec next-action")
 		}
 		if seen[r.ID] {
 			return nil
@@ -376,7 +383,7 @@ func actorBlockers(s State, target Record) error {
 				if !ok {
 					found, err := s.Store.ReadKey(id)
 					if err != nil || found == nil {
-						return actorFailure("cannot read blocker " + id)
+						return actorFailure("cannot read blocker "+id, "correct the missing blocker link or restore the blocker from a valid backup, then run mindspec next-action")
 					}
 					up = *found
 					records[id] = up
@@ -391,7 +398,7 @@ func actorBlockers(s State, target Record) error {
 			if !ok {
 				found, err := s.Store.ReadKey(parent)
 				if err != nil || found == nil {
-					return actorFailure("cannot read ancestor " + parent)
+					return actorFailure("cannot read ancestor "+parent, "correct the missing parent link or restore the parent from a valid backup, then run mindspec next-action")
 				}
 				p = *found
 				records[parent] = p
@@ -409,7 +416,7 @@ func actorBlockers(s State, target Record) error {
 	for _, decision := range s.OpenDecisions() {
 		dt, _, _ := decision.Tuple()
 		if dt.Gate == tuple.Gate && (dt.Cause != "limit" || tuple.Kind == "fix") {
-			return actorFailure("answer the decision first: " + decision.Key())
+			return actorFailure("answer the decision first: "+decision.Key(), "mindspec submit "+briefQuote(decision.Key())+" --answer <option>")
 		}
 	}
 	return nil
@@ -438,7 +445,7 @@ func actorChildren(s State, target Record) error {
 			}
 		}
 		if parent == target.ID || parent == target.Key() {
-			return &openActorChild{termsafe.NewFailure("open child prevents close: "+child.Key(), "mindspec next-action")}
+			return &openActorChild{termsafe.NewFailure("open child prevents close: "+child.Key(), "finish or close the named child, then run mindspec next-action")}
 		}
 	}
 	return nil

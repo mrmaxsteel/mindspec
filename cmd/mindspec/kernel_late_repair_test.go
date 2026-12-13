@@ -179,6 +179,24 @@ func binaryLateRepairRefusal(t *testing.T, bin, producer string) {
 		recovery = "provide one credential line through the selected input"
 	}
 	switch producer {
+	case "late.subject", "repair.stale-evidence":
+		recovery = "correct the record, then run mindspec submit <step> --token <token> --record <file>"
+	case "repair.open":
+		recovery = "remove --repair and --reason, then submit with the current token and evidence"
+	case "repair.never-leased":
+		recovery = "mindspec next-action --apply; select the current actor step and submit its result"
+	case "repair.receipt":
+		recovery = "remove --repair and --reason, then submit with the original token and evidence"
+	case "repair.pin-conflict", "repair.pin-generation", "repair.record-pin", "repair.current-attempt":
+		recovery = "mindspec next-action --apply"
+	case "repair.record-absent":
+		recovery = "restore mindspec_record from a valid backup, then run mindspec next-action"
+	case "repair.record-different":
+		recovery = "omit --record to use the stored record, then run the repair command again"
+	case "repair.slot-evidence":
+		recovery = "restore the gate registration from a valid backup, then run mindspec next-action"
+	case "repair.record-artifact":
+		recovery = "correct the evidence flags for this step, then run the submit command again"
 	case "repair.reason":
 		recovery = "add --reason <text> to the submit --repair command, then run it again"
 	case "repair.lease", "repair.answer":
@@ -449,7 +467,7 @@ func binaryNoCurrentSlotRefusal(t *testing.T, bin string) {
 	store := actorCmdStore(t, f)
 	before := actorCmdRead(t, store, id)
 	raw, err := tokenBinaryIn(t, f, f.Root, bin, "panel", "submit", "review", "--spec", f.SpecID, "--slot", "R1", "--round", "1", "--file", file, "--lease", "foreign")
-	if err == nil || string(raw) != "Error: slot has no current attempt\nrecovery: mindspec next-action\n" {
+	if err == nil || string(raw) != "Error: slot has no current attempt\nrecovery: restore the missing slot attempt from a valid backup, then run mindspec next-action\n" {
 		t.Fatalf("wrong retired-slot refusal: %v %q", err, raw)
 	}
 	if !reflect.DeepEqual(before, actorCmdRead(t, store, id)) {
@@ -532,7 +550,11 @@ func binaryAttemptRefusal(t *testing.T, bin, producer string) {
 	if err == nil || !strings.Contains(string(raw), want) {
 		t.Fatalf("wrong attempt refusal: %v %s; want %s", err, raw, want)
 	}
-	assertBinaryRecovery(t, raw, "mindspec next-action")
+	recovery := "mindspec next-action"
+	if producer == "attempt.slot" || producer == "attempt.fix" || producer == "attempt.slot-repair" || producer == "attempt.fix-repair" {
+		recovery += " --apply"
+	}
+	assertBinaryRecovery(t, raw, recovery)
 	if !reflect.DeepEqual(before, actorCmdRead(t, store, id)) {
 		t.Fatal("attempt refusal changed the step")
 	}

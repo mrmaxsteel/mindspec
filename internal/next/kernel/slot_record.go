@@ -70,7 +70,7 @@ func readSlotRecord(s State, t Tuple, name string, storedRecord bool) (string, e
 		return "", pathFailure(err, "verdict file is not readable: ", slotRecovery(s, t))
 	}
 	if !storedRecord && len(data) > panel.MaxVerdictBytes {
-		return "", termsafe.NewFailure(fmt.Sprintf("verdict file is larger than %d bytes", panel.MaxVerdictBytes), "make the verdict shorter than "+strconv.Itoa(panel.MaxVerdictBytes)+" bytes (put long evidence in a file and name its path), then run the same submit command again")
+		return "", termsafe.NewFailure(fmt.Sprintf("verdict file is larger than %d bytes", panel.MaxVerdictBytes), "make the verdict shorter than "+strconv.Itoa(panel.MaxVerdictBytes)+" bytes. Put long evidence in a file and name its path; "+slotRecovery(s, t))
 	}
 	if !utf8.Valid(data) {
 		return "", termsafe.NewFailure("verdict file is not valid UTF-8", slotRecovery(s, t))
@@ -166,7 +166,7 @@ func inSlotAttempt(s State, t Tuple, file string) bool {
 func SlotVerdictPath(s State, step string) (string, error) {
 	t, has, err := s.Records[step].Tuple()
 	if err != nil || !has || t.Kind != "review-slot" {
-		return "", actorFailure("step is not a review slot")
+		return "", actorFailure("step is not a review slot", "mindspec next-action; select a review slot and rerun the command")
 	}
 	return slotVerdictPath(s, t)
 }
@@ -177,11 +177,11 @@ func slotVerdictPath(s State, t Tuple) (string, error) {
 		return "", err
 	}
 	if !has {
-		return "", actorFailure("slot gate has no registered panel")
+		return "", actorFailure("slot gate has no registered panel", "restore the gate registration from a valid backup, then run mindspec next-action")
 	}
 	dirs := registrationPaths(s, reg)
 	if len(dirs) == 0 {
-		return "", actorFailure("slot gate has no registered panel directory")
+		return "", actorFailure("slot gate has no registered panel directory", "restore the gate registration from a valid backup, then run mindspec next-action")
 	}
 	dir := dirs[0]
 	for _, candidate := range dirs {
@@ -202,7 +202,7 @@ func ReceiptBytes(r Record, receipt Receipt) ([]byte, error) {
 		return nil, err
 	}
 	if receipt.RecordSHA256 == "" || receipt.RecordSHA256 != recordDigest(data) {
-		return nil, actorFailure("receipt record_sha256 does not match mindspec_record")
+		return nil, actorFailure("receipt record_sha256 does not match mindspec_record", "restore mindspec_record and its original receipt from a valid backup, then run mindspec next-action")
 	}
 	return data, nil
 }

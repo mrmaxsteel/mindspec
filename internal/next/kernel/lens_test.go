@@ -94,7 +94,7 @@ func TestS134Lens_PassedThenSubjectMove(t *testing.T) {
 		t.Fatal("passed lens accepted after its authorized subject moved")
 	}
 	text := err.Error()
-	if !strings.Contains(text, "lens step "+id+" is closed passed, but the authorized subject moved after it") || strings.Contains(text, "must be closed passed") || !strings.HasSuffix(text, "\nrecovery: mindspec next-action") {
+	if !strings.Contains(text, "lens step "+id+" is closed passed, but the authorized subject moved after it") || strings.Contains(text, "must be closed passed") || !strings.HasSuffix(text, "\nrecovery: mindspec next-action --apply; complete the current lens step, then run panel create again") {
 		t.Fatalf("untrue stale-lens refusal: %q", text)
 	}
 }
@@ -116,7 +116,7 @@ func TestS134Lens_RoundRebindWithoutLens(t *testing.T) {
 		t.Fatal("lens step accepted for a round subject it did not see")
 	}
 	text := err.Error()
-	if !strings.Contains(text, "lens step "+id+" is closed passed, but the authorized subject moved after it") || !strings.HasSuffix(text, "\nrecovery: mindspec next-action") {
+	if !strings.Contains(text, "lens step "+id+" is closed passed, but the authorized subject moved after it") || !strings.HasSuffix(text, "\nrecovery: mindspec next-action --apply; complete the current lens step, then run panel create again") {
 		t.Fatalf("untrue rebound-round refusal: %q", text)
 	}
 }
@@ -217,11 +217,11 @@ func TestS134Lens_BadRecords(t *testing.T) {
 			if mode == "adversarial" && strings.Contains(err.Error(), "repeated") {
 				t.Fatalf("adversary lens refused as a repeat: %v", err)
 			}
-			// A roster refusal names the fix; a shape refusal has the generic recovery.
+			// Both roster and shape refusals name a record correction and a retry.
 			recovery := "\nrecovery: in the lens record, give one non-empty lens to each slot that the message names as missing or empty, remove each extra entry, each second entry for one slot and each adversary entry, then run the same submit command again"
 			switch mode {
 			case "unknown", "nested-unknown", "nil", "wrong-step":
-				recovery = "\nrecovery: mindspec next-action"
+				recovery = "\nrecovery: correct the record, then run mindspec submit <step> --token <token> --record <file>"
 			}
 			if strings.Count(err.Error(), "\nrecovery:") != 1 || !strings.HasSuffix(err.Error(), recovery) {
 				t.Fatalf("unsafe lens refusal: %q", err.Error())

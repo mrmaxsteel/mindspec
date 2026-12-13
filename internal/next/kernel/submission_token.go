@@ -28,7 +28,19 @@ func SubmissionRecovery(s State, step string) string {
 		}
 		return panel.SlotTokenRecovery("<slug>", fmt.Sprintf("R%d", t.Slot), "harness")
 	}
-	return "use --token - with the submission token from mindspec lease " + briefQuote(step)
+	if r.Status == "closed" {
+		return "use the original submission token; no command can issue a token for a closed step"
+	}
+	return "use --token - with the submission token from " + submissionLeaseCommand(s, r)
+}
+
+func submissionLeaseCommand(s State, r Record) string {
+	command := "mindspec lease " + briefQuote(r.Key())
+	lease, _, err := CurrentLease(s, r)
+	if err == nil && lease.TokenHash != "" && lease.Expires.After(Now()) {
+		command += " --take --reason 'Replace the submission token'"
+	}
+	return command
 }
 
 func noCurrentLease(step string) error {
@@ -48,13 +60,10 @@ func prepareSubmission(s State, o SubmitOptions) (SubmitOptions, func(), error) 
 	if o.Lease != "" {
 		return o, noop, termsafe.NewFailure("lease tokens do not authorise agent submissions", recovery)
 	}
-	if s.Store == nil {
-		return o, noop, actorFailure("operation needs a store")
-	}
 	if !o.Repair {
 		if (t.Kind == "implement" || t.Kind == "fix") && o.Record != "" || t.Kind == "review-slot" && o.Record != "" ||
 			recordKind(t.Kind) && (o.Artifact != "" || o.Commit != "") {
-			return o, noop, actorFailure("artifact does not fit the step kind")
+			return o, noop, actorFailure("artifact does not fit the step kind", "correct the evidence flags for this step, then run the submit command again")
 		}
 	}
 	lease, _, err := CurrentLease(s, r)
@@ -82,7 +91,7 @@ func prepareSubmission(s State, o SubmitOptions) (SubmitOptions, func(), error) 
 	if o.Target != nil {
 		target := *o.Target
 		if target.Step != "" && target.Step != r.Key() {
-			return o, noop, actorFailure("payload target differs from the step")
+			return o, noop, actorFailure("payload target differs from the step", "set the payload target to the leased step, then run the submit command again")
 		}
 		if target.Generation != 0 && target.Generation != lease.Generation {
 			return o, noop, termsafe.NewFailure("submission target is no longer current", recovery)
@@ -90,7 +99,7 @@ func prepareSubmission(s State, o SubmitOptions) (SubmitOptions, func(), error) 
 	}
 	if o.Payload != nil && t.Kind != "review-slot" {
 		if !utf8.Valid(o.Payload) {
-			return o, noop, actorFailure("record must be valid UTF-8")
+			return o, noop, actorFailure("record must be valid UTF-8", "write the record as valid UTF-8, then run the submit command again")
 		}
 		if _, err := strictRecord[json.RawMessage](o.Payload); err != nil {
 			return o, noop, err
@@ -109,7 +118,7 @@ func prepareSubmission(s State, o SubmitOptions) (SubmitOptions, func(), error) 
 				return o, noop, err
 			}
 			if value.Step != r.Key() {
-				return o, noop, actorFailure("payload step differs from the target")
+				return o, noop, actorFailure("payload step differs from the target", "set the payload step to the leased step, then run the submit command again")
 			}
 			o.Commit = value.Commit
 			o.Payload = nil
@@ -141,8 +150,6 @@ func prepareSubmission(s State, o SubmitOptions) (SubmitOptions, func(), error) 
 		} else if o.Repair {
 			if hasRecord(r) {
 				raw, err = recordBytes(r)
-			} else if o.Record != "" {
-				return o, noop, actorFailure("slot has no mindspec_record; repair it with --artifact and its verdict file")
 			} else {
 				path, e := slotVerdictPath(s, t)
 				if e != nil {
@@ -156,7 +163,7 @@ func prepareSubmission(s State, o SubmitOptions) (SubmitOptions, func(), error) 
 			}
 
 		} else {
-			return o, noop, actorFailure("submit needs one record, artifact or commit")
+			return o, noop, actorFailure("submit needs one record, artifact or commit", "add the verdict with --artifact, then run the submit command again")
 		}
 		publication, err = prepareSlotPublication(s, r, o, raw)
 		if err != nil {
@@ -244,7 +251,7 @@ func prepareSlotPublication(s State, r Record, o SubmitOptions, data []byte) (*p
 		}
 	}
 	if selected == nil {
-		return nil, actorFailure("slot has no registered panel")
+		return nil, actorFailure("slot has no registered panel", "restore the gate registration from a valid backup, then run mindspec next-action")
 	}
 	reg := *selected
 	lease, _, err := CurrentLease(s, r)
@@ -259,7 +266,7 @@ func prepareSlotPublication(s State, r Record, o SubmitOptions, data []byte) (*p
 	if o.Target != nil {
 		a := o.Target
 		if a.Kind != "slot" || !samePanelDirectory(a.Dir, reg.Dir) || a.Panel != target.Panel || a.Slot != target.Slot || a.Round != target.Round || (a.Spec != "" && a.Spec != target.Spec) {
-			return nil, actorFailure("payload target differs from the slot")
+			return nil, actorFailure("payload target differs from the slot", "set the payload target to the registered slot, then run the submit command again")
 		}
 		target.Attempt, target.Via = a.Attempt, "launch"
 	}
@@ -291,7 +298,7 @@ func prepareSlotPublication(s State, r Record, o SubmitOptions, data []byte) (*p
 		}
 		runner, ok := cfg.RunnerFor(family)
 		if !ok {
-			return panel.SubmitResolution{}, actorFailure("slot family has no runner")
+			return panel.SubmitResolution{}, actorFailure("slot family has no runner", "configure a runner for the slot family, then run mindspec next-action")
 		}
 		gate := s.Records[activeGate(s, t.Gate)]
 		return panel.SubmitResolution{Family: family, Model: model, RunnerKind: runner.Kind, RunnerSource: cfg.RunnerSource(family), Landed: gate.Status == "closed", ResolveSHA: func(short string) (string, error) {
@@ -312,7 +319,7 @@ func SlotLease(s State, step string) (LeaseRecord, error) {
 		return LeaseRecord{}, err
 	}
 	if t.Kind != "review-slot" {
-		return LeaseRecord{}, actorFailure("step is not a review slot")
+		return LeaseRecord{}, actorFailure("step is not a review slot", "mindspec next-action; select a review slot and rerun the command")
 	}
 	lease, _, err := CurrentLease(s, r)
 	if err != nil {
@@ -328,11 +335,11 @@ func SlotLease(s State, step string) (LeaseRecord, error) {
 func StepToolSubmit(s State, t panel.ToolTarget, token string, payload []byte) (Output, error) {
 	r, tuple, err := actorRecord(s, t.Step, false)
 	if err != nil {
-		return Output{}, actorFailure("tool target is not an agent step")
+		return Output{}, actorFailure("tool target is not an agent step", "mindspec next-action; set the tool target to an agent step in this spec and call the submit tool again")
 	}
 	t.Step = r.Key()
 	if t.Kind != "step" || tuple.Kind == "decision" || tuple.Kind == "review-slot" || (t.Spec != "" && t.Spec != s.SpecID) {
-		return Output{}, actorFailure("tool target is not an agent step")
+		return Output{}, actorFailure("tool target is not an agent step", "mindspec next-action; set the tool target to an agent step in this spec and call the submit tool again")
 	}
 	return Submit(s, SubmitOptions{Step: t.Step, Token: token, Payload: payload, Target: &t})
 }
@@ -389,12 +396,9 @@ func stageSlotRegistration(s State, step string) error {
 		return nil
 	}
 	gate := activeGate(s, t.Gate)
-	registration, has, err := Decode[RegistrationRecord](s.Records[gate].Metadata, KeyRegistration)
+	registration, _, err := Decode[RegistrationRecord](s.Records[gate].Metadata, KeyRegistration)
 	if err != nil {
 		return err
-	}
-	if !has {
-		return actorFailure("slot has no registered panel")
 	}
 	// Writing the registration makes the phase compare check gate status and round.
 	return s.Store.WriteMetadata(gate, Metadata(KeyRegistration, registration))

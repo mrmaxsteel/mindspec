@@ -38,4 +38,10 @@ Context-system **reads** the Context Map and domain docs; it does not govern the
 
 ## Current State
 
+Work-item design fields hold a requirements path, section name, and SHA-256 digest.
+Brief rendering reads that section at the spec branch tip.
+A digest mismatch refuses the brief and names the digest repair command.
+Work-item descriptions retain their line breaks in fenced text.
+Control bytes remain escaped.
+
 Glossary parsing and keyword matching implemented in Go (Spec 002). Context pack generation implemented (Spec 003) with DDD-informed assembly, mode-specific content tiers, and provenance tracking.

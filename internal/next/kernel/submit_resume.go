@@ -15,6 +15,10 @@ func submissionIdentity(options SubmitOptions, record string) string {
 	return recordDigest(data)
 }
 
+// A new grant rebuilds pending writes against the current generation. Existing
+// closing pins still guard verify evidence when the caller submits again.
+const pendingRecovery = "mindspec lease <step> --take --reason 'Replace the pending submission'; submit the same evidence with the new submission token"
+
 func resumeSubmission(s State, options SubmitOptions) (bool, Output, error) {
 	if s.Store == nil || options.Repair {
 		return false, Output{}, nil
@@ -48,7 +52,7 @@ func resumeSubmission(s State, options SubmitOptions) (bool, Output, error) {
 		return true, Output{}, err
 	}
 	if pending.Primary != r.Key() {
-		return true, Output{}, actorFailure("pending submission has another target")
+		return true, Output{}, actorFailure("pending submission has another target", pendingRecovery)
 	}
 	record := ""
 	if options.Payload != nil {
@@ -76,7 +80,7 @@ func resumeSubmission(s State, options SubmitOptions) (bool, Output, error) {
 		if t, _, _ := r.Tuple(); t.Kind == "verify" {
 			message = "mindspec_closing differs from this submission"
 		}
-		return true, Output{}, actorFailure(message)
+		return true, Output{}, actorFailure(message, pendingRecovery)
 	}
 	// Resolve the metadata directory before the phase lock.
 	if s.Store.metadataDir == "" {
@@ -106,11 +110,11 @@ func resumeSubmission(s State, options SubmitOptions) (bool, Output, error) {
 
 func validatePendingWrites(p pendingSubmission) error {
 	if p.Primary == "" || p.Identity == "" || len(p.Writes) == 0 {
-		return actorFailure("pending submission is incomplete")
+		return actorFailure("pending submission is incomplete", pendingRecovery)
 	}
 	last := p.Writes[len(p.Writes)-1]
 	if last.Key != p.Primary || !last.Receipt || last.Metadata[KeyClose] == nil {
-		return actorFailure("pending submission has no final receipt")
+		return actorFailure("pending submission has no final receipt", pendingRecovery)
 	}
 	return nil
 }

@@ -74,7 +74,7 @@ func ResolveScope(store *Store, cwd, spec, target string) (string, error) {
 			id = recordParent(*r)
 		}
 		if store.Epic == "" {
-			return "", actorFailure("target has no spec epic")
+			return "", actorFailure("target has no spec epic", "rerun with --spec <id> and a target in that spec")
 		}
 	}
 	if selected == "" {

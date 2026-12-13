@@ -4,9 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"os"
 	"os/exec"
-	"path/filepath"
 	"reflect"
 	"strconv"
 	"strings"
@@ -81,7 +79,7 @@ func submitOnce(state State, options SubmitOptions) (Output, error) {
 	}
 	if options.Answer != "" {
 		if options.Record != "" || options.Artifact != "" || options.Commit != "" {
-			return Output{}, actorFailure("submit needs one evidence flag")
+			return Output{}, actorFailure("submit needs one evidence flag", "remove the extra evidence flags, then run the submit command again")
 		}
 		output, err := Answer(state, options.Step, options.Answer)
 		return output, pathFailure(err, "", "mindspec next-action")
@@ -176,7 +174,7 @@ func submitOnce(state State, options SubmitOptions) (Output, error) {
 					// slot verdict file supplies it, and the plain submit
 					// checks below run on it.
 					if options.Record != "" {
-						return actorFailure("slot has no mindspec_record; repair it with --artifact and its verdict file")
+						return actorFailure("slot has no mindspec_record; repair it with --artifact and its verdict file", "replace --record with --artifact and the slot verdict file, then run the repair command again")
 					}
 					if options.Artifact == "" {
 						path, err := slotVerdictPath(s, tuple)
@@ -193,10 +191,10 @@ func submitOnce(state State, options SubmitOptions) (Output, error) {
 						return err
 					}
 					if options.Record != "" && recordDigest([]byte(record)) != recordDigest(data) {
-						return actorFailure("repair --record differs from mindspec_record")
+						return actorFailure("repair --record differs from mindspec_record", "omit --record to use the stored record, then run the repair command again")
 					}
 					if slot && options.Artifact != "" && recordDigest([]byte(record)) != recordDigest(data) {
-						return actorFailure("repair --artifact differs from mindspec_record")
+						return actorFailure("repair --artifact differs from mindspec_record", "omit --artifact to use the stored verdict, then run the repair command again")
 					}
 					record = string(data)
 					pin, has, err := Decode[Closing](r.Metadata, KeyClosing)
@@ -204,7 +202,7 @@ func submitOnce(state State, options SubmitOptions) (Output, error) {
 						return err
 					}
 					if has && pin.RecordSHA256 != recordDigest(data) {
-						return actorFailure("repair record differs from mindspec_closing")
+						return actorFailure("repair record differs from mindspec_closing", "mindspec next-action --apply")
 					}
 				}
 				if slot {
@@ -226,16 +224,16 @@ func submitOnce(state State, options SubmitOptions) (Output, error) {
 			}
 			storedRepair := options.Repair && stored && evidenceCount == 0
 			if evidenceCount != 1 && !(storedRepair && evidenceCount == 0) {
-				return actorFailure("submit needs one record, artifact or commit")
+				return actorFailure("submit needs one record, artifact or commit", "supply one --record, --artifact or --commit for this step kind, then run the submit command again")
 			}
 			if slot {
 				// A slot takes its verdict file; a repair can name the stored
 				// record instead.
 				if options.Commit != "" || (options.Record != "" && !options.Repair) {
-					return actorFailure("artifact does not fit the step kind")
+					return actorFailure("artifact does not fit the step kind", "correct the evidence flags for this step, then run the submit command again")
 				}
 			} else if recordKind(tuple.Kind) != (options.Record != "" || storedRepair) || (tuple.Kind == "implement" || tuple.Kind == "fix") != (options.Commit != "") {
-				return actorFailure("artifact does not fit the step kind")
+				return actorFailure("artifact does not fit the step kind", "correct the evidence flags for this step, then run the submit command again")
 			}
 			if slot {
 				// All sources, including metadata repair, normalise before hashing.
@@ -267,10 +265,7 @@ func submitOnce(state State, options SubmitOptions) (Output, error) {
 			if generation != lease.Generation {
 				receipt.SupersededGeneration = lease.Generation
 			}
-			check, ok := artifactChecks[tuple.Kind]
-			if !ok {
-				return actorFailure("artifact check is not available for " + tuple.Kind)
-			}
+			check := artifactChecks[tuple.Kind]
 			if valid {
 				receipt.Repaired = old.Repaired
 				receipt.At = old.At
@@ -279,7 +274,7 @@ func submitOnce(state State, options SubmitOptions) (Output, error) {
 					if old.Kind == "superseded" {
 						return actorFailure("step was superseded by a new subject or round; use the current actions")
 					}
-					return actorFailure("step already has a different result")
+					return actorFailure("step already has a different result", "use the original evidence and token, then run the submit command again")
 				}
 				// A closed receipt is immutable, even after the gate advances or TTL expires.
 				if r.Status == "closed" {
@@ -287,7 +282,7 @@ func submitOnce(state State, options SubmitOptions) (Output, error) {
 				}
 			} else {
 				if !options.Repair && generation == lease.Generation && !options.existingResult && !lease.Expires.After(s.At) {
-					return actorFailure("lease has expired")
+					return actorFailure("lease has expired", "mindspec lease "+briefQuote(r.Key()))
 				}
 				if stored {
 					r.Metadata = mergedMetadata(r.Metadata, Metadata(KeyRecord, record))
@@ -326,9 +321,6 @@ func submitOnce(state State, options SubmitOptions) (Output, error) {
 					final := mergedMetadata(mergedMetadata(r.Metadata, updates), Metadata(KeyClose, receipt))
 					if _, err = CheckMetadataSize(r.Key(), final); err != nil {
 						return err
-					}
-					if err = ValidReceipt(s.Root, receipt, final); err != nil {
-						return actorFailure(err.Error())
 					}
 				} else if stored {
 					receipt, err = recordCloseWrites(s, r, receipt, updates)
@@ -446,52 +438,6 @@ func leaseSubject(r Record, lease LeaseRecord) (string, error) {
 	return subject.Commit, err
 }
 
-// submitGeneration fences a revoked actor before any close-write hook can run.
-func submitGeneration(r Record, lease LeaseRecord, token string, receipt Receipt, valid bool) (int, error) {
-	if matchesToken(lease, token) {
-		return lease.Generation, nil
-	}
-	history, err := takeHistory(r)
-	if err != nil {
-		return 0, err
-	}
-	for _, take := range history {
-		if token == "" || take.RevokedTokenHash == "" || take.RevokedTokenHash != tokenHash(token) {
-			continue
-		}
-		prefix, _, _ := strings.Cut(token, ".")
-		generation, err := strconv.Atoi(prefix)
-		if err != nil || generation <= 0 || generation != take.Generation-1 || generation >= lease.Generation {
-			return 0, actorFailure("revoked lease generation is invalid")
-		}
-		if valid {
-			if receipt.Generation == generation && receipt.SupersededGeneration == lease.Generation {
-				return generation, nil
-			}
-			return 0, actorFailure("revoked lease refused: step already has a receipt from another generation")
-		}
-		if r.Status == "closed" {
-			return 0, actorFailure("revoked lease refused: step is closed")
-		}
-		pin, has, err := Decode[Closing](r.Metadata, KeyClosing)
-		if err != nil {
-			return 0, err
-		}
-		if has && pin.Generation > generation {
-			return 0, actorFailure("revoked lease refused: mindspec_closing belongs to a newer generation")
-		}
-		subject, err := leaseSubject(r, lease)
-		if err != nil {
-			return 0, err
-		}
-		if take.Subject != subject {
-			return 0, actorFailure("revoked lease refused: step subject changed since the take")
-		}
-		return generation, nil
-	}
-	return 0, actorFailure("lease token is not current")
-}
-
 func actorGit(root string, args ...string) (string, error) {
 	data, err := actorGitBytes(root, args...)
 	return strings.TrimSpace(string(data)), err
@@ -559,10 +505,9 @@ func rootQueryEnvironment(environ []string, goos string) []string {
 
 func resolveArtifact(s State, o SubmitOptions) (Receipt, error) {
 	receipt := Receipt{Kind: "passed"}
-	evidenceRoot := s.Root
 	if o.Commit != "" {
 		if !objectID(o.Commit) {
-			return receipt, actorFailure("submit needs a full commit object id")
+			return receipt, actorFailure("submit needs a full commit object id", "set --commit to a full commit object id, then run the submit command again")
 		}
 		commit, err := actorGit(s.Root, "rev-parse", "--verify", o.Commit+"^{commit}")
 		if err != nil {
@@ -593,59 +538,7 @@ func resolveArtifact(s State, o SubmitOptions) (Receipt, error) {
 			}
 		}
 		if receipt.Path == "" {
-			return receipt, actorFailure("commit needs a durable artifact blob")
-		}
-	} else {
-		checked, err := checkSuppliedPath(s.Root, o.Artifact, artifactPathRecovery)
-		if err != nil {
-			return receipt, pathFailure(err, "artifact must be a regular committed file: ", artifactPathRecovery)
-		}
-		info, err := os.Lstat(checked.clean)
-		if err != nil {
-			return receipt, pathFailure(err, "cannot inspect artifact: ", artifactPathRecovery)
-		}
-		if !info.Mode().IsRegular() {
-			return receipt, actorFailure("artifact must be a regular committed file")
-		}
-		path := checked.resolved
-		evidenceRoot, err = actorGit(filepath.Dir(path), "rev-parse", "--show-toplevel")
-		if err != nil {
-			return receipt, pathFailure(err, "artifact must be a committed file in a worktree of this repository: ", artifactPathRecovery)
-		}
-		common, err := actorGit(s.Root, "rev-parse", "--path-format=absolute", "--git-common-dir")
-		if err != nil {
-			return receipt, pathFailure(err, "cannot inspect repository Git directory: ", artifactPathRecovery)
-		}
-		evidenceCommon, err := actorGit(evidenceRoot, "rev-parse", "--path-format=absolute", "--git-common-dir")
-		if err != nil {
-			return receipt, err
-		}
-		commonInfo, err := os.Stat(common)
-		if err != nil {
-			return receipt, pathFailure(err, "cannot inspect repository Git directory: ", artifactPathRecovery)
-		}
-		evidenceInfo, err := os.Stat(evidenceCommon)
-		if err != nil {
-			return receipt, pathFailure(err, "cannot inspect artifact Git directory: ", artifactPathRecovery)
-		}
-		if !os.SameFile(commonInfo, evidenceInfo) {
-			return receipt, actorFailure("artifact must belong to this repository")
-		}
-		path, err = filepath.Rel(evidenceRoot, path)
-		if err != nil {
-			return receipt, pathFailure(err, "cannot locate artifact in its worktree: ", artifactPathRecovery)
-		}
-		if path == ".." || strings.HasPrefix(path, ".."+string(filepath.Separator)) {
-			return receipt, actorFailure("artifact must be inside its worktree")
-		}
-		path = filepath.ToSlash(path)
-		receipt.Path = path
-		receipt.Commit, err = actorGit(evidenceRoot, "log", "-1", "--format=%H", "HEAD", "--", path)
-		if err != nil {
-			return receipt, pathFailure(err, "artifact has no holding commit: ", artifactPathRecovery)
-		}
-		if receipt.Commit == "" {
-			return receipt, actorFailure("artifact has no holding commit")
+			return receipt, actorFailure("commit needs a durable artifact blob", "set --commit to a commit with a file, then run the submit command again")
 		}
 	}
 	var err error
@@ -656,15 +549,6 @@ func resolveArtifact(s State, o SubmitOptions) (Receipt, error) {
 	if err = ValidReceipt(s.Root, receipt, nil); err != nil {
 		return receipt, pathFailure(err, "", artifactPathRecovery)
 	}
-	if o.Artifact != "" {
-		actual, err := actorGit(evidenceRoot, "hash-object", "--", receipt.Path)
-		if err != nil {
-			return receipt, pathFailure(err, "cannot read artifact blob: ", artifactPathRecovery)
-		}
-		if actual != receipt.Blob {
-			return receipt, actorFailure("artifact blob differs from its holding commit")
-		}
-	}
 	return receipt, nil
 }
 
@@ -672,13 +556,13 @@ const artifactPathRecovery = "give --artifact an existing committed file without
 
 func commitPast(s State, receipt Receipt, base, branch string) error {
 	if !objectID(base) || receipt.Commit == base {
-		return actorFailure("commit is not past the claim base or round subject")
+		return actorFailure("commit is not past the claim base or round subject", "commit the change after the claim base or round subject, then run the submit command with --commit and the new commit")
 	}
 	if _, err := actorGit(s.Root, "merge-base", "--is-ancestor", base, receipt.Commit); err != nil {
-		return actorFailure("commit is not past the claim base or round subject")
+		return actorFailure("commit is not past the claim base or round subject", "commit the change after the claim base or round subject, then run the submit command with --commit and the new commit")
 	}
 	if _, err := actorGit(s.Root, "merge-base", "--is-ancestor", receipt.Commit, "refs/heads/"+branch); err != nil {
-		return actorFailure("commit must be on " + branch)
+		return actorFailure("commit must be on "+branch, "commit the change on "+branch+", then run the submit command with --commit and the new commit")
 	}
 	return nil
 }
@@ -699,14 +583,10 @@ func activeActorRound(s State, r Record) (GateRound, error) {
 	gateID := activeGate(s, t.Gate)
 	gate, ok := s.Records[gateID]
 	if !ok {
-		return GateRound{}, actorFailure("gate is absent")
+		return GateRound{}, actorFailure("gate is absent", "restore the parent gate from a valid backup, then run mindspec next-action")
 	}
 	if t.Kind == "fix" {
 		if check, ok := completionFixCheck(s, r); ok && gate.Status != "closed" {
-			subject, ok, err := Decode[Subject](r.Metadata, KeySubject)
-			if err != nil || !ok || subject.Commit != check.Commit {
-				return GateRound{}, actorFailure("completion fix subject is stale")
-			}
 			return GateRound{Round: t.Round - 1, Subject: check.Commit}, nil
 		}
 	}
@@ -719,7 +599,7 @@ func activeActorRound(s State, r Record) (GateRound, error) {
 		expectedRound--
 	}
 	if !exists || gate.Status == "closed" || round.Round != expectedRound {
-		return round, actorFailure("step subject or round is stale")
+		return round, actorFailure("step subject or round is stale", "mindspec next-action --apply")
 	}
 	subject, exists, err := Decode[Subject](r.Metadata, KeySubject)
 	if err != nil {
@@ -730,10 +610,10 @@ func activeActorRound(s State, r Record) (GateRound, error) {
 		expectedSubject = reviewSubject(round)
 	}
 	if exists && subject.Commit != expectedSubject {
-		return round, actorFailure("step subject is stale")
+		return round, actorFailure("step subject is stale", "mindspec next-action --apply")
 	}
 	if (t.Kind == "lens" && round.Lens != "" && round.Lens != r.Key()) || (t.Kind == "verify" && round.Verify != "" && round.Verify != r.Key()) {
-		return round, actorFailure("step is not the current round attempt")
+		return round, actorFailure("step is not the current round attempt", "mindspec next-action --apply")
 	}
 	if t.Kind == "review-slot" || t.Kind == "fix" {
 		for _, id := range s.Steps {
@@ -747,7 +627,7 @@ func activeActorRound(s State, r Record) (GateRound, error) {
 				return round, pathFailure(err, "cannot read attempt receipt: ", "mindspec next-action")
 			}
 			if !(candidate.Status == "closed" && close.Kind == "superseded") {
-				return round, actorFailure("step is not the current round attempt")
+				return round, actorFailure("step is not the current round attempt", "mindspec next-action --apply")
 			}
 		}
 	}
@@ -786,7 +666,7 @@ func checkFix(s State, r Record, receipt Receipt) error {
 			return nil
 		}
 	}
-	return actorFailure("fix commit must change a path outside panel directories")
+	return actorFailure("fix commit must change a path outside panel directories", "commit the fix outside panel directories, then run the submit command with --commit and the new commit")
 }
 func checkVerdict(s State, r Record, receipt Receipt) error {
 	t, _, _ := r.Tuple()
@@ -803,7 +683,7 @@ func checkVerdict(s State, r Record, receipt Receipt) error {
 		return err
 	}
 	if verdict.Status != "final" || verdict.Slot != "R"+strconv.Itoa(t.Slot) || verdict.Round != round.Round || verdict.ReviewedSHA != round.Subject {
-		return actorFailure("verdict slot, round or subject does not match the step")
+		return actorFailure("verdict slot, round or subject does not match the step", "restore the slot subject and gate round from a valid backup, then run mindspec next-action")
 	}
 	root, err := SlotLineageRoot(s, r.Key())
 	if err != nil {
@@ -816,7 +696,7 @@ func checkVerdict(s State, r Record, receipt Receipt) error {
 		}
 	}
 	if !listed {
-		return actorFailure("slot is not in the active gate round")
+		return actorFailure("slot is not in the active gate round", "restore the gate round slot list from a valid backup, then run mindspec next-action")
 	}
 	return nil
 }
@@ -870,7 +750,7 @@ func answerLocked(s State, decision, option string) (Output, error) {
 		}
 		if present && ValidReceipt(s.Root, old, r.Metadata) == nil {
 			if !same {
-				return actorFailure("decision already has a different answer")
+				return actorFailure("decision already has a different answer", "use the stored answer, then run the submit command again")
 			}
 			if r.Status == "closed" {
 				return nil
@@ -884,7 +764,7 @@ func answerLocked(s State, decision, option string) (Output, error) {
 				return e
 			}
 			if !exists || !decisionOption(d, option) {
-				return actorFailure("answer must be a listed decision option")
+				return actorFailure("answer must be a listed decision option", "set --answer to a listed option, then run the submit command again")
 			}
 			answer := DecisionAnswer{Option: option, At: s.At}
 			if option == "halt" {

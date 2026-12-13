@@ -1,6 +1,7 @@
 package panel
 
 import (
+	"bytes"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -48,6 +49,10 @@ Use the quoted acceptance criteria in the managed region above.
 // CreateInput contains caller-resolved registration values. The caller resolves
 // the roster from config and the reviewed commit and digest from the target.
 type CreateInput struct {
+	// OrphanSlots fixes the slot decisions before the first tracker write.
+	OrphanSlots       []string
+	CreatedSlots      []string
+	Lens              string
 	Orchestrated      bool
 	KernelGate        string
 	Scope             []string
@@ -95,6 +100,77 @@ func CheckCreate(dir string, in CreateInput) error {
 	return err
 }
 
+// CheckPublishedCreate checks an interrupted kernel registration without
+// changing the panel. Only the same request, with no evidence in this round,
+// can finish the store writes after Create has published its files.
+func CheckPublishedCreate(dir string, in CreateInput) error {
+	prepared, err := prepareCreate(dir, in)
+	if err != nil {
+		return err
+	}
+	reg := ReadRegistration(dir)
+	if reg.Err != nil {
+		return reg.Err
+	}
+	actual, err := json.Marshal(reg.Panel)
+	if err != nil {
+		return err
+	}
+	expected, err := json.Marshal(prepared.panel)
+	if err != nil {
+		return err
+	}
+	if !bytes.Equal(actual, expected) {
+		return fmt.Errorf("published panel does not match the create request")
+	}
+	if !prepared.briefExists || string(prepared.existingBrief) != prepared.brief {
+		return fmt.Errorf("published panel brief does not match the create request")
+	}
+	lines, err := ReadLedger(dir)
+	if err != nil {
+		return err
+	}
+	var wanted RoundRecord
+	if err := json.Unmarshal(prepared.eventData, &wanted); err != nil {
+		return err
+	}
+	found := false
+	for _, line := range lines {
+		var event RoundRecord
+		if err := json.Unmarshal(line, &event); err != nil {
+			return err
+		}
+		if event.Record != RecordRound {
+			// Some events, such as abandon, do not carry a round number.
+			if found || event.Round >= in.Round {
+				return fmt.Errorf("published panel round has stored evidence")
+			}
+			continue
+		}
+		if event.Round < in.Round {
+			continue
+		}
+		// Carried entries belong to the first publication, not this request.
+		wanted.CreatedAt, wanted.Carried = event.CreatedAt, event.Carried
+		expected, err := json.Marshal(wanted)
+		if err != nil {
+			return err
+		}
+		actual, err := json.Marshal(event)
+		if err != nil {
+			return err
+		}
+		if found || !bytes.Equal(actual, expected) {
+			return fmt.Errorf("published panel round does not match the create request")
+		}
+		found = true
+	}
+	if !found {
+		return fmt.Errorf("published panel has no matching round record")
+	}
+	return nil
+}
+
 type preparedCreate struct {
 	panel         Panel
 	eventData     []byte
@@ -105,40 +181,32 @@ type preparedCreate struct {
 	dropped       []string
 }
 
-// Create validates and computes the snapshot and BRIEF before writing. It
-// archives the previous BRIEF without replacing an existing archive, appends
-// the round event before the snapshot, then writes the new BRIEF. These writes
-// are a single logical operation, not a crash-atomic multi-file transaction.
-// A retry can repair a stale snapshot or BRIEF; verdict files are never changed.
+// Create publishes whole files before the round record. Until the record is
+// present, the same request can repeat publication. Tracker registration follows
+// this call and remains the last write of the kernel create operation.
 func Create(dir string, in CreateInput) error {
 	prepared, err := prepareCreate(dir, in)
 	if err != nil {
 		return err
 	}
-	briefPath := filepath.Join(dir, "BRIEF.md")
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return err
 	}
 	if prepared.briefExists && prepared.oldRound > 0 && in.Round > prepared.oldRound {
 		archive := filepath.Join(dir, fmt.Sprintf("BRIEF-round-%d.md", prepared.oldRound))
-		f, err := os.OpenFile(archive, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o644)
-		if err != nil && !os.IsExist(err) {
-			return fmt.Errorf("archive BRIEF: %w", err)
-		}
+		MarkDispositionEvent("create:archive")
+		data, err := os.ReadFile(archive)
 		if err == nil {
-			_, writeErr := f.Write(prepared.existingBrief)
-			closeErr := f.Close()
-			if writeErr != nil {
-				return writeErr
+			if !bytes.Equal(data, prepared.existingBrief) {
+				return fmt.Errorf("archive BRIEF differs from the previous brief")
 			}
-			if closeErr != nil {
-				return closeErr
-			}
+		} else if !os.IsNotExist(err) {
+			return fmt.Errorf("archive BRIEF: %w", err)
+		} else if err := writePanelFile(archive, prepared.existingBrief, 0o644); err != nil {
+			return err
 		}
 	}
-	if err := AppendRecords(dir, prepared.eventData); err != nil {
-		return err
-	}
+	MarkDispositionEvent("create:snapshot")
 	if err := WriteSnapshot(dir, prepared.panel); err != nil {
 		return err
 	}
@@ -147,10 +215,67 @@ func Create(dir string, in CreateInput) error {
 			in.ReportDropped("dropped unbacked " + termsafe.Escape(name))
 		}
 	}
-	if err := os.WriteFile(briefPath, []byte(prepared.brief), 0o644); err != nil {
-		return fmt.Errorf("write %s: %w", briefPath, err)
+	MarkDispositionEvent("create:brief")
+	if err := writePanelFile(filepath.Join(dir, "BRIEF.md"), []byte(prepared.brief), 0o644); err != nil {
+		return fmt.Errorf("write %s: %w", filepath.Join(dir, "BRIEF.md"), err)
+	}
+	MarkDispositionEvent("create:ledger")
+	if err := withPanelDispositionLock(dir, func() error {
+		return checkRecordsUsing(dir, true, appendWholeDispositionLine, prepared.eventData)
+	}); err != nil {
+		return err
 	}
 	return nil
+}
+
+// panelFileRenameHook injects a failure after temporary bytes are complete. Tests only.
+var panelFileRenameHook func(string) error
+
+// writePanelFile leaves a failed temporary file available for inspection. Only
+// the rename publishes bytes, so a failed write never leaves a partial file.
+func writePanelFile(path string, data []byte, mode os.FileMode) error {
+	f, err := os.CreateTemp(filepath.Dir(path), ".panel-write-*")
+	if err != nil {
+		return err
+	}
+	if _, err := f.Write(data); err != nil {
+		_ = f.Close()
+		return err
+	}
+	if err := f.Chmod(mode); err != nil {
+		_ = f.Close()
+		return err
+	}
+	if err := f.Sync(); err != nil {
+		_ = f.Close()
+		return err
+	}
+	if err := f.Close(); err != nil {
+		return err
+	}
+	if panelFileRenameHook != nil {
+		if err := panelFileRenameHook(path); err != nil {
+			return err
+		}
+	}
+	return os.Rename(f.Name(), path)
+}
+
+// appendWholeDispositionLine uses the same dedicated ledger lock as appends.
+// Creation publishes the whole ledger so a short write cannot poison retries.
+func appendWholeDispositionLine(path string, record []byte) error {
+	existing, err := os.ReadFile(path)
+	if err != nil && !os.IsNotExist(err) {
+		return err
+	}
+	MarkDispositionEvent("store-write")
+	data := append(bytes.TrimRight(existing, "\n"), '\n')
+	if len(existing) == 0 {
+		data = nil
+	}
+	data = append(data, bytes.TrimRight(record, "\n")...)
+	data = append(data, '\n')
+	return writePanelFile(path, data, dispositionsFileMode)
 }
 
 func prepareCreate(dir string, in CreateInput) (*preparedCreate, error) {
@@ -375,7 +500,7 @@ func prepareCreate(dir string, in CreateInput) (*preparedCreate, error) {
 	if spec == "" {
 		spec = "adhoc"
 	}
-	event := RoundRecord{Scope: in.Scope, VerdictSchema: 2, Record: RecordRound, Spec: spec, Panel: filepath.Base(dir), Round: p.Round,
+	event := RoundRecord{OrphanSlots: in.OrphanSlots, CreatedSlots: in.CreatedSlots, Lens: in.Lens, Scope: in.Scope, VerdictSchema: 2, Record: RecordRound, Spec: spec, Panel: filepath.Base(dir), Round: p.Round,
 		ReviewedHeadSHA: p.ReviewedHeadSHA, SubjectDigest: p.SubjectDigest, Target: p.Target,
 		Gate: p.Gate, BeadID: p.BeadID, Roster: p.Roster, ExpectedReviewers: p.ExpectedReviewers,
 		ReviewerCountSource: p.ReviewerCountSource, Telemetry: p.Telemetry, Carried: baseline, CreatedAt: now}
@@ -427,6 +552,34 @@ func prepareCreate(dir string, in CreateInput) (*preparedCreate, error) {
 	} else {
 		newBrief = header + "\n\n" + briefStubBody
 	}
+	// A snapshot of this round can precede its ledger record after a failed
+	// publication. Keep the same request, even before the record exists.
+	if in.Orchestrated && old.Round == in.Round {
+		actual, err := json.Marshal(old)
+		if err != nil {
+			return nil, err
+		}
+		expected, err := json.Marshal(p)
+		if err != nil {
+			return nil, err
+		}
+		if !bytes.Equal(actual, expected) {
+			return nil, fmt.Errorf("published panel does not match the create request")
+		}
+		if briefExists && string(existing) != newBrief {
+			var previous []byte
+			if latest != nil && latest.Round < in.Round {
+				previous, err = os.ReadFile(filepath.Join(dir, fmt.Sprintf("BRIEF-round-%d.md", latest.Round)))
+				if err != nil && !os.IsNotExist(err) {
+					return nil, err
+				}
+			}
+			if previous == nil || !bytes.Equal(previous, existing) {
+				return nil, fmt.Errorf("published panel brief does not match the create request")
+			}
+		}
+	}
+
 	return &preparedCreate{panel: p, eventData: eventData, existingBrief: existing, briefExists: briefExists, brief: newBrief, oldRound: old.Round, dropped: dropped}, nil
 }
 

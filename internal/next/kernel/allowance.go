@@ -57,7 +57,10 @@ func RoundsForGate(s State, gate string) (int, error) {
 }
 
 func panelDirectories(root, specDir string) ([]panel.Registration, error) {
-	roots := workspace.PanelReviewRoots(root, specDir)
+	return panelDirectoriesAtRoots(workspace.PanelReviewRoots(root, specDir))
+}
+
+func panelDirectoriesAtRoots(roots []string) ([]panel.Registration, error) {
 	regs := panel.Scan(roots...)
 	seen := map[string]bool{}
 	for _, r := range regs {

@@ -81,10 +81,13 @@ func (f *FakeBD) Run(args ...string) ([]byte, error) {
 		return []byte(m), nil
 	}
 	switch args[0] {
-	case "list":
+	case "list", "ready":
 		records := []kernel.Record{}
 	recordsLoop:
 		for _, r := range f.Records {
+			if args[0] == "ready" && (r.Status != "open" || r.Type != "task" || len(f.blockedBy(r)) != 0) {
+				continue
+			}
 			for i, arg := range args {
 				if arg == "--label" && i+1 < len(args) && !slices.Contains(r.Labels, args[i+1]) {
 					continue recordsLoop
@@ -210,12 +213,44 @@ func (f *FakeBD) Run(args ...string) ([]byte, error) {
 			if err != nil {
 				return nil, err
 			}
-			r.Metadata = maps.Clone(r.Metadata)
+			r.Metadata = map[string]any{}
 			if err := json.Unmarshal(data, &r.Metadata); err != nil {
 				return nil, err
 			}
 			f.MetadataWrites[callIndex] = maps.Clone(r.Metadata)
 		}
+		for i, arg := range args {
+			if arg != "--set-metadata" {
+				continue
+			}
+			if slices.Contains(args, "--metadata") {
+				return nil, fmt.Errorf("cannot combine --metadata with --set-metadata")
+			}
+			if i+1 >= len(args) {
+				return nil, fmt.Errorf("--set-metadata needs key=value")
+			}
+			key, text, ok := strings.Cut(args[i+1], "=")
+			if !ok || key == "" {
+				return nil, fmt.Errorf("invalid --set-metadata: expected key=value")
+			}
+			if r.Metadata == nil {
+				r.Metadata = map[string]any{}
+			} else {
+				r.Metadata = maps.Clone(r.Metadata)
+			}
+			// bd infers null, booleans and numbers; all other values are strings.
+			var value any = text
+			var decoded any
+			if json.Unmarshal([]byte(text), &decoded) == nil {
+				switch decoded.(type) {
+				case nil, bool, float64:
+					value = decoded
+				}
+			}
+			r.Metadata[key] = value
+			f.MetadataWrites[callIndex] = maps.Clone(r.Metadata)
+		}
+
 		f.Records[r.ID] = r
 		return json.Marshal(r)
 	case "close":
