@@ -53,7 +53,15 @@ func repairEvidenceRecoveryRows() []refusalRecoveryRow {
 				f.Must(f.Store.WriteMetadata(o.Step, kernel.Metadata(kernel.KeyClose, kernel.Receipt{Kind: "passed", RecordSHA256: "other"})))
 			}
 			state := f.State()
-			return refusalRecoveryFixture{f, func() error { _, err := kernel.Submit(state, o); return err }, func(line string) error {
+			retrying := false
+			return refusalRecoveryFixture{fixture: f, refuse: func() error {
+				if retrying {
+					state = refreshRefusalState(f, state)
+				}
+				retrying = true
+				_, err := kernel.Submit(state, o)
+				return err
+			}, recover: func(line string) error {
 				return runRefusalRecovery(t, f, line)
 			}}
 		}})

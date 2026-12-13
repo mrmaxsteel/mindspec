@@ -29,10 +29,24 @@ func completionRecoveryRows() []refusalRecoveryRow {
 				f.Must(f.Store.WriteMetadata(item, kernel.Metadata(kernel.KeyADROverride, "Original reason")))
 			}
 			state := f.State()
-			return refusalRecoveryFixture{f, func() error { return kernel.OverrideADR(state, item, reason) }, func(line string) error {
+			retrying := false
+			return refusalRecoveryFixture{fixture: f, refuse: func() error {
+				if retrying {
+					state = refreshRefusalState(f, state)
+				}
+				retrying = true
+				return kernel.OverrideADR(state, item, reason)
+			}, recover: func(line string) error {
 				line = strings.ReplaceAll(line, "<bead-id>", f.Items[0])
 				line = strings.ReplaceAll(line, "<text>", shellQuoteTarget("Accept the design"))
-				return runRefusalRecovery(t, f, line)
+				if err := runRefusalRecovery(t, f, line); err != nil {
+					return err
+				}
+				words := recoveryWords(t, strings.TrimPrefix(line, "run "))
+				if len(words) == 6 && strings.Join(words[:3], " ") == "mindspec bead override-adr" {
+					item, reason = words[3], words[5]
+				}
+				return nil
 			}}
 		}})
 	}

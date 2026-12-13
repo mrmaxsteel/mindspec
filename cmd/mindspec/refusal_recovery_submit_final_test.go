@@ -25,7 +25,15 @@ func submitChangedRecoveryRow() refusalRecoveryRow {
 			return nil
 		}
 		o := kernel.SubmitOptions{Step: args[0], Token: args[2], Record: args[4]}
-		return refusalRecoveryFixture{f, func() error { _, err := kernel.Submit(state, o); return err }, func(line string) error {
+		retrying := false
+		return refusalRecoveryFixture{fixture: f, refuse: func() error {
+			if retrying {
+				state = refreshRefusalState(f, state)
+			}
+			retrying = true
+			_, err := kernel.Submit(state, o)
+			return err
+		}, recover: func(line string) error {
 			if line != "submit the same result again" || faults != 16 {
 				t.Fatalf("wrong retry or attempt count: %q, %d", line, faults)
 			}

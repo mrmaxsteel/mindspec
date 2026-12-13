@@ -125,7 +125,13 @@ func submissionTokenRecoveryRows() []refusalRecoveryRow {
 				}
 			}
 			state := f.State()
-			return refusalRecoveryFixture{f, func() error {
+			retrying := false
+			return refusalRecoveryFixture{fixture: f, refuse: func() error {
+				if retrying {
+					state = refreshRefusalState(f, state)
+				}
+				retrying = true
+
 				if row.shape == "not-slot" {
 					_, err := kernel.SlotLease(state, o.Step)
 					return err
@@ -140,7 +146,7 @@ func submissionTokenRecoveryRows() []refusalRecoveryRow {
 				}
 				_, err := kernel.Submit(state, o)
 				return err
-			}, func(line string) error {
+			}, recover: func(line string) error {
 				switch row.shape {
 				case "no-lease":
 					if line != "mindspec lease '"+o.Step+"'" {
@@ -152,16 +158,36 @@ func submissionTokenRecoveryRows() []refusalRecoveryRow {
 					if line != "remove the credential from the payload" {
 						t.Fatalf("wrong recovery: %s", line)
 					}
-					next := o
-					next.Payload = cleanPayload
-					_, err := kernel.Submit(f.State(), next)
+					o.Payload = cleanPayload
+					_, err := kernel.Submit(f.State(), o)
 					return err
 				case "lease-token", "target-generation", "invalid-token":
 					const prefix = "use --token - with the submission token from "
 					if !strings.HasPrefix(line, prefix) {
 						t.Fatalf("wrong token recovery: %s", line)
 					}
-					return runRefusalRecovery(t, f, strings.TrimPrefix(line, prefix))
+					command := strings.TrimPrefix(line, prefix)
+					words := recoveryWords(t, command)
+					if len(words) < 3 || words[0] != "mindspec" || words[1] != "lease" {
+						return fmt.Errorf("token recovery did not name a lease: %s", line)
+					}
+					out, err := invokeRefusalCommand(t, leaseCmd, words[2:]...)
+					if err != nil {
+						return err
+					}
+					tokens := strings.Fields(out)
+					if len(tokens) != 4 {
+						return fmt.Errorf("lease did not issue both tokens")
+					}
+					o.Token, o.Lease = tokens[3], ""
+					if o.Target != nil {
+						lease, _, err := kernel.Decode[kernel.LeaseRecord](f.State().Records[o.Step].Metadata, kernel.KeyLease)
+						if err != nil {
+							return err
+						}
+						o.Target.Generation = lease.Generation
+					}
+					return nil
 				default:
 					return runRefusalRecovery(t, f, line)
 				}

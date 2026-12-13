@@ -27,11 +27,11 @@ func kernelStateRecoveryRows() []refusalRecoveryRow {
 			case "ledger":
 				rebindWrite(t, f.Root, ".mindspec/specs/"+f.SpecID+"/reviews/broken/dispositions.jsonl", "{\n")
 			}
-			return refusalRecoveryFixture{f, func() error {
+			return refusalRecoveryFixture{fixture: f, refuse: func() error {
 				f.Store.ResetIndex()
 				_, err := kernel.ReadState(f.Store, f.SpecID, f.SpecDir)
 				return err
-			}, func(line string) error {
+			}, recover: func(line string) error {
 				if !strings.HasPrefix(line, "in ") || !strings.Contains(line, "repair ") {
 					return fmt.Errorf("wrong file recovery: %s", line)
 				}

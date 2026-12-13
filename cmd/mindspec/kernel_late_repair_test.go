@@ -179,6 +179,8 @@ func binaryLateRepairRefusal(t *testing.T, bin, producer string) {
 		recovery = "provide one credential line through the selected input"
 	}
 	switch producer {
+	case "late.subject":
+		recovery = "correct the record, then run mindspec submit <step> --token <token> --record <file>"
 	case "repair.reason":
 		recovery = "add --reason <text> to the submit --repair command, then run it again"
 	case "repair.lease", "repair.answer":

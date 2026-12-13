@@ -18,7 +18,15 @@ func rejectedRoundRecoveryRow() refusalRecoveryRow {
 		f.Must(f.Store.WriteMetadata(args[0], kernel.Metadata(kernel.KeyFindings, []kernel.Finding{})))
 		f.Must(f.Store.WriteMetadata(args[0], kernel.Metadata(kernel.KeyClosing, kernel.Closing{At: kernel.Now(), Conflict: &kernel.ClosingIdentity{Generation: 2}})))
 		state := f.State()
-		return refusalRecoveryFixture{f, func() error { _, err := kernel.NextAction(state, false); return err }, func(line string) error {
+		retrying := false
+		return refusalRecoveryFixture{fixture: f, refuse: func() error {
+			if retrying {
+				state = refreshRefusalState(f, state)
+			}
+			retrying = true
+			_, err := kernel.NextAction(state, false)
+			return err
+		}, recover: func(line string) error {
 			want := "restore the findings in the closing record for '" + args[0] + "'; no command can recover lost findings"
 			if line != want {
 				return fmt.Errorf("wrong findings recovery: %s", line)
@@ -47,7 +55,15 @@ func passRecoveryRow() refusalRecoveryRow {
 		}}
 		f.Must(f.Store.WriteMetadata(o.Step, kernel.Metadata(kernel.KeyPending, pending)))
 		state := f.State()
-		return refusalRecoveryFixture{f, func() error { _, err := kernel.Submit(state, o); return err }, func(line string) error { return runRefusalRecovery(t, f, line) }}
+		retrying := false
+		return refusalRecoveryFixture{fixture: f, refuse: func() error {
+			if retrying {
+				state = refreshRefusalState(f, state)
+			}
+			retrying = true
+			_, err := kernel.Submit(state, o)
+			return err
+		}, recover: func(line string) error { return runRefusalRecovery(t, f, line) }}
 	}}
 }
 

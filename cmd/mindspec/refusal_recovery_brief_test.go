@@ -80,7 +80,13 @@ func briefRecoveryRows() []refusalRecoveryRow {
 			}
 			f.Must(f.Store.WriteMetadata(gate, kernel.Metadata(kernel.KeyRound, kernel.GateRound{Round: 1, Subject: subject})))
 			state := f.State()
-			return refusalRecoveryFixture{f, func() error {
+			retrying := false
+			return refusalRecoveryFixture{fixture: f, refuse: func() error {
+				if retrying {
+					state = refreshRefusalState(f, state)
+				}
+				retrying = true
+
 				if row.fn == "Brief" {
 					_, err := kernel.Brief(state, step)
 					return err
@@ -91,7 +97,7 @@ func briefRecoveryRows() []refusalRecoveryRow {
 				}
 				_, err := kernel.ReviewSlotBody(state, target)
 				return err
-			}, func(line string) error {
+			}, recover: func(line string) error {
 				switch row.shape {
 				case "lease", "claim":
 					want := "restore the passed implementation claim and its original lease for work item '" + f.Items[0] + "'; no command can recover the original lease"

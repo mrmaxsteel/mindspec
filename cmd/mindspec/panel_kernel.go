@@ -364,15 +364,43 @@ func tryKernelPanelCreate(cmd *cobra.Command, slug, spec, kind string) (bool, er
 		if requested, _ := cmd.Flags().GetInt("round"); cmd.Flags().Changed("round") && requested != round.Round {
 			return panelVerbFailure(fmt.Errorf("the authorized round is %d", round.Round))
 		}
+		reuse, _ := cmd.Flags().GetBool("reuse-orphan-slots")
+		var orphans []string
+		orphanMetadata := map[string]map[string]any{}
 		for _, id := range s.Steps {
 			r := s.Records[id]
 			t, _, _ := r.Tuple()
 			if t.Gate == gateBase(*s, gate) && t.Kind == "review-slot" && t.Round == round.Round && r.Status != "closed" {
-				return guard.NewFailure(fmt.Sprintf("slot %s is open", id), fmt.Sprintf("mindspec panel launch %s R%d --spec %s", shellQuoteTarget(slug), t.Slot, shellQuoteTarget(idrender.Spec(s.SpecID))))
+				if !reuse {
+					return guard.NewFailure(fmt.Sprintf("slot %s is open", id), fmt.Sprintf("mindspec panel create %s --spec %s --gate %s --target %s --reuse-orphan-slots", shellQuoteTarget(slug), shellQuoteTarget(idrender.Spec(s.SpecID)), p.Gate, shellQuoteTarget(expected)))
+				}
+				// Only an unpublished, empty slot can be reused. Stored evidence
+				// requires repair by the operator; do not overwrite it.
+				for _, key := range []string{kernel.KeyRecord, kernel.KeyClose, kernel.KeyClosing, kernel.KeyPending} {
+					if _, exists := r.Metadata[key]; exists {
+						return panelVerbFailure(fmt.Errorf("orphan slot %s has stored evidence; restore its panel before use", id))
+					}
+				}
+				lease, _, err := kernel.Decode[kernel.LeaseRecord](r.Metadata, kernel.KeyLease)
+				if err != nil {
+					return err
+				}
+				orphanMetadata[id] = map[string]any{kernel.KeySubject: kernel.Subject{Commit: round.Subject}, kernel.KeyLease: kernel.LeaseRecord{Generation: lease.Generation, Ended: "orphan slot reused"}}
+				metadata := map[string]any{}
+				for key, value := range r.Metadata {
+					metadata[key] = value
+				}
+				for key, value := range orphanMetadata[id] {
+					metadata[key] = value
+				}
+				if _, err := kernel.CheckMetadataSize(id, metadata); err != nil {
+					return err
+				}
+				orphans = append(orphans, id)
 			}
 		}
 		if round.Lens == "" {
-			return guard.NewFailure(fmt.Sprintf("lens step %s.r%d.lens must be closed passed before panel create", gateBase(*s, gate), round.Round), "mindspec next-action")
+			return guard.NewFailure(fmt.Sprintf("lens step %s.r%d.lens must be closed passed before panel create", gateBase(*s, gate), round.Round), "mindspec next-action --apply")
 		}
 		if e = kernel.CheckRoundLens(*s, round); e != nil {
 			return e
@@ -457,7 +485,7 @@ func tryKernelPanelCreate(cmd *cobra.Command, slug, spec, kind string) (bool, er
 		}
 		ignored := newExecutor(s.Root).CheckSlotIgnore(s.Root, isolation) == nil
 		e = phase.WithPhaseLock(s.Root, func() error {
-			if err := s.Store.CheckUnchanged(gate); err != nil {
+			if err := s.Store.CheckUnchanged(append([]string{gate}, orphans...)...); err != nil {
 				return guard.NewFailure("panel inputs changed before the write", fmt.Sprintf("mindspec panel create %s --spec %s --gate %s", shellQuoteTarget(slug), shellQuoteTarget(idrender.Spec(s.SpecID)), p.Gate))
 			}
 			release, e := cleanupPriorRound(s.Root, dir, round.Round, ignored)
@@ -467,6 +495,11 @@ func tryKernelPanelCreate(cmd *cobra.Command, slug, spec, kind string) (bool, er
 			defer release()
 			if e = panel.Create(dir, in); e != nil {
 				return panelCreateFailure(e, slug, in)
+			}
+			for _, id := range orphans {
+				if err := s.Store.WriteMetadata(id, orphanMetadata[id]); err != nil {
+					return err
+				}
 			}
 			directories := []string{}
 			for _, path := range kernel.RegisteredPanelPaths(*s, gate) {

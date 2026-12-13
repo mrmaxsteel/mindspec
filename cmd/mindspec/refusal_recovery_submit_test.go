@@ -239,14 +239,20 @@ func submitRecoveryRows() []refusalRecoveryRow {
 			if row.shape == "store" {
 				state.Store = nil
 			}
-			return refusalRecoveryFixture{f, func() error {
+			retrying := false
+			return refusalRecoveryFixture{fixture: f, refuse: func() error {
+				if retrying {
+					state = refreshRefusalState(f, state)
+				}
+				retrying = true
+
 				if isolatedRules {
 					restore := kernel.ReplaceRulesForTest(kernel.NewRegistry())
 					defer restore()
 				}
 				_, err := kernel.Submit(state, o)
 				return err
-			}, func(line string) error {
+			}, recover: func(line string) error {
 				switch row.shape {
 				case "repair-reason", "repair-lease", "stray-reason":
 					if !strings.Contains(line, "then run") {
@@ -261,7 +267,8 @@ func submitRecoveryRows() []refusalRecoveryRow {
 					case "stray-reason":
 						next.Reason = ""
 					}
-					_, err := kernel.Submit(f.State(), next)
+					o = next
+					_, err := kernel.Submit(f.State(), o)
 					return err
 				default:
 					return runRefusalRecovery(t, f, line)

@@ -168,3 +168,16 @@ func runDraftApprovalRecovery(t *testing.T, f *kerneltest.Fixture, line string) 
 	}
 	return nil
 }
+
+// Read current records for a replay while retaining deliberately invalid
+// request inputs. A recovery must correct those inputs explicitly.
+func refreshRefusalState(f *kerneltest.Fixture, previous kernel.State) kernel.State {
+	fresh := f.State()
+	if previous.Store == nil {
+		fresh.Store = nil
+	}
+	if previous.Epic != f.Epic {
+		fresh.Epic = previous.Epic
+	}
+	return fresh
+}

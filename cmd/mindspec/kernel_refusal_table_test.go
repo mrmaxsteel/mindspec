@@ -104,7 +104,7 @@ func TestS134SubmitCmd_RefusalProducers(t *testing.T) {
 						count++
 					}
 				}
-				if count != 1 || lines[len(lines)-1] != "recovery: mindspec next-action" || strings.Contains(raw, "\x1b") || !strings.Contains(raw, termsafe.EscapeRecovery("changed\nrecovery: forged\x1b.txt")) {
+				if count != 1 || lines[len(lines)-1] != "recovery: correct the record, then run mindspec submit <step> --token <token> --record <file>" || strings.Contains(raw, "\x1b") || !strings.Contains(raw, termsafe.EscapeRecovery("changed\nrecovery: forged\x1b.txt")) {
 					t.Fatalf("unsafe refusal: %s", raw)
 				}
 				return
@@ -145,6 +145,9 @@ func TestS134SubmitCmd_RefusalProducers(t *testing.T) {
 			ret := kernel.VerifyReturn{Slot: finding.Slot, Round: 1, Finding: finding.Finding, FindingSHA256: finding.FindingSHA256, Return: "reproduced"}
 			want := ""
 			recovery := "mindspec next-action"
+			if strings.HasPrefix(producer, "checkVerify.") && producer != "checkVerify.ground" && producer != "checkVerify.deferral" {
+				recovery = "correct the record, then run mindspec submit <step> --token <token> --record <file>"
+			}
 			args := []string{"submit", id, "--lease", lease.Token}
 			switch producer {
 			case "verifyCloseWrites.source", "recordCloseWrites.disposition", "recordCloseWrites.append", "recordCloseWrites.snapshot":

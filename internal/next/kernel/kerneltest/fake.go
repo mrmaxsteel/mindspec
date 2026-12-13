@@ -81,10 +81,13 @@ func (f *FakeBD) Run(args ...string) ([]byte, error) {
 		return []byte(m), nil
 	}
 	switch args[0] {
-	case "list":
+	case "list", "ready":
 		records := []kernel.Record{}
 	recordsLoop:
 		for _, r := range f.Records {
+			if args[0] == "ready" && (r.Status != "open" || r.Type != "task" || len(f.blockedBy(r)) != 0) {
+				continue
+			}
 			for i, arg := range args {
 				if arg == "--label" && i+1 < len(args) && !slices.Contains(r.Labels, args[i+1]) {
 					continue recordsLoop

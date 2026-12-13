@@ -51,15 +51,17 @@ func ReplaceCloseWriteHookForTest(kind string, hook CloseWriteHook) func() {
 	}
 }
 
+const correctedRecordRecovery = "correct the record, then run mindspec submit <step> --token <token> --record <file>"
+
 func strictRecord[T any](data []byte) (T, error) {
 	var value T
 	decoder := json.NewDecoder(bytes.NewReader(data))
 	decoder.DisallowUnknownFields()
 	if err := decoder.Decode(&value); err != nil {
-		return value, pathFailure(err, "invalid record: ", "mindspec next-action")
+		return value, pathFailure(err, "invalid record: ", correctedRecordRecovery)
 	}
 	if err := decoder.Decode(new(any)); err != io.EOF {
-		return value, actorFailure("invalid record: expected one JSON value")
+		return value, actorFailure("invalid record: expected one JSON value", correctedRecordRecovery)
 	}
 	return value, nil
 }
@@ -134,7 +136,7 @@ func readRecordBytes(step string, reader io.Reader) (string, error) {
 		return "", recordSizeFailure(step, int64(len(data)))
 	}
 	if !utf8.Valid(data) {
-		return "", actorFailure("record must be valid UTF-8")
+		return "", actorFailure("record must be valid UTF-8", correctedRecordRecovery)
 	}
 	return string(data), nil
 }
@@ -195,7 +197,7 @@ func checkLens(s State, r Record, _ Receipt) (err error) {
 		return err
 	}
 	if lens.Step != r.Key() || lens.Lenses == nil {
-		return actorFailure("lens record needs its step and lenses")
+		return actorFailure("lens record needs its step and lenses", correctedRecordRecovery)
 	}
 	// Name every bad entry in one refusal, in record order, then the missing slots in roster order.
 	var bad []string
@@ -245,7 +247,7 @@ func checkVerify(s State, r Record, _ Receipt) error {
 		return err
 	}
 	if v.Step != r.Key() || v.Subject != subject.Commit || len(v.Returns) == 0 {
-		return actorFailure("verify record needs its step, subject and returns")
+		return actorFailure("verify record needs its step, subject and returns", correctedRecordRecovery)
 	}
 	if _, err := activeActorRound(s, r); err != nil {
 		return err
@@ -267,12 +269,12 @@ func checkVerify(s State, r Record, _ Receipt) error {
 	seen := map[string]bool{}
 	for _, ret := range v.Returns {
 		if ret.Slot == "" || ret.Round < 1 || ret.Finding == "" || ret.FindingSHA256 == "" {
-			return actorFailure("verify return needs a finding identity")
+			return actorFailure("verify return needs a finding identity", correctedRecordRecovery)
 		}
 		key := identity(ret.Slot, ret.Round, ret.Finding, ret.FindingSHA256)
 		finding, ok := expected[key]
 		if !ok || seen[key] {
-			return actorFailure("verify record has an unknown or repeated finding: " + key)
+			return actorFailure("verify record has an unknown or repeated finding: "+key, correctedRecordRecovery)
 		}
 		seen[key] = true
 		switch ret.Return {
@@ -282,17 +284,17 @@ func checkVerify(s State, r Record, _ Receipt) error {
 				return termsafe.NewFailure("refuted finding needs a valid ground: disproven, not-load-bearing or out_of_acceptance_scope", verifyGroundRecovery)
 			}
 			if ret.Ground == "out_of_acceptance_scope" && !verifyAcceptanceExists(s, ret.AC) {
-				return actorFailure("out_of_acceptance_scope needs ac that names an acceptance criterion in the owning spec")
+				return actorFailure("out_of_acceptance_scope needs ac that names an acceptance criterion in the owning spec", correctedRecordRecovery)
 			}
 			if strings.TrimSpace(ret.Reason) == "" || !recordEvidenceResolves(s.Root, ret.Evidence) {
-				return actorFailure("refuted finding needs reason and resolving evidence")
+				return actorFailure("refuted finding needs reason and resolving evidence", correctedRecordRecovery)
 			}
 		case "deferred":
 			if ret.Finding == "veto" {
-				return actorFailure("a veto cannot be deferred")
+				return actorFailure("a veto cannot be deferred", correctedRecordRecovery)
 			}
 			if strings.TrimSpace(ret.Reason) == "" || ret.Target == "" {
-				return actorFailure("deferred finding needs reason and target")
+				return actorFailure("deferred finding needs reason and target", correctedRecordRecovery)
 			}
 			t, _, _ := r.Tuple()
 			if err := bead.CheckDeferral(ret.Target, s.Epic, t.WorkItem, []string{finding.Text}, panel.RedactFindingPaths); err != nil {
@@ -303,12 +305,12 @@ func checkVerify(s State, r Record, _ Receipt) error {
 				return pathFailure(err, "", "mindspec next-action")
 			}
 		default:
-			return actorFailure("verify return must be reproduced, refuted or deferred")
+			return actorFailure("verify return must be reproduced, refuted or deferred", correctedRecordRecovery)
 		}
 	}
 	for key := range expected {
 		if !seen[key] {
-			return actorFailure("verify record is missing finding: " + key)
+			return actorFailure("verify record is missing finding: "+key, correctedRecordRecovery)
 		}
 	}
 	return nil

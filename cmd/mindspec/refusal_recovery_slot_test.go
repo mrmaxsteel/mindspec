@@ -64,7 +64,13 @@ func slotRecordRecoveryRows() []refusalRecoveryRow {
 				f.Must(f.Store.WriteMetadata(o.Step, kernel.Metadata(kernel.KeyRecord, "{}")))
 			}
 			state := f.State()
-			return refusalRecoveryFixture{f, func() error {
+			retrying := false
+			return refusalRecoveryFixture{fixture: f, refuse: func() error {
+				if retrying {
+					state = refreshRefusalState(f, state)
+				}
+				retrying = true
+
 				switch row.shape {
 				case "not-slot":
 					_, err := kernel.SlotVerdictPath(state, f.Items[0]+".impl.a1")
@@ -79,7 +85,7 @@ func slotRecordRecoveryRows() []refusalRecoveryRow {
 					_, err := kernel.Submit(state, o)
 					return err
 				}
-			}, func(line string) error {
+			}, recover: func(line string) error {
 				if strings.Contains(line, ", then write the verdict") {
 					line, _, _ = strings.Cut(line, ", then ")
 				}
@@ -89,6 +95,7 @@ func slotRecordRecoveryRows() []refusalRecoveryRow {
 				if row.shape == "size" || row.shape == "utf8" || row.shape == "directory" || row.shape == "outside" {
 					// Follow the prompt with a corrected verdict and its real submit.
 					f.Must(os.WriteFile(args[4], originalVerdict, 0600))
+					o.Artifact = args[4]
 					return executeRecovery(t, submitCmd, o.Step, "--token", o.Token, "--artifact", args[4])
 				}
 				return nil
@@ -139,7 +146,13 @@ func lineageRecoveryRows() []refusalRecoveryRow {
 				f.Fake.Records[r.ID] = r
 			}
 			state := f.State()
-			return refusalRecoveryFixture{f, func() error {
+			retrying := false
+			return refusalRecoveryFixture{fixture: f, refuse: func() error {
+				if retrying {
+					state = refreshRefusalState(f, state)
+				}
+				retrying = true
+
 				if row.fn == "SlotLineageRoot" {
 					_, err := kernel.SlotLineageRoot(state, step)
 					return err
@@ -149,7 +162,7 @@ func lineageRecoveryRows() []refusalRecoveryRow {
 				}
 				_, err := kernel.SlotLineageHead(state, step)
 				return err
-			}, func(line string) error { return runRefusalRecovery(t, f, line) }}
+			}, recover: func(line string) error { return runRefusalRecovery(t, f, line) }}
 		}})
 	}
 	return rows

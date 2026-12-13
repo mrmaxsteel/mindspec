@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
+	"strings"
 	"testing"
 
 	"github.com/mrmaxsteel/mindspec/internal/next/kernel"
@@ -72,12 +73,28 @@ func judgementRecoveryRows() []refusalRecoveryRow {
 			o := kernel.SubmitOptions{Step: args[0], Token: args[2], Record: refusalExternalRecord(t, f, refusalJSON(t, judgement))}
 			// Keep the malformed gate shape intact until the actor validates it.
 			state := f.State()
-			return refusalRecoveryFixture{f, func() error {
+			retrying := false
+			return refusalRecoveryFixture{fixture: f, refuse: func() error {
+				if retrying {
+					state = refreshRefusalState(f, state)
+				}
+				retrying = true
+
 				restore := kernel.ReplaceRulesForTest(kernel.NewRegistry())
 				defer restore()
 				_, err := kernel.Submit(state, o)
 				return err
-			}, func(line string) error { return runRefusalRecovery(t, f, line) }}
+			}, recover: func(line string) error {
+				const correction = "correct the record, then run "
+				if strings.HasPrefix(line, correction) {
+					line = strings.TrimPrefix(line, correction)
+					line = strings.ReplaceAll(line, "<step>", shellQuoteTarget(o.Step))
+					line = strings.ReplaceAll(line, "<token>", shellQuoteTarget(o.Token))
+					line = strings.ReplaceAll(line, "<file>", shellQuoteTarget(args[4]))
+					o.Record = args[4]
+				}
+				return runRefusalRecovery(t, f, line)
+			}}
 		}})
 	}
 	return rows

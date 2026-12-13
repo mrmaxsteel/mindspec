@@ -29,7 +29,7 @@ func suppliedPathRecoveryRows() []refusalRecoveryRow {
 				name = dir + "/alias/../tmp"
 			}
 			t.Setenv("TMPDIR", name)
-			return refusalRecoveryFixture{f, func() error { _, err := kernel.KernelTempDir(f.Root); return err }, func(line string) error {
+			return refusalRecoveryFixture{fixture: f, refuse: func() error { _, err := kernel.KernelTempDir(f.Root); return err }, recover: func(line string) error {
 				if !strings.HasPrefix(line, "set TMPDIR to a private directory outside every worktree") {
 					t.Fatalf("unexpected recovery: %s", line)
 				}
@@ -54,7 +54,7 @@ func storeRecoveryRows() []refusalRecoveryRow {
 		{"internal/next/kernel/store.go:all:1", "select a spec before reading the store", func(t *testing.T) refusalRecoveryFixture {
 			f, _ := refusalCommandFixture(t)
 			store := kernel.NewStore(f.Root, "", f.Fake.Run)
-			return refusalRecoveryFixture{f, func() error { _, err := store.All(); return err }, func(line string) error {
+			return refusalRecoveryFixture{fixture: f, refuse: func() error { _, err := store.All(); return err }, recover: func(line string) error {
 				if line != "rerun with --spec <id>" {
 					t.Fatal(line)
 				}
@@ -66,7 +66,7 @@ func storeRecoveryRows() []refusalRecoveryRow {
 		{"internal/next/kernel/store.go:RequireStepType:1", "custom issue type step is missing", func(t *testing.T) refusalRecoveryFixture {
 			f, _ := refusalCommandFixture(t)
 			rebindWrite(t, f.Root, ".beads/config.yaml", "types.custom: gate\n")
-			return refusalRecoveryFixture{f, func() error { return kernel.RequireStepType(f.Root) }, func(line string) error {
+			return refusalRecoveryFixture{fixture: f, refuse: func() error { return kernel.RequireStepType(f.Root) }, recover: func(line string) error {
 				err := runRefusalRecovery(t, f, line)
 				if check := kernel.RequireStepType(f.Root); check != nil {
 					t.Fatalf("setup did not register the step type: %v (%v)", check, err)
@@ -80,13 +80,19 @@ func storeRecoveryRows() []refusalRecoveryRow {
 func metadataRecoveryRow() refusalRecoveryRow {
 	return refusalRecoveryRow{"internal/next/kernel/metadata.go:metadataSizeFailure:1", "metadata-too-large:", func(t *testing.T) refusalRecoveryFixture {
 		f, args := sharedRefusalBase(t, "lens", func(t *testing.T) (*kerneltest.Fixture, []string) { return s135SubmitCase(t, "lens") })
-		return refusalRecoveryFixture{f, func() error {
-			return f.Store.WriteMetadata(args[0], kernel.Metadata(kernel.KeyRecord, strings.Repeat("x", kernel.MetadataLimit)))
-		}, func(line string) error {
+		record := strings.Repeat("x", kernel.MetadataLimit)
+		return refusalRecoveryFixture{fixture: f, refuse: func() error {
+			return f.Store.WriteMetadata(args[0], kernel.Metadata(kernel.KeyRecord, record))
+		}, recover: func(line string) error {
 			if line != "submit a shorter record" {
 				t.Fatal(line)
 			}
-			_, err := kernel.Submit(f.State(), kernel.SubmitOptions{Step: args[0], Token: args[2], Record: args[4]})
+			data, err := os.ReadFile(args[4])
+			if err != nil {
+				return err
+			}
+			record = string(data)
+			_, err = kernel.Submit(f.State(), kernel.SubmitOptions{Step: args[0], Token: args[2], Record: args[4]})
 			if err != nil {
 				t.Fatalf("shorter record submission failed: %v", err)
 			}

@@ -141,14 +141,36 @@ func recordSubmitRecoveryRows() []refusalRecoveryRow {
 				delete(r.Metadata, kernel.KeyRecord)
 			}
 			state := f.State()
-			return refusalRecoveryFixture{f, func() error {
+			retrying := false
+			return refusalRecoveryFixture{fixture: f, refuse: func() error {
+				if retrying {
+					state = refreshRefusalState(f, state)
+				}
+				retrying = true
+
 				if strings.HasPrefix(row.shape, "record-") {
 					_, err := kernel.ReceiptBytes(r, kernel.Receipt{})
 					return err
 				}
 				_, err := kernel.Submit(state, o)
 				return err
-			}, func(line string) error {
+			}, recover: func(line string) error {
+				const correction = "correct the record, then run "
+				if strings.HasPrefix(line, correction) {
+					// Bind the corrected record named by the recovery to valid
+					// fixture input. Keep all store and Git changes from the refusal.
+					corrected := args[4]
+					if row.shape == "verify-veto" {
+						v.Returns[0].Return = "reproduced"
+						corrected = refusalExternalRecord(t, f, refusalJSON(t, v))
+					}
+					line = strings.TrimPrefix(line, correction)
+					line = strings.ReplaceAll(line, "<step>", shellQuoteTarget(o.Step))
+					line = strings.ReplaceAll(line, "<token>", shellQuoteTarget(o.Token))
+					line = strings.ReplaceAll(line, "<file>", shellQuoteTarget(corrected))
+					o.Record = corrected
+					return runRefusalRecovery(t, f, line)
+				}
 				switch row.shape {
 				case "identity":
 					if line != "rerun the submit with a record file that is not being changed" {

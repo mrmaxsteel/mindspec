@@ -594,6 +594,8 @@ func checkJudgement(s State, r Record, _ Receipt) error {
 	return validateJudgement(s, r, true)
 }
 
+const judgementRecordRecovery = "correct the record, then run mindspec submit <step> --token <token> --record <file>"
+
 func validateJudgement(s State, r Record, current bool) error {
 	t, _, _ := r.Tuple()
 	gate := activeGate(s, t.Gate)
@@ -643,7 +645,7 @@ func validateJudgement(s State, r Record, current bool) error {
 		expectedNew = newest
 	}
 	if j.OldSubject != accepted || (current && sub.Commit != newest) || j.NewSubject != sub.Commit || j.OldSubject == j.NewSubject {
-		return actorFailure(fmt.Sprintf("judgement subject is stale; expected old subject %s and new subject %s; slot ceiling %d", accepted, expectedNew, ceiling))
+		return actorFailure(fmt.Sprintf("judgement subject is stale; expected old subject %s and new subject %s; slot ceiling %d", accepted, expectedNew, ceiling), judgementRecordRecovery)
 	}
 	if !registered {
 		return actorFailure("judgement needs a registered panel directory")
@@ -651,18 +653,18 @@ func validateJudgement(s State, r Record, current bool) error {
 	switch j.Value {
 	case "carry-over":
 		if strings.TrimSpace(j.Reason) == "" || j.SlotCount != 0 || len(j.Paths) != 0 {
-			return actorFailure("carry-over needs a reason and no round scope")
+			return actorFailure("carry-over needs a reason and no round scope", judgementRecordRecovery)
 		}
 	case "re-panel":
 		if j.SlotCount < 2 || j.SlotCount > ceiling {
-			return actorFailure(fmt.Sprintf("re-panel slot_count %d is outside 2..%d; set slot_count to 2 to %d slots", j.SlotCount, ceiling, ceiling))
+			return actorFailure(fmt.Sprintf("re-panel slot_count %d is outside 2..%d; set slot_count to 2 to %d slots", j.SlotCount, ceiling, ceiling), judgementRecordRecovery)
 		}
 		if len(j.Paths) == 0 {
-			return actorFailure("re-panel needs paths; name every changed path")
+			return actorFailure("re-panel needs paths; name every changed path", judgementRecordRecovery)
 		}
 		for _, name := range j.Paths {
 			if strings.TrimSpace(name) == "" || path.IsAbs(name) || path.Clean(name) != name || name == ".." || strings.HasPrefix(name, "../") {
-				return actorFailure(fmt.Sprintf("re-panel paths must be repository-relative files; expected old subject %s and new subject %s; slot ceiling %d", accepted, expectedNew, ceiling))
+				return actorFailure(fmt.Sprintf("re-panel paths must be repository-relative files; expected old subject %s and new subject %s; slot ceiling %d", accepted, expectedNew, ceiling), judgementRecordRecovery)
 			}
 		}
 		changed, err := subjectPaths(s, gate, j.OldSubject, j.NewSubject)
@@ -680,10 +682,10 @@ func validateJudgement(s State, r Record, current bool) error {
 			}
 		}
 		if len(missing) != 0 {
-			return actorFailure("re-panel paths miss changed paths: " + strings.Join(missing, ", "))
+			return actorFailure("re-panel paths miss changed paths: "+strings.Join(missing, ", "), judgementRecordRecovery)
 		}
 	default:
-		return actorFailure("judgement must be carry-over or re-panel")
+		return actorFailure("judgement must be carry-over or re-panel", judgementRecordRecovery)
 	}
 	return nil
 }

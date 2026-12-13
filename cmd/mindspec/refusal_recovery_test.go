@@ -1,18 +1,22 @@
 package main
 
 import (
+	"errors"
 	"fmt"
 	"go/ast"
 	"go/parser"
 	"go/token"
 	"os"
 	"path/filepath"
+	"reflect"
 	"sort"
 	"strings"
 	"testing"
 
+	"github.com/mrmaxsteel/mindspec/internal/guard"
 	"github.com/mrmaxsteel/mindspec/internal/next/kernel"
 	"github.com/mrmaxsteel/mindspec/internal/next/kernel/kerneltest"
+	"github.com/mrmaxsteel/mindspec/internal/termsafe"
 	"github.com/mrmaxsteel/mindspec/internal/testroot"
 )
 
@@ -27,6 +31,9 @@ type refusalRecoveryFixture struct {
 	fixture *kerneltest.Fixture
 	refuse  func() error
 	recover func(string) error
+	// A permanent guard or a completed one-shot action may refuse another call.
+	// Its row must explain why that second request is invalid.
+	repeatReason string
 }
 
 var refusalRecoveryRows = func() []refusalRecoveryRow {
@@ -54,6 +61,9 @@ func lensRepairRecoveryRows() []refusalRecoveryRow {
 			round, _, err := kernel.Decode[kernel.GateRound](f.State().Records[gate].Metadata, kernel.KeyRound)
 			f.Must(err)
 			step, reason := round.Lens, "Correct the focus"
+			priorGate := f.State().Records[gate]
+			validRecord, _, err := kernel.Decode[string](f.State().Records[round.Lens].Metadata, kernel.KeyRecord)
+			f.Must(err)
 			switch shape {
 			case "reason":
 				reason = ""
@@ -63,6 +73,9 @@ func lensRepairRecoveryRows() []refusalRecoveryRow {
 				r := f.Fake.Records[f.ID(step)]
 				if shape == "open" {
 					r.Status = "open"
+					for _, key := range []string{kernel.KeyRecord, kernel.KeyClose, kernel.KeyClosing, kernel.KeyPending} {
+						delete(r.Metadata, key)
+					}
 				} else {
 					delete(r.Metadata, kernel.KeyRecord)
 				}
@@ -77,11 +90,74 @@ func lensRepairRecoveryRows() []refusalRecoveryRow {
 			if shape == "store" {
 				state.Store = nil
 			}
-			return refusalRecoveryFixture{f, func() error { return kernel.RepairLens(state, step, reason) }, func(line string) error {
-				line = strings.ReplaceAll(line, "<step>", shellQuoteTarget(round.Lens))
-				line = strings.ReplaceAll(line, "<text>", shellQuoteTarget("Correct the focus"))
-				return runRefusalRecovery(t, f, line)
-			}}
+			retrying := false
+			return refusalRecoveryFixture{fixture: f,
+				// Publication is permanent. No command can make a used lens unused.
+				repeatReason: map[string]string{"used": "A registered round has used this lens. The original repair must always refuse."}[shape],
+				refuse: func() error {
+					if retrying {
+						state = refreshRefusalState(f, state)
+					}
+					retrying = true
+					return kernel.RepairLens(state, step, reason)
+				}, recover: func(line string) error {
+					line = strings.ReplaceAll(line, "<step>", shellQuoteTarget(round.Lens))
+					line = strings.ReplaceAll(line, "<text>", shellQuoteTarget("Correct the focus"))
+					if shape == "used" && line != "run mindspec next-action --spec "+shellQuoteTarget(f.SpecID)+" --apply" {
+						return fmt.Errorf("wrong used-lens recovery command: %s", line)
+					}
+					if shape == "gate" && strings.HasPrefix(line, "restore the parent gate from a valid backup, then run ") {
+						f.Fake.Records[priorGate.ID] = priorGate
+						line = strings.TrimPrefix(line, "restore the parent gate from a valid backup, then run ")
+					}
+					if shape == "kind" {
+						line = strings.TrimPrefix(line, "select a lens step, then run ")
+					}
+					if shape == "open" && strings.HasPrefix(strings.TrimPrefix(line, "run "), "mindspec lease ") {
+						words := recoveryWords(t, strings.TrimPrefix(line, "run "))
+						out, err := invokeRefusalCommand(t, leaseCmd, words[2:]...)
+						if err != nil {
+							return err
+						}
+						tokens := strings.Fields(out)
+						if len(tokens) != 4 {
+							return fmt.Errorf("lease did not issue both tokens")
+						}
+						path, err := f.RecordFile([]byte(validRecord))
+						if err != nil {
+							return err
+						}
+						_, err = kernel.Submit(f.State(), kernel.SubmitOptions{Step: round.Lens, Token: tokens[3], Record: path})
+						return err
+					}
+					if err := runRefusalRecovery(t, f, line); err != nil {
+						return err
+					}
+					if shape == "used" {
+						lens := f.State().Records[round.Lens]
+						if lens.Status != "closed" || lens.Metadata[kernel.KeyRecord] != validRecord {
+							return fmt.Errorf("the working recovery changed the used lens")
+						}
+					}
+					if shape == "store" && strings.HasPrefix(strings.TrimPrefix(line, "run "), "mindspec next-action") {
+						state = f.State()
+					}
+					if shape == "record" && strings.HasPrefix(strings.TrimPrefix(line, "run "), "mindspec next-action") {
+						nextRound, _, err := kernel.Decode[kernel.GateRound](f.State().Records[gate].Metadata, kernel.KeyRound)
+						if err != nil {
+							return err
+						}
+						step = nextRound.Lens
+					}
+					// The repair command corrects the request's reason. Re-read the
+					// store, then replay that same corrected operation below.
+					if (shape == "reason" || shape == "kind" || shape == "gate") && strings.HasPrefix(strings.TrimPrefix(line, "run "), "mindspec repair lens ") {
+						words := recoveryWords(t, strings.TrimPrefix(line, "run "))
+						step, reason = words[3], words[5]
+						state = f.State()
+					}
+					return nil
+				}}
 		}})
 	}
 	return rows
@@ -117,18 +193,140 @@ func TestS135RefusalRecovery(t *testing.T) {
 			}
 			// Snapshot itself resets the store's read index. It does not change the
 			// records, refs or working tree seen by the recovery command.
-			if err := checkRefusalRecovery(c, recovery[0]); err != nil {
+			if err := checkRefusalRecovery(c, recovery[0], err); err != nil {
 				t.Fatal(err)
 			}
 		})
 	}
 }
 
-func checkRefusalRecovery(c refusalRecoveryFixture, line string) error {
+func refusalIdentity(err error) (reflect.Type, string) {
+	for current := err; current != nil; current = errors.Unwrap(current) {
+		switch failure := current.(type) {
+		case *termsafe.Failure:
+			return reflect.TypeOf(failure), failure.Message()
+		case *guard.Failure:
+			return reflect.TypeOf(failure), strings.SplitN(failure.Error(), "\nrecovery:", 2)[0]
+		}
+	}
+	if err == nil {
+		return nil, ""
+	}
+	return reflect.TypeOf(err), strings.SplitN(err.Error(), "\nrecovery:", 2)[0]
+}
+
+func TestS135RefusalRecoveryIdentity(t *testing.T) {
+	original := termsafe.NewFailure("blocked", "do the work")
+	for _, row := range []struct {
+		name       string
+		after      error
+		wantRepeat bool
+	}{
+		{"same", termsafe.NewFailure("blocked", "a different recovery"), true},
+		{"wrapped", fmt.Errorf("context: %w", original), true},
+		{"different-message", termsafe.NewFailure("another refusal", "do the work"), false},
+		{"different-class", guard.NewFailure("blocked", "do the work"), false},
+		{"success", nil, false},
+	} {
+		t.Run(row.name, func(t *testing.T) {
+			replayed := false
+			c := refusalRecoveryFixture{refuse: func() error { replayed = true; return row.after }, recover: func(string) error { return nil }}
+			err := checkRefusalRecovery(c, "do the work", original)
+			if !replayed || (err != nil) != row.wantRepeat {
+				t.Fatalf("replayed=%t err=%v", replayed, err)
+			}
+		})
+	}
+}
+
+func checkRefusalRecovery(c refusalRecoveryFixture, line string, refused error) error {
+	if refused == nil {
+		return fmt.Errorf("the original operation did not refuse")
+	}
+	beforeClass, beforeMessage := refusalIdentity(refused)
 	if err := c.recover(line); err != nil {
 		return fmt.Errorf("recovery must succeed: %w", err)
 	}
+	afterClass, afterMessage := refusalIdentity(c.refuse())
+	if beforeClass == afterClass && beforeMessage == afterMessage && c.repeatReason == "" {
+		return fmt.Errorf("refusal repeated after recovery: %s", beforeMessage)
+	}
 	return nil
+}
+
+func TestS135RefusalRecoveryRejectsInspection(t *testing.T) {
+	refusalRecoveryParent = t
+	refusalRecoveryBases = map[string]refusalRecoveryBase{}
+	t.Cleanup(func() { refusalRecoveryParent = nil; refusalRecoveryBases = nil })
+	t.Setenv("GIT_CONFIG_GLOBAL", "/dev/null")
+	t.Setenv("GIT_CONFIG_SYSTEM", "/dev/null")
+	t.Setenv("GIT_TERMINAL_PROMPT", "0")
+	t.Setenv("GIT_ASKPASS", "/usr/bin/false")
+	for _, site := range []string{"internal/next/kernel/repair.go:RepairLens:1", "internal/next/kernel/lens.go:CheckRoundLens:1", "internal/next/kernel/record_submit.go:strictRecord:1", "internal/next/kernel/judge.go:validateJudgement:5"} {
+		t.Run(site, func(t *testing.T) {
+			var found bool
+			for _, row := range refusalRecoveryRows {
+				if row.site != site {
+					continue
+				}
+				found = true
+				c := row.setup(t)
+				refused := c.refuse()
+				if refused == nil || !strings.Contains(refused.Error(), row.message) {
+					t.Fatalf("missing refusal: %v", refused)
+				}
+				err := checkRefusalRecovery(c, "mindspec spec list", refused)
+				if err == nil || !strings.Contains(err.Error(), "refusal repeated after recovery") {
+					t.Fatalf("inspection must fail on the repeated refusal, got %v", err)
+				}
+			}
+			if !found {
+				t.Fatal("negative control row missing")
+			}
+		})
+	}
+}
+
+func TestS135RefusalRecoveryExceptionsRejectInspection(t *testing.T) {
+	refusalRecoveryParent = t
+	refusalRecoveryBases = map[string]refusalRecoveryBase{}
+	t.Cleanup(func() { refusalRecoveryParent = nil; refusalRecoveryBases = nil })
+	t.Setenv("GIT_CONFIG_GLOBAL", "/dev/null")
+	t.Setenv("GIT_CONFIG_SYSTEM", "/dev/null")
+	t.Setenv("GIT_TERMINAL_PROMPT", "0")
+	t.Setenv("GIT_ASKPASS", "/usr/bin/false")
+	for _, site := range []string{
+		"internal/next/kernel/repair.go:RepairLens:7",
+		"internal/next/kernel/lease.go:refuseHalt:1",
+		"cmd/mindspec/panel_kernel.go:panelKernelGuard:1",
+		"internal/next/kernel/contract.go:ErrPreKernel:1",
+		"cmd/mindspec/next_kernel.go:liveLeaseRefusal:1",
+	} {
+		t.Run(site, func(t *testing.T) {
+			for _, row := range refusalRecoveryRows {
+				if row.site != site {
+					continue
+				}
+				c := row.setup(t)
+				refused := c.refuse()
+				if c.repeatReason == "" || refused == nil || !strings.Contains(refused.Error(), row.message) {
+					t.Fatalf("missing exception fixture: %v", refused)
+				}
+				before := kerneltest.Snapshot(t, c.fixture)
+				if err := runRefusalRecovery(t, c.fixture, "mindspec spec list"); err != nil {
+					t.Fatalf("inspection did not exit zero: %v", err)
+				}
+				if before != kerneltest.Snapshot(t, c.fixture) {
+					t.Fatal("inspection changed the fixture")
+				}
+				if err := checkRefusalRecovery(c, "mindspec spec list", refused); err == nil {
+					t.Fatal("exception accepted an inspection-only recovery")
+				}
+				return
+			}
+			t.Fatal("exception row missing")
+		})
+	}
 }
 
 // refusalSites counts syntax nodes in the complete governed source set.
@@ -245,14 +443,15 @@ func TestS135RefusalRecoveryRejectsWrongCommand(t *testing.T) {
 	for _, wrong := range []string{"mindspec spec list", "mindspec lease 'no-such-step'", "bd show '%s'; mindspec spec list", "bd show '%s'; mindspec lease 'no-such-step'", "bd update '%s' --set-metadata mindspec_fork_sha='<subject>'"} {
 		t.Run(wrong, func(t *testing.T) {
 			c := row.setup(t)
-			if err := c.refuse(); err == nil || !strings.Contains(err.Error(), row.message) {
-				t.Fatalf("missing fork refusal: %v", err)
+			refused := c.refuse()
+			if refused == nil || !strings.Contains(refused.Error(), row.message) {
+				t.Fatalf("missing fork refusal: %v", refused)
 			}
 			command := strings.ReplaceAll(wrong, "%s", c.fixture.Epic)
 			round, _, err := kernel.Decode[kernel.GateRound](c.fixture.State().Records[c.fixture.Epic+".final"].Metadata, kernel.KeyRound)
 			c.fixture.Must(err)
 			command = strings.ReplaceAll(command, "<subject>", round.Subject)
-			if err := checkRefusalRecovery(c, command); err == nil {
+			if err := checkRefusalRecovery(c, command, refused); err == nil {
 				t.Fatalf("wrong recovery passed the row: %s", command)
 			}
 		})
@@ -268,7 +467,7 @@ func TestS135RefusalRecoveryRejectsWrongCommand(t *testing.T) {
 			if !ok {
 				t.Fatal(err)
 			}
-			if err := checkRefusalRecovery(c, "bd show '"+c.fixture.Epic+"'"+separator+recovery); err != nil {
+			if err := checkRefusalRecovery(c, "bd show '"+c.fixture.Epic+"'"+separator+recovery, err); err != nil {
 				t.Fatalf("complete recovery failed: %v", err)
 			}
 		})

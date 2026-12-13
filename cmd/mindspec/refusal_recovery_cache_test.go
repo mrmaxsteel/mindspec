@@ -42,17 +42,26 @@ func leaseCacheRecoveryRow() refusalRecoveryRow {
 			}
 			return nil
 		})
-		return refusalRecoveryFixture{f, func() error {
+		retrying := false
+		return refusalRecoveryFixture{fixture: f, refuse: func() error {
+			if retrying {
+				state = refreshRefusalState(f, state)
+			}
+			retrying = true
+
 			// With a fixed clock, renewing this lease writes the same values. The
 			// cache warning is reachable without changing store records or git state.
 			result, err := kernel.Lease(state, kernel.LeaseOptions{Step: step, Renew: first.Token}, deps)
 			if err != nil {
 				return err
 			}
+			if len(result.Warnings) == 0 {
+				return nil
+			}
 			if len(result.Warnings) != 1 {
 				t.Fatalf("want cache warning: %+v", result)
 			}
 			return fmt.Errorf("%s", strings.Join(result.Warnings, "\n"))
-		}, func(line string) error { return successfulRefusalRecovery(t, f, line, repairPhaseCmd) }}
+		}, recover: func(line string) error { return successfulRefusalRecovery(t, f, line, repairPhaseCmd) }}
 	}}
 }

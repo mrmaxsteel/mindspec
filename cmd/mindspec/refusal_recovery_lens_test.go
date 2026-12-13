@@ -34,6 +34,8 @@ func lensRecoveryRows() []refusalRecoveryRow {
 			gate := args[0]
 			round, _, err := kernel.Decode[kernel.GateRound](f.State().Records[gate].Metadata, kernel.KeyRound)
 			f.Must(err)
+			validLensRecord, _, err := kernel.Decode[string](f.State().Records[round.Lens].Metadata, kernel.KeyRecord)
+			f.Must(err)
 			switch row.shape {
 			case "absent":
 				round.Lens = "absent"
@@ -42,6 +44,9 @@ func lensRecoveryRows() []refusalRecoveryRow {
 			case "open":
 				r := f.Fake.Records[f.ID(round.Lens)]
 				r.Status = "open"
+				for _, key := range []string{kernel.KeyRecord, kernel.KeyClose, kernel.KeyClosing, kernel.KeyPending} {
+					delete(r.Metadata, key)
+				}
 				f.Fake.Records[r.ID] = r
 			case "subject":
 				f.Must(f.Store.WriteMetadata(round.Lens, kernel.Metadata(kernel.KeySubject, kernel.Subject{Commit: "other"})))
@@ -49,7 +54,13 @@ func lensRecoveryRows() []refusalRecoveryRow {
 				f.Create(gate+".judge.a1", gate)
 			}
 			state := f.State()
-			return refusalRecoveryFixture{f, func() error {
+			retrying := false
+			return refusalRecoveryFixture{fixture: f, refuse: func() error {
+				if retrying {
+					state = refreshRefusalState(f, state)
+				}
+				retrying = true
+
 				switch row.fn {
 				case "RoundReviewerSlots":
 					cfg, err := config.Load(f.Root)
@@ -62,7 +73,26 @@ func lensRecoveryRows() []refusalRecoveryRow {
 				default:
 					return kernel.CheckRoundLens(state, round)
 				}
-			}, func(line string) error { return runRefusalRecovery(t, f, line) }}
+			}, recover: func(line string) error {
+				if err := runRefusalRecovery(t, f, line); err != nil {
+					return err
+				}
+				if row.shape == "open" && line == "mindspec next-action" {
+					// next-action selects the unfinished lens. Complete that
+					// work with the fixture's valid record, then replay the check.
+					lease, err := kernel.Lease(f.State(), kernel.LeaseOptions{Step: round.Lens, Take: true, Reason: "Complete the lens"}, kernel.LeaseDeps{})
+					if err != nil {
+						return err
+					}
+					path, err := f.RecordFile([]byte(validLensRecord))
+					if err != nil {
+						return err
+					}
+					_, err = kernel.Submit(f.State(), kernel.SubmitOptions{Step: round.Lens, Token: lease.SubmissionToken, Record: path})
+					return err
+				}
+				return nil
+			}}
 		}})
 	}
 	return rows

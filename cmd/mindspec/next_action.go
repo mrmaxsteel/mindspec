@@ -105,7 +105,7 @@ func kernelCommandStateAt(root, cwd, spec, target string) (kernel.State, error) 
 		if errors.As(err, &failure) {
 			return state, termsafe.PrefixFailure(err, "read kernel state: ")
 		}
-		return state, termsafe.NewWrappedFailure(err, "read kernel state: "+err.Error(), "mindspec state show")
+		return state, termsafe.NewWrappedFailure(err, "read kernel state: "+err.Error(), "restore the spec metadata from a valid backup, then run mindspec next-action --spec "+shellQuoteTarget(spec))
 	}
 	return state, nil
 }

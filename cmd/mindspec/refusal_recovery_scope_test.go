@@ -67,10 +67,11 @@ func scopeRecoveryRows() []refusalRecoveryRow {
 			case "witness":
 				rebindWrite(t, f.Root, ".mindspec/specs/"+f.SpecID+"/reviews/broken/panel.json", "{")
 			}
-			return refusalRecoveryFixture{f, func() error {
+			return refusalRecoveryFixture{fixture: f, refuse: func() error {
 				switch row.shape {
 				case "epic":
-					return kernel.NoEpicFailure(f.Store)
+					_, err := kernelCommandState(f.SpecID, "")
+					return err
 				case "witness":
 					_, err := kernel.EnrolmentWitness(f.Fake.Records[f.Epic], nil, f.SpecDir)
 					return err
@@ -78,7 +79,7 @@ func scopeRecoveryRows() []refusalRecoveryRow {
 					_, err := kernel.ResolveScope(store, f.Root, spec, target)
 					return err
 				}
-			}, func(line string) error {
+			}, recover: func(line string) error {
 				if row.shape == "epic" {
 					return runDraftApprovalRecovery(t, f, line)
 				}
@@ -88,6 +89,11 @@ func scopeRecoveryRows() []refusalRecoveryRow {
 						selected = "002-y"
 					}
 					// Bind the placeholders to an existing target and a unique spec.
+					spec = selected
+					if row.shape != "other" {
+						target = ""
+					}
+					store = kernel.NewStore(f.Root, "", f.Fake.Run)
 					if row.shape == "other" {
 						_, err := kernel.ResolveScope(kernel.NewStore(f.Root, "", f.Fake.Run), f.Root, selected, target)
 						return err

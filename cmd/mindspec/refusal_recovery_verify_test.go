@@ -82,13 +82,19 @@ func verifyRecoveryRows() []refusalRecoveryRow {
 			}
 			t.Cleanup(kernel.ReplaceRulesForTest(kernel.NewRegistry()))
 			state := f.State()
-			return refusalRecoveryFixture{f, func() error {
+			retrying := false
+			return refusalRecoveryFixture{fixture: f, refuse: func() error {
+				if retrying {
+					state = refreshRefusalState(f, state)
+				}
+				retrying = true
+
 				if result != nil {
 					return kernel.VerifyRetallyFits(state, gate, result)
 				}
 				_, err := kernel.Submit(state, o)
 				return err
-			}, func(line string) error {
+			}, recover: func(line string) error {
 				kernel.ReplaceRulesForTest(kernel.DefaultRegistry)
 				if row.shape == "at" {
 					kerneltest.SetClock(t, time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC))

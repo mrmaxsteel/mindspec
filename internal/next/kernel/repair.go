@@ -172,7 +172,7 @@ func RepairLens(s State, step, reason string) error {
 		return err
 	}
 	if tuple.Kind != "lens" {
-		return termsafe.NewFailure("repair lens requires a lens step", "run mindspec next-action --spec "+briefQuote(s.SpecID))
+		return termsafe.NewFailure("repair lens requires a lens step", "select a lens step, then run mindspec repair lens <step> --reason <text>")
 	}
 	if r.Status != "closed" {
 		return termsafe.NewFailure("lens repair requires a closed step", "run "+submissionLeaseCommand(s, r))
@@ -220,16 +220,19 @@ func RepairLens(s State, step, reason string) error {
 		return err
 	}
 	if gate == nil {
-		return actorFailure("gate is absent")
+		return termsafe.NewFailure("gate is absent", "restore the parent gate from a valid backup, then run mindspec repair lens <step> --reason <text>")
 	}
 	priorFence, err := json.Marshal(gate.Metadata["mindspec_lens_repair"])
 	if err != nil {
 		return err
 	}
 	fence := map[string]any{"step": r.Key(), "count": len(history) + 1, "repair": audit, "previous": recordDigest(priorFence)}
-	// Read every gate attempt, including closed predecessors. A pending round
-	// has a lens pointer before panel create, so only its registration makes
-	// that pointer used. Prior rounds have already been superseded.
+	// The lens identity fixes its round. Registrations keep the highest
+	// published round of each attempt, even after Prior or panel files move.
+	// A pending next-round lens is unused until that round is registered.
+	if tuple.Round < 1 || tuple.Gate == "" {
+		return fmt.Errorf("cannot read the lens round of %s", r.Key())
+	}
 	used := false
 	records, err := s.Store.All()
 	if err != nil {
@@ -237,7 +240,7 @@ func RepairLens(s State, step, reason string) error {
 	}
 	for _, g := range records {
 		t, err := kernelid.Parse(g.Key())
-		if err != nil || (t.Kind != "bead-gate" && t.Kind != "final-gate") {
+		if err != nil || (t.Kind != "bead-gate" && t.Kind != "final-gate") || t.Gate != tuple.Gate {
 			continue
 		}
 		round, hasRound, err := Decode[GateRound](g.Metadata, KeyRound)
@@ -248,16 +251,11 @@ func RepairLens(s State, step, reason string) error {
 		if err != nil {
 			return err
 		}
-		if registered && (!hasRound || round.Round < 1 || reg.Round < 1) {
+		if registered && (!hasRound || round.Round < 1 || reg.Round < 1 || reg.Round > round.Round) {
 			return fmt.Errorf("cannot read the registered round of gate %s", g.Key())
 		}
-		if registered && round.Round <= reg.Round && round.Lens == r.Key() {
+		if registered && reg.Round >= tuple.Round {
 			used = true
-		}
-		for prior := round.Prior; prior != nil; prior = prior.Prior {
-			if prior.Lens == r.Key() {
-				used = true
-			}
 		}
 	}
 	return phase.WithPhaseLock(s.Root, func() error {
