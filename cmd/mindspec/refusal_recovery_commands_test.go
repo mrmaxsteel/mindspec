@@ -1,0 +1,571 @@
+package main
+
+import (
+	"crypto/sha256"
+	"encoding/json"
+	"fmt"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/mrmaxsteel/mindspec/internal/next/kernel"
+	"github.com/mrmaxsteel/mindspec/internal/next/kernel/kerneltest"
+	"github.com/mrmaxsteel/mindspec/internal/phase"
+	"github.com/mrmaxsteel/mindspec/internal/testroot"
+	"github.com/spf13/cobra"
+)
+
+// Commands run against fixture stores. The few commands that call os.Exit run
+// in a child process with the serialized fake tracker on PATH.
+func invokeRefusalCommand(t *testing.T, cmd *cobra.Command, args ...string) (string, error) {
+	t.Helper()
+	original := cmd.RunE
+	parsed := false
+	cmd.RunE = func(c *cobra.Command, a []string) error {
+		parsed = true
+		if c.Args != nil {
+			if err := c.Args(c, a); err != nil {
+				return err
+			}
+		}
+		return original(c, a)
+	}
+	defer func() { cmd.RunE = original }()
+	out, err := kernelPanelRun(t, cmd, args...)
+	if !parsed && err != nil {
+		err = cmd.FlagErrorFunc()(cmd, err)
+	}
+	return out, err
+}
+
+func recoveryCommand(t *testing.T, cmd *cobra.Command, args ...string) error {
+	t.Helper()
+	out, err := invokeRefusalCommand(t, cmd, args...)
+	if err != nil {
+		return fmt.Errorf("%s%w", out, err)
+	}
+	return nil
+}
+
+func runRefusalRecovery(t *testing.T, f *kerneltest.Fixture, line string) error {
+	t.Helper()
+	line = strings.TrimPrefix(line, "run ")
+	words := recoveryWords(t, line)
+	commands := []struct {
+		prefix string
+		cmd    *cobra.Command
+	}{
+		{"mindspec repair lens", repairLensCmd},
+		{"mindspec repair spec-title", repairSpecTitleCmd},
+		{"mindspec repair phase", repairPhaseCmd},
+		{"mindspec repair requirements-digest", repairRequirementsCmd},
+		{"mindspec state show", stateShowCmd},
+		{"mindspec spec list", specListCmd},
+		{"mindspec panel create", panelCreateCmd},
+		{"mindspec panel launch", panelLaunchCmd},
+		{"mindspec brief", briefCmd},
+		{"mindspec lease", leaseCmd},
+		{"mindspec submit", submitCmd},
+		{"mindspec next-action", nextActionCmd},
+	}
+	for _, entry := range commands {
+		prefix := strings.Fields(entry.prefix)
+		if len(words) >= len(prefix) && strings.Join(words[:len(prefix)], " ") == entry.prefix {
+			return executeRecovery(t, entry.cmd, words[len(prefix):]...)
+		}
+	}
+	if len(words) >= 2 && words[0] == "bd" {
+		out, err := f.Fake.Run(words[1:]...)
+		if err != nil {
+			return fmt.Errorf("%s%w", out, err)
+		}
+		return nil
+	}
+	t.Fatalf("no recovery command runner for %q", line)
+	return nil
+}
+
+func refusalCommandFixture(t *testing.T) (*kerneltest.Fixture, string) {
+	t.Helper()
+	f, step := actorCmdFixture(t)
+	withTestChdir(t, f.Root)
+	s135Runner(t, f)
+	f.Must(phase.WithPhaseLock(f.Root, func() error { return nil }))
+	actorCmdGit(t, f, "symbolic-ref", "HEAD", "refs/heads/spec/"+f.SpecID)
+	// Phase consumers use the same fault hooks and rows as kernel commands.
+	t.Cleanup(phase.SetListJSONForTest(func(args ...string) ([]byte, error) { return f.Fake.Run(phaseListArgs(args)...) }))
+	t.Cleanup(phase.SetRunBDForTest(f.Fake.Run))
+	return f, step
+}
+
+func commandRecoveryRows() []refusalRecoveryRow {
+	rows := []refusalRecoveryRow{
+		{"cmd/mindspec/brief.go:briefCmd:1", "brief requires exactly one actor step", func(t *testing.T) refusalRecoveryFixture {
+			f, step := refusalCommandFixture(t)
+			return refusalRecoveryFixture{f, func() error { return recoveryCommand(t, briefCmd) }, func(line string) error {
+				return runRefusalRecovery(t, f, strings.ReplaceAll(line, "<step>", step))
+			}}
+		}},
+		{"cmd/mindspec/brief.go:briefCmd:2", "cannot read brief state:", func(t *testing.T) refusalRecoveryFixture {
+			f, step := refusalCommandFixture(t)
+			withTestChdir(t, t.TempDir())
+			return refusalRecoveryFixture{f, func() error { return recoveryCommand(t, briefCmd, step) }, func(line string) error { return runRefusalRecovery(t, f, line) }}
+		}},
+		{"cmd/mindspec/brief.go:init:1", "invalid brief flags:", func(t *testing.T) refusalRecoveryFixture {
+			f, step := refusalCommandFixture(t)
+			return refusalRecoveryFixture{f, func() error {
+				return recoveryCommand(t, briefCmd, "--unknown-flag")
+			}, func(line string) error { return runRefusalRecovery(t, f, strings.ReplaceAll(line, "<step>", step)) }}
+		}},
+	}
+	for _, group := range [][]refusalRecoveryRow{
+		nextActionRecoveryRows(), nextKernelRecoveryRows(), panelRecoveryRows(),
+		repairRecoveryRows(), requirementsRecoveryRows(), stateRecoveryRows(),
+	} {
+		rows = append(rows, group...)
+	}
+	return rows
+}
+
+func nextActionRecoveryRows() []refusalRecoveryRow {
+	var rows []refusalRecoveryRow
+	for i, message := range []string{"read store: scoped read fault", "select one spec epic", "read kernel state:"} {
+		rows = append(rows, refusalRecoveryRow{fmt.Sprintf("cmd/mindspec/next_action.go:kernelCommandStateAt:%d", i+1), message, func(t *testing.T) refusalRecoveryFixture {
+			f, _ := refusalCommandFixture(t)
+			switch i {
+			case 0:
+				f.Fake.Hook = func(args []string) error {
+					if args[0] == "list" && slices.Contains(args, "--label") {
+						return fmt.Errorf("scoped read fault")
+					}
+					return nil
+				}
+			case 1:
+				r := f.Fake.Records[f.Epic]
+				r.ID = "other-epic"
+				f.Fake.Records[r.ID] = r
+			case 2:
+				f.Fake.Records[f.Epic].Metadata[kernel.KeyLinks] = "invalid links"
+			}
+			return refusalRecoveryFixture{f, func() error { return recoveryCommand(t, nextActionCmd, "--spec", f.SpecID) }, func(line string) error {
+				line = strings.ReplaceAll(line, "rerun with --spec <id>", "mindspec next-action --spec "+f.SpecID)
+				return runRefusalRecovery(t, f, line)
+			}}
+		}})
+	}
+	return rows
+}
+
+func nextKernelRecoveryRows() []refusalRecoveryRow {
+	return []refusalRecoveryRow{
+		{"cmd/mindspec/next_kernel.go:probeKernelStates:1", "select a spec outside a spec worktree", func(t *testing.T) refusalRecoveryFixture {
+			f, _ := refusalCommandFixture(t)
+			actorCmdGit(t, f, "symbolic-ref", "HEAD", "refs/heads/main")
+			rebindWrite(t, f.Root, ".beads/config.yaml", "types.custom: gate,step\n")
+			actorCmdStore(t, f)
+			return refusalRecoveryFixture{f, func() error { return recoveryCommand(t, nextCmd) }, func(line string) error {
+				words := recoveryWords(t, strings.ReplaceAll(line, "rerun with ", ""))
+				if len(words) != 2 || words[1] != "<id>" {
+					t.Fatalf("unexpected scope recovery: %s", line)
+				}
+				return executeRecovery(t, nextCmd, words[0], f.SpecID)
+			}}
+		}},
+		{"cmd/mindspec/next_kernel.go:liveLeaseRefusal:1", "step has a live lease:", func(t *testing.T) refusalRecoveryFixture {
+			f, step := refusalCommandFixture(t)
+			token := "1.known-secret"
+			hash := sha256.Sum256([]byte(token))
+			f.Must(f.Store.WriteMetadata(step, kernel.Metadata(kernel.KeyLease, kernel.LeaseRecord{Generation: 1, TokenHash: fmt.Sprintf("%x", hash), Expires: time.Now().UTC().Add(time.Hour)})))
+			oldStates, oldOrphans := nextKernelStatesFn, nextKernelOrphansFn
+			nextKernelStatesFn = func(string, string, ...string) ([]kernel.State, error) { return []kernel.State{f.State()}, nil }
+			nextKernelOrphansFn = func(string) error { return nil }
+			t.Cleanup(func() { nextKernelStatesFn, nextKernelOrphansFn = oldStates, oldOrphans })
+			return refusalRecoveryFixture{f, func() error { return recoveryCommand(t, nextCmd, "--spec", f.SpecID, f.Items[0]) }, func(line string) error {
+				line, _, _ = strings.Cut(line, ", then ")
+				return runRefusalRecovery(t, f, strings.ReplaceAll(line, "<token>", token))
+			}}
+		}},
+	}
+}
+
+func phaseListArgs(args []string) []string {
+	out := []string{"list"}
+	for _, arg := range args {
+		if flag, value, ok := strings.Cut(arg, "="); ok && strings.HasPrefix(flag, "--") {
+			out = append(out, flag, value)
+		} else {
+			out = append(out, arg)
+		}
+	}
+	return out
+}
+
+func panelRecoveryRows() []refusalRecoveryRow {
+	var rows []refusalRecoveryRow
+	cases := []struct {
+		fn             string
+		ordinal        int
+		shape, message string
+	}{
+		{"panelStoreFailure", 1, "store", "panel tracker store is unavailable:"},
+		{"panelKernelGuard", 1, "halt", "spec is halted by"},
+		{"panelKernelGuard", 2, "decision", "answer decision"},
+		{"tryKernelPanelCreate", 1, "brief-file", "--brief-file is not accepted"},
+		{"tryKernelPanelCreate", 2, "unauthorized", "round 1 is not authorized"},
+		{"tryKernelPanelCreate", 3, "slot", "is open"},
+		{"tryKernelPanelCreate", 4, "lens", "must be closed passed before panel create"},
+		{"tryKernelPanelCreate", 5, "absent-spec", "is absent at commit"},
+		{"tryKernelPanelCreate", 6, "spec-ac", "has no Acceptance Criteria section"},
+		{"tryKernelPanelCreate", 7, "stale", "panel inputs changed before the write"},
+	}
+	for _, row := range cases {
+		rows = append(rows, refusalRecoveryRow{fmt.Sprintf("cmd/mindspec/panel_kernel.go:%s:%d", row.fn, row.ordinal), row.message, func(t *testing.T) refusalRecoveryFixture {
+			f, gate, head := kernelPanelFixtureIDs(t, false)
+			s135Runner(t, f)
+			actorCmdGit(t, f, "symbolic-ref", "HEAD", "refs/heads/spec/"+f.SpecID)
+			args := []string{"1", "--spec", f.SpecID, "--bead", f.Items[0]}
+			if row.shape != "unauthorized" {
+				kernelPanelAuthorise(f, gate, head, 1, 2)
+			}
+			switch row.shape {
+			case "store":
+				old := panelKernelStateFn
+				panelKernelStateFn = readPanelKernelState
+				t.Cleanup(func() { panelKernelStateFn = old })
+				// A symlink loop is a persistent access failure, even when tests run as root.
+				f.Must(os.Rename(filepath.Join(f.Root, ".beads", "config.yaml"), filepath.Join(t.TempDir(), "beads-config")))
+				f.Must(os.Symlink("config.yaml", filepath.Join(f.Root, ".beads", "config.yaml")))
+			case "halt":
+				d := kerneltest.OpenDecision(f, gate, "reject", 1, "fix", "halt")
+				kerneltest.Answer(f, d, "halt")
+			case "decision":
+				kerneltest.OpenDecision(f, gate, "reject", 1, "fix", "halt")
+			case "brief-file":
+				args = append(args, "--brief-file", "unused.md")
+			case "slot":
+				f.Create(gate+".r1.R1", gate)
+			case "lens":
+				round, _, err := kernel.Decode[kernel.GateRound](f.State().Records[gate].Metadata, kernel.KeyRound)
+				f.Must(err)
+				round.Lens = ""
+				f.Must(f.Store.WriteMetadata(gate, kernel.Metadata(kernel.KeyRound, round)))
+			case "absent-spec", "spec-ac":
+				old := fileAtRefForPanelBriefFn
+				fileAtRefForPanelBriefFn = func(string, string, string) ([]byte, bool, error) {
+					return []byte("# Spec\n"), row.shape != "absent-spec", nil
+				}
+				t.Cleanup(func() { fileAtRefForPanelBriefFn = old })
+			case "stale":
+				locked := false
+				t.Cleanup(phase.SetOperationHookForTest(func(_ string, held bool) { locked = held }))
+				gateID := f.ID(gate)
+				f.Fake.Hook = func(a []string) error {
+					if locked && len(a) > 1 && a[0] == "show" && a[1] == gateID {
+						return fmt.Errorf("gate read fault")
+					}
+					return nil
+				}
+			}
+			return refusalRecoveryFixture{f, func() error { return recoveryCommand(t, panelCreateCmd, args...) }, func(line string) error {
+				switch row.shape {
+				case "brief-file":
+					if line != "rerun panel create without --brief-file" {
+						t.Fatalf("unexpected recovery: %s", line)
+					}
+					return executeRecovery(t, panelCreateCmd, args[:len(args)-2]...)
+				case "store":
+					_, command, ok := strings.Cut(line, "then run ")
+					if !ok {
+						t.Fatalf("missing tracker check: %s", line)
+					}
+					return runRefusalRecovery(t, f, command)
+				case "absent-spec", "spec-ac":
+					// These instructions ask for a document change and commit. Execute that
+					// first step from the refusal state; the fault stays in place.
+					if !strings.Contains(line, "and commit it") {
+						t.Fatalf("missing commit step: %s", line)
+					}
+					rebindWrite(t, f.Root, ".mindspec/specs/"+f.SpecID+"/spec.md", "# Spec\n\n## Acceptance Criteria\n\n- [ ] Check the result.\n")
+					actorCmdGit(t, f, "add", ".mindspec/specs/"+f.SpecID+"/spec.md")
+					out, err := f.Command("git", "-c", "user.name=Kernel Test", "-c", "user.email=kernel@example.invalid", "commit", "--allow-empty", "-qm", "review criteria")
+					if err != nil {
+						return fmt.Errorf("%s%w", out, err)
+					}
+					_, err = kernel.NextAction(f.State(), true)
+					return err
+				default:
+					return runRefusalRecovery(t, f, line)
+				}
+			}}
+		}})
+	}
+	return rows
+}
+
+func repairRecoveryRows() []refusalRecoveryRow {
+	var rows []refusalRecoveryRow
+	for i, message := range []string{"is not a valid epic ID", "reading epic", "has no spec_num metadata", "slugifies to an invalid spec ID", "writing spec_title"} {
+		rows = append(rows, refusalRecoveryRow{fmt.Sprintf("cmd/mindspec/repair.go:repairSpecTitleRunE:%d", i+1), message, func(t *testing.T) refusalRecoveryFixture {
+			f, _ := refusalCommandFixture(t)
+			oldGet, oldMerge := repairGetMetadataFn, repairMergeMetadataFn
+			repairGetMetadataFn = func(id string) (map[string]interface{}, error) {
+				data, err := f.Fake.Run("show", id, "--json")
+				if err != nil {
+					return nil, err
+				}
+				var rows []kernel.Record
+				if err := json.Unmarshal(data, &rows); err != nil {
+					return nil, err
+				}
+				return rows[0].Metadata, nil
+			}
+			repairMergeMetadataFn = f.Store.WriteMetadata
+			t.Cleanup(func() { repairGetMetadataFn, repairMergeMetadataFn = oldGet, oldMerge })
+			epic, title := f.Epic, "Correct title"
+			f.Fake.Records[f.Epic].Metadata["spec_num"] = 1
+			switch i {
+			case 0:
+				epic = "x;invalid"
+			case 1:
+				f.Fake.Hook = func(a []string) error {
+					if a[0] == "show" {
+						return fmt.Errorf("metadata read fault")
+					}
+					return nil
+				}
+			case 2:
+				delete(f.Fake.Records[f.Epic].Metadata, "spec_num")
+			case 3:
+				title = "x;bad"
+			case 4:
+				f.Fake.Hook = func(a []string) error {
+					if kerneltest.IsWrite(a) {
+						return fmt.Errorf("metadata write fault")
+					}
+					return nil
+				}
+			}
+			return refusalRecoveryFixture{f, func() error { return recoveryCommand(t, repairSpecTitleCmd, epic, title) }, func(line string) error {
+				switch i {
+				case 0:
+					line, _, _ = strings.Cut(line, "   (")
+					// The fake models list rather than readiness selection; ready is a
+					// read-only listed-work query here, with no claim side effects.
+					if line != "bd ready" {
+						t.Fatalf("unexpected ready command: %s", line)
+					}
+					return runFakeReady(f)
+				case 3:
+					_, line, _ = strings.Cut(line, "then re-run: ")
+					line = strings.ReplaceAll(line, "<corrected-title>", "Correct title")
+				}
+				return runRefusalRecovery(t, f, line)
+			}}
+		}})
+	}
+	for i, message := range []string{"repair phase: root read fault", "no lifecycle epic found", "v2 phase-semantics reconciliation", "phase write fault", "refusing backward move"} {
+		rows = append(rows, refusalRecoveryRow{fmt.Sprintf("cmd/mindspec/repair.go:repairPhaseRunE:%d", i+1), message, func(t *testing.T) refusalRecoveryFixture {
+			f, _ := refusalCommandFixture(t)
+			stubRepairFindRoot(t, f.Root)
+			oldMerge := repairMergeMetadataFn
+			repairMergeMetadataFn = f.Store.WriteMetadata
+			t.Cleanup(func() { repairMergeMetadataFn = oldMerge })
+			t.Cleanup(phase.SetMergeMetadataForTest(f.Store.WriteMetadata))
+			f.Fake.Records[f.Epic].Metadata[phase.PhaseSemanticsV2MarkerKey] = "v2"
+			spec := f.SpecID
+			switch i {
+			case 0:
+				repairFindRootFn = func() (string, error) { return "", fmt.Errorf("root read fault") }
+			case 1:
+				spec = "999-absent"
+			case 2:
+				f.Fake.Hook = func(a []string) error {
+					if a[0] == "show" {
+						return fmt.Errorf("reconciliation read fault")
+					}
+					return nil
+				}
+			case 3:
+				f.Fake.Hook = func(a []string) error {
+					if kerneltest.IsWrite(a) {
+						return fmt.Errorf("phase write fault")
+					}
+					return nil
+				}
+			case 4:
+				f.Fake.Records[f.Epic].Metadata["mindspec_phase"] = "review"
+			}
+			return refusalRecoveryFixture{f, func() error { return recoveryCommand(t, repairPhaseCmd, spec) }, func(line string) error {
+				return runRefusalRecovery(t, f, line)
+			}}
+		}})
+	}
+	return rows
+}
+
+func runFakeReady(f *kerneltest.Fixture) error {
+	_, err := f.Fake.Run("list", "--status", "open", "--json")
+	return err
+}
+
+// executeRecovery rejects a false pass caused by malformed flags or argument
+// counts. A recovery must reach the command body, even if that body then refuses
+// for a different reason.
+func executeRecovery(t *testing.T, cmd *cobra.Command, args ...string) error {
+	t.Helper()
+	entered := false
+	original := cmd.RunE
+	cmd.RunE = func(c *cobra.Command, a []string) error { entered = true; return original(c, a) }
+	defer func() { cmd.RunE = original }()
+	out, err := invokeRefusalCommand(t, cmd, args...)
+	if !entered {
+		t.Fatalf("recovery did not reach %s: args=%q error=%v", cmd.Name(), args, err)
+	}
+	if err != nil {
+		return fmt.Errorf("%s%w", out, err)
+	}
+	// Observe successful output too, so a printed refusal cannot escape the
+	// recovery comparison merely because the command returned nil.
+	if out != "" {
+		return fmt.Errorf("%s", out)
+	}
+	return nil
+}
+
+// recoveryWords reads literal POSIX words, including both quote forms emitted
+// by the product. It does not run a shell or expand values from the environment.
+func recoveryWords(t *testing.T, line string) []string {
+	t.Helper()
+	var words []string
+	var word strings.Builder
+	var quote byte
+	active := false
+	flush := func() {
+		if active {
+			words = append(words, word.String())
+			word.Reset()
+			active = false
+		}
+	}
+	for i := 0; i < len(line); i++ {
+		c := line[i]
+		switch {
+		case quote == '\'':
+			if c == '\'' {
+				quote = 0
+			} else {
+				word.WriteByte(c)
+			}
+		case c == quote && quote != 0:
+			quote = 0
+		case quote == 0 && (c == '\'' || c == '"'):
+			quote = c
+			active = true
+		case c == '\\' && quote != '\'':
+			if i+1 == len(line) {
+				t.Fatalf("unfinished recovery escape: %q", line)
+			}
+			i++
+			word.WriteByte(line[i])
+			active = true
+		case quote == 0 && (c == ' ' || c == '\t'):
+			flush()
+		case quote == 0 && c == '#' && !active:
+			flush()
+			return words
+		default:
+			word.WriteByte(c)
+			active = true
+		}
+	}
+	if quote != 0 {
+		t.Fatalf("unfinished recovery quote: %q", line)
+	}
+	flush()
+	return words
+}
+
+func requirementsRecoveryRows() []refusalRecoveryRow {
+	var rows []refusalRecoveryRow
+	for i, message := range []string{"no epic found for spec", "cannot refresh requirements digests:"} {
+		rows = append(rows, refusalRecoveryRow{fmt.Sprintf("cmd/mindspec/repair_requirements.go:repairRequirementsRunE:%d", i+1), message, func(t *testing.T) refusalRecoveryFixture {
+			var bin string
+			if i == 0 {
+				bin = refusalRecoveryBinary(t)
+			}
+			f, _ := refusalCommandFixture(t)
+			stubRepairFindRoot(t, f.Root)
+			oldRun := repairRequirementsRunBD
+			repairRequirementsRunBD = func(_ string, args ...string) ([]byte, error) { return f.Fake.Run(args...) }
+			t.Cleanup(func() { repairRequirementsRunBD = oldRun })
+			actorCmdGit(t, f, "add", ".")
+			actorCmdGit(t, f, "-c", "user.name=Kernel Test", "-c", "user.email=kernel@example.invalid", "commit", "-qm", "requirements")
+			if i == 0 {
+				delete(f.Fake.Records, f.Epic)
+				actorCmdStore(t, f)
+			} else {
+				// Fail the first attempted write, then keep the write fault active.
+				f.Fake.FailWrite = f.Fake.Writes + 1
+				f.Fake.Hook = func(a []string) error {
+					if kerneltest.IsWrite(a) {
+						return fmt.Errorf("requirements write fault")
+					}
+					return nil
+				}
+			}
+			return refusalRecoveryFixture{f, func() error { return recoveryCommand(t, repairRequirementsCmd, f.SpecID) }, func(line string) error {
+				if i == 0 {
+					// Run the approval command named for an unapproved spec. This fixture
+					// already has an approved document, so the command can refuse elsewhere.
+					command, _, _ := strings.Cut(line, " for an unapproved spec;")
+					words := recoveryWords(t, command)
+					out, err := f.BinaryCommand(bin, words[1:]...)
+					if err != nil {
+						return fmt.Errorf("%s%w", out, err)
+					}
+					return fmt.Errorf("%s", out)
+				}
+				if strings.HasPrefix(line, "restore tracker access and run ") {
+					line = strings.TrimPrefix(line, "restore tracker access and run ")
+				}
+				return runRefusalRecovery(t, f, line)
+			}}
+		}})
+	}
+	return rows
+}
+
+func stateRecoveryRows() []refusalRecoveryRow {
+	return []refusalRecoveryRow{{"cmd/mindspec/state.go:stateDiscoveryFailure:1", "state show: querying beads for active specs failed:", func(t *testing.T) refusalRecoveryFixture {
+		bin := refusalRecoveryBinary(t)
+		f, _ := refusalCommandFixture(t)
+		actorCmdStore(t, f)
+		actorCmdGit(t, f, "symbolic-ref", "HEAD", "refs/heads/main")
+		f.Fake.Hook = func(a []string) error {
+			if a[0] == "list" && slices.Contains(a, "--type") {
+				return fmt.Errorf("epic discovery fault")
+			}
+			return nil
+		}
+		return refusalRecoveryFixture{f, func() error { return recoveryCommand(t, stateShowCmd) }, func(line string) error {
+			words := recoveryWords(t, line)
+			if len(words) != 2 || words[0] != "mindspec" || words[1] != "doctor" {
+				t.Fatalf("unexpected doctor command: %q", line)
+			}
+			out, err := f.BinaryCommand(bin, words[1:]...)
+			if err != nil {
+				return fmt.Errorf("%s%w", out, err)
+			}
+			return fmt.Errorf("%s", out)
+		}}
+	}}}
+}
+
+func refusalRecoveryBinary(t *testing.T) string {
+	t.Helper()
+	withTestChdir(t, testroot.Root(t))
+	return buildMindspecBinary(t)
+}

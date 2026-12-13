@@ -118,7 +118,7 @@ func repairRequirementsRunE(cmd *cobra.Command, args []string) error {
 		return nil
 	})
 	if err != nil {
-		return guard.NewFailure("cannot refresh requirements digests: "+termsafe.Escape(err.Error()), "restore tracker access and run mindspec repair requirements-digest "+idrender.Spec(specID))
+		return guard.NewFailure("cannot refresh requirements digests: "+termsafe.Escape(err.Error()), "bd show "+shellQuoteTarget(epic))
 	}
 	fmt.Fprintf(cmd.OutOrStdout(), "Requirements digest refreshed for %d open work items.\n", count)
 	return nil

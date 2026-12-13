@@ -296,7 +296,7 @@ func s135RepairRequirementsDigest(t *testing.T, behind bool) {
 		t.Fatal("tracker failure accepted")
 	}
 	_, recovery, _ := strings.Cut(err.Error(), "\nrecovery: ")
-	if recovery != "restore tracker access and run mindspec repair requirements-digest "+f.SpecID || len(guard.FindFloorMatches(recovery)) != 0 {
+	if recovery != "bd show "+shellQuoteTarget(f.Epic) || len(guard.FindFloorMatches(recovery)) != 0 {
 		t.Fatalf("unsafe or wrong repair recovery: %q", recovery)
 	}
 }

@@ -1,0 +1,125 @@
+package main
+
+import (
+	"fmt"
+	"strings"
+	"testing"
+
+	"github.com/mrmaxsteel/mindspec/internal/next/kernel"
+	"github.com/mrmaxsteel/mindspec/internal/next/kernel/kerneltest"
+)
+
+func leaseRecoveryRows() []refusalRecoveryRow {
+	cases := []struct {
+		fn             string
+		ordinal        int
+		shape, message string
+	}{
+		{"Lease", 1, "store", "operation needs a store"},
+		{"Lease", 2, "epic", "epic is missing"},
+		{"Lease", 3, "binding-kind", "tool binding requires a new lease"},
+		{"Lease", 4, "binding-runner", "runner has no tool attachment"},
+		{"Lease", 5, "closed", "step is closed:"},
+		{"Lease", 6, "modes", "use one lease operation"},
+		{"Lease", 7, "ttl", "pinned lease duration is invalid"},
+		{"Lease", 8, "token", "lease token is not current"},
+		{"Lease", 9, "adapter", "implementation lease needs a worktree adapter"},
+		{"actorFailure", 1, "store", "operation needs a store"},
+		{"withActorLock", 1, "write-store", "operation needs a store"},
+		{"actorRecord", 1, "foreign", "foreign step:"},
+		{"actorRecord", 2, "work-item", "work item is not in the approved plan:"},
+		{"actorRecord", 3, "not-actor", "identity is not an actor step:"},
+		{"refuseHalt", 1, "halt", "spec is halted by"},
+		{"actorBlockers", 1, "held", "step is held or blocked by"},
+		{"actorBlockers", 2, "blocker", "cannot read blocker missing"},
+		{"actorBlockers", 3, "ancestor", "cannot read ancestor missing"},
+		{"actorBlockers", 4, "decision", "answer the decision first:"},
+	}
+	var rows []refusalRecoveryRow
+	for _, row := range cases {
+		rows = append(rows, refusalRecoveryRow{fmt.Sprintf("internal/next/kernel/lease.go:%s:%d", row.fn, row.ordinal), row.message, func(t *testing.T) refusalRecoveryFixture {
+			f, step := refusalCommandFixture(t)
+			options := kernel.LeaseOptions{Step: step}
+			switch row.shape {
+			case "binding-kind":
+				options.ToolBinding, options.Renew = "harness", "wrong-token"
+			case "binding-runner":
+				options.ToolBinding = "unknown-runner"
+				options.Step = f.Items[0] + ".review.r1.lens"
+				f.Create(options.Step, f.Items[0]+".review")
+			case "closed":
+				r := f.Fake.Records[f.ID(step)]
+				r.Status = "closed"
+				f.Fake.Records[r.ID] = r
+			case "modes":
+				options.Take = true
+			case "ttl":
+				policy := kernel.DefaultPolicy
+				policy.LeaseTTL = "invalid"
+				f.Fake.Records[f.Epic].Metadata[kernel.KeyRun] = policy
+			case "token":
+				options.Renew = "wrong-token"
+			case "foreign":
+				options.Step = "foreign"
+			case "work-item":
+				options.Step = f.Epic + ".999.impl.a1"
+				f.Create(options.Step, f.Epic)
+			case "not-actor":
+				options.Step = f.Items[0] + ".review"
+			case "halt":
+				d := kerneltest.OpenDecision(f, f.Items[0]+".review", "reject", 1, "fix", "halt")
+				kerneltest.Answer(f, d, "halt")
+			case "held":
+				r := f.Fake.Records[f.ID(step)]
+				r.Status = "blocked"
+				f.Fake.Records[r.ID] = r
+			case "blocker", "ancestor":
+				r := f.Fake.Records[f.ID(step)]
+				if row.shape == "blocker" {
+					r.Dependencies = append(r.Dependencies, kernel.Dependency{ID: "missing", Type: "blocks"})
+				} else {
+					r.Parent = "missing"
+					r.Dependencies = nil
+				}
+				f.Fake.Records[r.ID] = r
+			case "decision":
+				gate := f.Items[0] + ".review"
+				options.Step = gate + ".r2.fix"
+				f.Create(options.Step, gate)
+				kerneltest.OpenDecision(f, gate, "reject", 1, "fix", "halt")
+			}
+			state := f.State()
+			switch row.shape {
+			case "store", "write-store":
+				state.Store = nil
+			case "epic":
+				state.Epic = "absent-epic"
+			}
+			return refusalRecoveryFixture{f, func() error {
+				if row.shape == "write-store" {
+					return kernel.WithWritePlan(state, func(kernel.State) error { t.Fatal("nil store called the write callback"); return nil })
+				}
+				_, err := kernel.Lease(state, options, kernel.LeaseDeps{})
+				return err
+			}, func(line string) error {
+				if row.shape == "binding-runner" {
+					_, command, ok := strings.Cut(line, "or run ")
+					if !ok {
+						t.Fatalf("missing unbound lease recovery: %s", line)
+					}
+					command = strings.TrimSuffix(command, " without --tool-binding")
+					return runRefusalRecovery(t, f, command)
+				}
+				return runRefusalRecovery(t, f, line)
+			}}
+		}})
+	}
+	rows = append(rows, refusalRecoveryRow{"internal/next/kernel/lease.go:actorChildren:1", "open child prevents close:", func(t *testing.T) refusalRecoveryFixture {
+		f, args := s135SubmitCase(t, "lens")
+		s135Runner(t, f)
+		actorCmdGit(t, f, "symbolic-ref", "HEAD", "refs/heads/spec/"+f.SpecID)
+		f.Fake.Records["foreign-child"] = kernel.Record{ID: "foreign-child", Parent: f.ID(args[0]), Type: "task", Status: "open", Labels: []string{"mindspec", "spec:" + f.SpecID}, Metadata: map[string]any{}}
+		return refusalRecoveryFixture{f, func() error { return recoveryCommand(t, submitCmd, args...) }, func(line string) error { return runRefusalRecovery(t, f, line) }}
+	}})
+	return rows
+}

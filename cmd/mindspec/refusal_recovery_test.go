@@ -14,27 +14,28 @@ import (
 	"github.com/mrmaxsteel/mindspec/internal/next/kernel"
 	"github.com/mrmaxsteel/mindspec/internal/next/kernel/kerneltest"
 	"github.com/mrmaxsteel/mindspec/internal/testroot"
-	"github.com/spf13/cobra"
 )
 
+// Each row owns its setup and identifies one constructor call independently of
+// source line numbers. Setup finishes before the shared snapshot assertion.
 type refusalRecoveryRow struct {
-	site, shape, message string
+	site, message string
+	setup         func(*testing.T) refusalRecoveryFixture
 }
 
-// Each row identifies one constructor call, independently of source line numbers.
-var refusalRecoveryRows = []refusalRecoveryRow{
-	{"internal/next/kernel/repair.go:RepairLens:1", "reason", "lens repair needs a non-empty reason"},
-	{"internal/next/kernel/repair.go:RepairLens:2", "kind", "repair lens requires a lens step"},
-	{"internal/next/kernel/repair.go:RepairLens:3", "open", "lens repair requires a closed step"},
-	{"internal/next/kernel/repair.go:RepairLens:4", "store", "operation needs a store"},
-	{"internal/next/kernel/repair.go:RepairLens:5", "record", "lens repair needs a prior record"},
-	{"internal/next/kernel/repair.go:RepairLens:6", "gate", "gate is absent"},
-	{"internal/next/kernel/repair.go:RepairLens:7", "used", "lens step is used by a panel round"},
+type refusalRecoveryFixture struct {
+	fixture *kerneltest.Fixture
+	refuse  func() error
+	recover func(string) error
 }
 
-func TestS135RefusalRecovery(t *testing.T) {
-	for _, row := range refusalRecoveryRows {
-		t.Run(row.site, func(t *testing.T) {
+var refusalRecoveryRows = append(append(lensRepairRecoveryRows(), commandRecoveryRows()...), leaseRecoveryRows()...)
+
+func lensRepairRecoveryRows() []refusalRecoveryRow {
+	var rows []refusalRecoveryRow
+	for i, shape := range []string{"reason", "kind", "open", "store", "record", "gate", "used"} {
+		message := []string{"lens repair needs a non-empty reason", "repair lens requires a lens step", "lens repair requires a closed step", "operation needs a store", "lens repair needs a prior record", "gate is absent", "lens step is used by a panel round"}[i]
+		rows = append(rows, refusalRecoveryRow{fmt.Sprintf("internal/next/kernel/repair.go:RepairLens:%d", i+1), message, func(t *testing.T) refusalRecoveryFixture {
 			f, gate, head := kernelPanelFixtureIDs(t, false)
 			kernelPanelAuthorise(f, gate, head, 1, 2)
 			s135Runner(t, f)
@@ -42,14 +43,14 @@ func TestS135RefusalRecovery(t *testing.T) {
 			round, _, err := kernel.Decode[kernel.GateRound](f.State().Records[gate].Metadata, kernel.KeyRound)
 			f.Must(err)
 			step, reason := round.Lens, "Correct the focus"
-			switch row.shape {
+			switch shape {
 			case "reason":
 				reason = ""
 			case "kind":
 				step = f.Items[0] + ".impl.a1"
 			case "open", "record":
 				r := f.Fake.Records[f.ID(step)]
-				if row.shape == "open" {
+				if shape == "open" {
 					r.Status = "open"
 				} else {
 					delete(r.Metadata, kernel.KeyRecord)
@@ -62,40 +63,49 @@ func TestS135RefusalRecovery(t *testing.T) {
 				kernelPanelRequire(t, out, err)
 			}
 			state := f.State()
-			if row.shape == "store" {
+			if shape == "store" {
 				state.Store = nil
 			}
-			before := kerneltest.Snapshot(t, f)
-			err = kernel.RepairLens(state, step, reason)
+			return refusalRecoveryFixture{f, func() error { return kernel.RepairLens(state, step, reason) }, func(line string) error {
+				line = strings.ReplaceAll(line, "<step>", shellQuoteTarget(round.Lens))
+				line = strings.ReplaceAll(line, "<text>", shellQuoteTarget("Correct the focus"))
+				return runRefusalRecovery(t, f, line)
+			}}
+		}})
+	}
+	return rows
+}
+
+func TestS135RefusalRecovery(t *testing.T) {
+	t.Setenv("GIT_CONFIG_GLOBAL", "/dev/null")
+	t.Setenv("GIT_CONFIG_SYSTEM", "/dev/null")
+	t.Setenv("GIT_TERMINAL_PROMPT", "0")
+	t.Setenv("GIT_ASKPASS", "/usr/bin/false")
+	for _, row := range refusalRecoveryRows {
+		t.Run(row.site, func(t *testing.T) {
+			c := row.setup(t)
+			before := kerneltest.Snapshot(t, c.fixture)
+			err := c.refuse()
 			if err == nil || !strings.Contains(err.Error(), row.message) {
-				t.Fatalf("fixture did not reach %s: %v", row.site, err)
+				t.Fatalf("fixture did not reach %s (%q): %v", row.site, row.message, err)
 			}
-			if kerneltest.Snapshot(t, f) != before {
+			if kerneltest.Snapshot(t, c.fixture) != before {
 				t.Fatal("refusal changed the store or git state")
 			}
-			_, recovery, found := strings.Cut(err.Error(), "\nrecovery: ")
-			if !found {
-				t.Fatal("refusal has no recovery")
+			var recovery []string
+			for _, line := range strings.Split(err.Error(), "\n") {
+				if strings.HasPrefix(line, "recovery: ") {
+					recovery = append(recovery, strings.TrimPrefix(line, "recovery: "))
+				}
 			}
-			recovery = strings.TrimPrefix(recovery, "run ")
-			recovery = strings.ReplaceAll(recovery, "<step>", shellQuoteTarget(round.Lens))
-			recovery = strings.ReplaceAll(recovery, "<text>", shellQuoteTarget("Correct the focus"))
-			words := shellWords(t, recovery)
-			var cmd *cobra.Command
-			var args []string
-			switch {
-			case len(words) >= 3 && strings.Join(words[:3], " ") == "mindspec repair lens":
-				cmd, args = repairLensCmd, words[3:]
-			case len(words) >= 2 && words[0] == "mindspec" && words[1] == "lease":
-				cmd, args = leaseCmd, words[2:]
-			case len(words) >= 2 && words[0] == "mindspec" && words[1] == "next-action":
-				cmd, args = nextActionCmd, words[2:]
-			default:
-				t.Fatalf("no command runner for recovery %q", recovery)
+			if len(recovery) != 1 || !strings.HasSuffix(err.Error(), "\nrecovery: "+recovery[0]) {
+				t.Fatalf("want one recovery line: %v", err)
 			}
-			out, recovered := kernelPanelRun(t, cmd, args...)
-			if strings.Contains(out, row.message) || recovered != nil && strings.Contains(recovered.Error(), row.message) {
-				t.Fatalf("recovery repeats its refusal: %s %v", out, recovered)
+			// Snapshot itself resets the store's read index. It does not change the
+			// records, refs or working tree seen by the recovery command.
+			recovered := c.recover(recovery[0])
+			if recovered != nil && strings.Contains(recovered.Error(), row.message) {
+				t.Fatalf("recovery repeats its refusal: %v", recovered)
 			}
 		})
 	}
@@ -178,7 +188,7 @@ func TestS135RefusalSetCoverage(t *testing.T) {
 	sites := refusalSites(t)
 	rows := map[string]bool{}
 	for _, row := range refusalRecoveryRows {
-		if rows[row.site] || !sites[row.site] || row.shape == "" || row.message == "" {
+		if rows[row.site] || !sites[row.site] || row.setup == nil || row.message == "" {
 			t.Fatalf("duplicate, stale, or incomplete row: %+v", row)
 		}
 		rows[row.site] = true

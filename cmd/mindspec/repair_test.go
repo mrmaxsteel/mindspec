@@ -473,8 +473,8 @@ func TestRepairPhase_WriteFailureHasRecoveryLine(t *testing.T) {
 	if !guard.HasFinalRecoveryLine(err.Error()) {
 		t.Errorf("repair write failure must end with a recovery line: %v", err)
 	}
-	if !strings.Contains(err.Error(), "mindspec repair phase '092-agent-contract-hardening'") {
-		t.Errorf("recovery should be the re-runnable repair command: %v", err)
+	if !strings.Contains(err.Error(), "recovery: bd show 'epic-92'") {
+		t.Errorf("recovery should inspect the epic before another write: %v", err)
 	}
 	if strings.Contains(err.Error(), "bd update --metadata") {
 		t.Errorf("emitted message contains banned raw metadata command (Req 19): %v", err)
