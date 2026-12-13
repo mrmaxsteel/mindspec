@@ -1,6 +1,7 @@
 package panel
 
 import (
+	"bytes"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -94,6 +95,77 @@ func CheckCreateRound(dir string, round int) error {
 func CheckCreate(dir string, in CreateInput) error {
 	_, err := prepareCreate(dir, in)
 	return err
+}
+
+// CheckPublishedCreate checks an interrupted kernel registration without
+// changing the panel. Only the same request, with no evidence in this round,
+// can finish the store writes after Create has published its files.
+func CheckPublishedCreate(dir string, in CreateInput) error {
+	prepared, err := prepareCreate(dir, in)
+	if err != nil {
+		return err
+	}
+	reg := ReadRegistration(dir)
+	if reg.Err != nil {
+		return reg.Err
+	}
+	actual, err := json.Marshal(reg.Panel)
+	if err != nil {
+		return err
+	}
+	expected, err := json.Marshal(prepared.panel)
+	if err != nil {
+		return err
+	}
+	if !bytes.Equal(actual, expected) {
+		return fmt.Errorf("published panel does not match the create request")
+	}
+	if !prepared.briefExists || string(prepared.existingBrief) != prepared.brief {
+		return fmt.Errorf("published panel brief does not match the create request")
+	}
+	lines, err := ReadLedger(dir)
+	if err != nil {
+		return err
+	}
+	var wanted RoundRecord
+	if err := json.Unmarshal(prepared.eventData, &wanted); err != nil {
+		return err
+	}
+	found := false
+	for _, line := range lines {
+		var event RoundRecord
+		if err := json.Unmarshal(line, &event); err != nil {
+			return err
+		}
+		if event.Record != RecordRound {
+			// Some events, such as abandon, do not carry a round number.
+			if found || event.Round >= in.Round {
+				return fmt.Errorf("published panel round has stored evidence")
+			}
+			continue
+		}
+		if event.Round < in.Round {
+			continue
+		}
+		// Carried entries belong to the first publication, not this request.
+		wanted.CreatedAt, wanted.Carried = event.CreatedAt, event.Carried
+		expected, err := json.Marshal(wanted)
+		if err != nil {
+			return err
+		}
+		actual, err := json.Marshal(event)
+		if err != nil {
+			return err
+		}
+		if found || !bytes.Equal(actual, expected) {
+			return fmt.Errorf("published panel round does not match the create request")
+		}
+		found = true
+	}
+	if !found {
+		return fmt.Errorf("published panel has no matching round record")
+	}
+	return nil
 }
 
 type preparedCreate struct {

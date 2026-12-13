@@ -10,10 +10,51 @@ import (
 
 	"github.com/mrmaxsteel/mindspec/internal/next/kernel"
 	"github.com/mrmaxsteel/mindspec/internal/next/kernel/kerneltest"
+	"github.com/mrmaxsteel/mindspec/internal/panel"
 	"github.com/mrmaxsteel/mindspec/internal/phase"
 )
 
 func TestS135RepairLens(t *testing.T) {
+	t.Run("ledger-after-state-read-before-lock", func(t *testing.T) {
+		f, id, lease, data := recordFixture(t, "lens")
+		_, err := submitActor(t, f, kernel.SubmitOptions{Step: id, Token: lease.SubmissionToken, Record: recordFile(t, data)})
+		f.Must(err)
+		gate := f.Items[0] + ".review"
+		round, _, err := kernel.Decode[kernel.GateRound](f.State().Records[gate].Metadata, kernel.KeyRound)
+		f.Must(err)
+		// Stage a ledger-only publication, with no gate registration to expose
+		// its use through the store check. Publish it at the lock boundary.
+		event := panel.RoundRecord{Record: panel.RecordRound, Spec: f.SpecID, Panel: "late-review", Round: round.Round, Lens: id,
+			ReviewedHeadSHA: round.Subject, SubjectDigest: "subject-digest", Target: "bead/" + f.Items[0], Gate: "bead", BeadID: &f.Items[0],
+			Roster:            []panel.RosterSlot{{Slot: "R1", Family: "harness", Model: "test-model", Lens: "review"}, {Slot: "R2", Family: "harness", Model: "test-model", Lens: "review"}},
+			ExpectedReviewers: 2, Telemetry: "required", CreatedAt: kernel.Now().UTC().Format("2006-01-02T15:04:05Z07:00")}
+		raw, err := json.Marshal(event)
+		f.Must(err)
+		staged := filepath.Join(t.TempDir(), "late-review")
+		f.Must(panel.AppendRecords(staged, raw))
+		dir := filepath.Join(f.SpecDir, "reviews", "late-review")
+		f.Must(os.MkdirAll(filepath.Dir(dir), 0o755))
+		stale := f.State()
+		before := kerneltest.Snapshot(t, f)
+		published := false
+		t.Cleanup(phase.SetAcquireAttemptHookForTest(func() {
+			if !published {
+				published = true
+				f.Must(os.Rename(staged, dir))
+			}
+		}))
+		err = kernel.RepairLens(stale, id, "Correct the focus")
+		if !published || err == nil || !strings.Contains(err.Error(), "used by a panel round") {
+			t.Fatalf("late ledger did not block repair: published=%t err=%v", published, err)
+		}
+		if kerneltest.Snapshot(t, f) != before {
+			t.Fatal("late ledger refusal changed the store")
+		}
+		got := f.State().Records[id]
+		if got.Status != "closed" || got.Metadata[kernel.KeyRecord] != data {
+			t.Fatal("late ledger refusal lost the lens evidence")
+		}
+	})
 	t.Run("fence-after-write-failure", func(t *testing.T) {
 		f, id, lease, data := recordFixture(t, "lens")
 		_, err := submitActor(t, f, kernel.SubmitOptions{Step: id, Token: lease.SubmissionToken, Record: recordFile(t, data)})
@@ -30,6 +71,12 @@ func TestS135RepairLens(t *testing.T) {
 		_, err = kernel.ReadState(prior, f.SpecID, f.SpecDir)
 		f.Must(err)
 		f.Must(kernel.RepairLens(f.State(), id, "Correct the focus"))
+		row := f.State().Records[id]
+		history, _, err := kernel.Decode[[]kernel.LensRepair](row.Metadata, kernel.KeyLensRepairs)
+		f.Must(err)
+		if row.Status != "open" || len(history) != 1 || history[0].Reason != "Correct the focus" || history[0].PriorRecordSHA256 != digest(data) {
+			t.Fatalf("repair retry did not converge to one audit entry: row=%+v history=%+v", row, history)
+		}
 		err = phase.WithPhaseLock(f.Root, func() error { return prior.CheckUnchanged(f.Items[0] + ".review") })
 		if err == nil {
 			t.Fatal("a repair retry reused the gate revision after a failed step write")

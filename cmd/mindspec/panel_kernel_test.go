@@ -431,11 +431,20 @@ func TestS134PanelCreate_CollisionHaltAndOpenSlot(t *testing.T) {
 			out, e := kernelPanelCreate(t, f, target)
 			word := map[string]string{"collision": "id-collision", "halt": "halted", "slot": "is open"}[mode]
 			kernelPanelRefusal(t, out, e, word)
+			recovery := ""
 			if mode == "slot" {
-				kernelPanelRefusal(t, out, e, "mindspec panel launch "+shellQuoteTarget("1")+" R1 --spec "+shellQuoteTarget(f.SpecID))
+				recovery = kernelPanelLastRecovery(t, out, e, guard.RecoveryPrefix+"mindspec panel create "+shellQuoteTarget("1")+" --spec "+shellQuoteTarget(f.SpecID)+" --gate bead --target "+shellQuoteTarget("bead/"+f.Items[0])+" --reuse-orphan-slots")
 			}
 			if before != kerneltest.Snapshot(t, f) {
 				t.Fatal("refusal changed snapshot")
+			}
+			if recovery != "" {
+				f.Must(runRefusalRecovery(t, f, recovery))
+				reg, has, err := kernel.Decode[kernel.RegistrationRecord](f.State().Records[gate].Metadata, kernel.KeyRegistration)
+				f.Must(err)
+				if !has || reg.Round != 1 || !reflect.DeepEqual(reg.Slots, []string{"R1", "R2"}) {
+					t.Fatalf("recovery did not register the authorized slots: %+v", reg)
+				}
 			}
 		})
 	}
