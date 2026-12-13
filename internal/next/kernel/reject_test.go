@@ -486,6 +486,8 @@ func TestS134Submit_FixPreservesRound(t *testing.T) {
 	commit := actorCommit(t, f, "fix-proof.txt", "fixed", "bead/"+f.Items[0])
 	out, err := submitActor(t, f, kernel.SubmitOptions{Step: fix, Token: lease.SubmissionToken, Commit: commit})
 	f.Must(err)
+	out, err = kernel.NextAction(f.State(), true)
+	f.Must(err)
 	out = panelAfterDraft(t, f, gate, out)
 	round, _, err := kernel.Decode[kernel.GateRound](record(t, f, gate).Metadata, kernel.KeyRound)
 	f.Must(err)

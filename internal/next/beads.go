@@ -22,16 +22,17 @@ import (
 
 // BeadInfo represents a work item from Beads.
 type BeadInfo struct {
-	Parent    string                 `json:"parent"`
-	Metadata  map[string]interface{} `json:"metadata"`
-	ID        string                 `json:"id"`
-	Title     string                 `json:"title"`
-	Status    string                 `json:"status"`
-	Priority  int                    `json:"priority"`
-	IssueType string                 `json:"issue_type"`
-	Owner     string                 `json:"owner"`
-	CreatedAt string                 `json:"created_at"`
-	UpdatedAt string                 `json:"updated_at"`
+	Description string                 `json:"description"`
+	Parent      string                 `json:"parent"`
+	Metadata    map[string]interface{} `json:"metadata"`
+	ID          string                 `json:"id"`
+	Title       string                 `json:"title"`
+	Status      string                 `json:"status"`
+	Priority    int                    `json:"priority"`
+	IssueType   string                 `json:"issue_type"`
+	Owner       string                 `json:"owner"`
+	CreatedAt   string                 `json:"created_at"`
+	UpdatedAt   string                 `json:"updated_at"`
 }
 
 // Package-level function variables for testability.

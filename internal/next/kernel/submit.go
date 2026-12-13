@@ -701,6 +701,15 @@ func activeActorRound(s State, r Record) (GateRound, error) {
 	if !ok {
 		return GateRound{}, actorFailure("gate is absent")
 	}
+	if t.Kind == "fix" {
+		if check, ok := completionFixCheck(s, r); ok && gate.Status != "closed" {
+			subject, ok, err := Decode[Subject](r.Metadata, KeySubject)
+			if err != nil || !ok || subject.Commit != check.Commit {
+				return GateRound{}, actorFailure("completion fix subject is stale")
+			}
+			return GateRound{Round: t.Round - 1, Subject: check.Commit}, nil
+		}
+	}
 	round, exists, err := Decode[GateRound](gate.Metadata, KeyRound)
 	if err != nil {
 		return round, err

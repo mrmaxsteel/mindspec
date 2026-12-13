@@ -246,6 +246,10 @@ type s134CompletionExecutor struct {
 	fixture *kerneltest.Fixture
 }
 
+func (e *s134CompletionExecutor) MergeBead(item, branch, reason string, resolve bool, _ executor.MergeBeadOptions) error {
+	return e.CompleteBead(item, branch, "", reason, resolve)
+}
+
 func (e *s134CompletionExecutor) CompleteBead(item, branch, _, _ string, _ bool) error {
 	_, err := e.fixture.Command("git", "switch", branch)
 	if err != nil {

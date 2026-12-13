@@ -504,7 +504,7 @@ func runEmitOnly(root, specFlag string, pick int, args []string) error {
 			// refuses first), so idrender.Bead — not termsafe.Escape — is
 			// the matching convention: a clean full ID renders
 			// byte-identical, a malformed/hostile one is force-quoted.
-			return fmt.Errorf("fetching bead %s: %w", idrender.Bead(args[0]), err)
+			return fmt.Errorf("UNVERIFIED: fetching work item %s: %w", idrender.Bead(args[0]), err)
 		}
 		// The read-only check of `bead ready-check` runs before any brief.
 		// An item that is not ready, or not plan-form, exits non-zero with

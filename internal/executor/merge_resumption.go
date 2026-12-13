@@ -1168,3 +1168,13 @@ func blockingPaths(workdir string) []string {
 	}
 	return paths
 }
+
+// ResolutionPaths reads the resolution commit without another gate or merge.
+func (g *MindspecExecutor) ResolutionPaths(workdir, commit string) ([]string, error) {
+	return gitutil.ResolutionPaths(workdir, commit)
+}
+
+// TreeSHA names the exact content that passed completion's gates.
+func (g *MindspecExecutor) TreeSHA(workdir, ref string) (string, error) {
+	return gitutil.TreeSHA(workdir, ref)
+}

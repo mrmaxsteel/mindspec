@@ -247,6 +247,7 @@ func TestS134Lease_RefusalTable(t *testing.T) {
 }
 func TestS134Lease_AtomicCASAndForeignIsolation(t *testing.T) {
 	f, id, deps := actorFixture(t)
+	put(t, filepath.Join(f.Root, ".beads/config.yaml"), "types.custom: gate,step\n")
 	// Isolate actor CAS from the first implementation phase transition.
 	// The command tests cover that transition and its cache-failure recovery.
 	f.Must(f.Store.WriteMetadata(f.Epic, map[string]any{"mindspec_phase": "implement"}))
@@ -360,6 +361,16 @@ func TestS134Lease_AtomicCASAndForeignIsolation(t *testing.T) {
 			t.Fatalf("foreign or other record changed: %s", r.ID)
 		}
 	}
+	f.Fake.Records[lensRow.ID] = *lensRow
+	beforeCheck := kerneltest.Snapshot(t, f)
+	checkRow := actorRecord(t, f, id)
+	_, err = kernel.NextAction(f.State(), true)
+	f.Must(err)
+	// The check adds its result to the closed actor and leaves other records intact.
+	assertOnlyActorChanged(beforeCheck, checkRow)
+	if got := s135CheckRecord(t, f, id); got.Status != "PASS" || got.Commit != commit || got.Generation != lease.Lease.Generation {
+		t.Fatalf("check did not bind its result to the submission: %+v", got)
+	}
 }
 
 func TestS134Submit_ImplementReceiptGoldenAndRetry(t *testing.T) {
@@ -377,12 +388,15 @@ func TestS134Submit_ImplementReceiptGoldenAndRetry(t *testing.T) {
 	normal.Commit = "commit"
 	normal.Blob = "blob"
 	golden(t, "receipt-implement", normal) // R1-F2: real producer, not a hand-built receipt
+	put(t, filepath.Join(f.Root, ".beads/config.yaml"), "types.custom: gate,step\n")
+	_, err = kernel.NextAction(f.State(), true)
+	f.Must(err)
 	// Register the authorised round before testing retries as the branch moves.
 	gate := f.Items[0] + ".review"
 	round, ok, err := kernel.Decode[kernel.GateRound](actorRecord(t, f, gate).Metadata, kernel.KeyRound)
 	f.Must(err)
 	if !ok || round.Round != 1 || round.Subject != commit || round.SlotCount < 1 {
-		t.Fatalf("submit did not authorise its review: %+v", round)
+		t.Fatalf("apply did not authorise its review: %+v", round)
 	}
 	slots := []string{}
 	for i := 1; i <= round.SlotCount; i++ {

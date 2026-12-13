@@ -45,6 +45,9 @@ func Brief(s State, step string) (body string, err error) {
 	switch t.Kind {
 	case "implement":
 		fmt.Fprintf(&b, "Read the work-item brief:\nmindspec next %s --emit-only\n", briefQuote(t.WorkItem))
+		if err := renderVerification(&b, s, t.WorkItem); err != nil {
+			return "", err
+		}
 		if err := renderBriefRules(&b, "implementer"); err != nil {
 			return "", err
 		}
@@ -77,14 +80,11 @@ func Brief(s State, step string) (body string, err error) {
 		}
 		b.WriteString("\nFix these reproduced findings.\n")
 		renderFindings(&b, findings)
-		if err := renderBriefRules(&b, "fixer"); err != nil {
+		if err := renderVerification(&b, s, t.WorkItem); err != nil {
 			return "", err
 		}
-		if t.WorkItem == "" {
-			b.WriteString("\nBefore returning, run the verification commands in the approved plan.\n")
-		} else {
-			b.WriteString("\nBefore returning, run:\n")
-			fmt.Fprintf(&b, "mindspec complete %s --check\n", briefQuote(t.WorkItem))
+		if err := renderBriefRules(&b, "fixer"); err != nil {
+			return "", err
 		}
 	case "lens":
 		b.WriteString("The record must have no absolute home or temporary paths in any string field.\n")

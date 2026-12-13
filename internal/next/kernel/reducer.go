@@ -166,7 +166,7 @@ func roundOpen(s State) (Changes, error) {
 	for _, gate := range s.Gates {
 		g := s.Records[gate]
 		t, _, _ := g.Tuple()
-		if gate != activeGate(s, t.Gate) || g.Status == "closed" || gateDecision(s, t.Gate, false) || openGateJudge(s, t.Gate) {
+		if completionHoldsGate(s, t.WorkItem, true) || gate != activeGate(s, t.Gate) || g.Status == "closed" || gateDecision(s, t.Gate, false) || openGateJudge(s, t.Gate) {
 			continue
 		}
 		round, has, err := Decode[GateRound](g.Metadata, KeyRound)
@@ -177,7 +177,7 @@ func roundOpen(s State) (Changes, error) {
 		for _, step := range s.Steps {
 			r := s.Records[step]
 			st, _, _ := r.Tuple()
-			if !passed(s, r) {
+			if !passed(s, r) || !completionChecked(s, r, true) {
 				continue
 			}
 			if st.Kind == "implement" && st.WorkItem == t.WorkItem && t.WorkItem != "" {
@@ -224,7 +224,6 @@ func roundOpen(s State) (Changes, error) {
 		}
 		if !has || wanted != round.Round {
 			prior := round
-			prior.Prior = nil
 			kind := "bead"
 			if t.WorkItem == "" {
 				kind = "final_review"
@@ -235,11 +234,31 @@ func roundOpen(s State) (Changes, error) {
 			}
 			round = GateRound{Round: wanted, Subject: head, SlotCount: n, Slots: []string{}}
 			if has {
-				prior, err = roundPrior(s, gate, prior)
+				started, err := completionStartedRound(s, gate)
 				if err != nil {
 					return c, err
 				}
-				round.Prior = &prior
+				if started < prior.Round && completionFixAtOrAfterRound(s, t.Gate, wanted) {
+					// A content-check fix can replace a draft before its panel opens.
+					round.Prior = prior.Prior
+				} else {
+					reviewed := false
+					for _, slot := range prior.Slots {
+						reviewed = reviewed || passed(s, s.Records[slot])
+					}
+					if !completionFixAtOrAfterRound(s, t.Gate, wanted) || (registered && reg.Round == prior.Round && reviewed) {
+						prior, err = roundPrior(s, gate, prior)
+						round.Prior = &prior
+					} else if prior.Prior != nil {
+						round.Prior = prior.Prior
+					} else {
+						prior.Prior = nil
+						round.Prior = &prior
+					}
+					if err != nil {
+						return c, err
+					}
+				}
 				for _, step := range s.Steps {
 					r := s.Records[step]
 					st, _, _ := r.Tuple()
@@ -476,7 +495,7 @@ func completeEntry(s State) (Changes, error) {
 	c := Changes{}
 	for _, item := range s.Items {
 		gate := activeGate(s, item+".review")
-		if !passed(s, s.Records[gate]) || itemDone(s, item) || hasOpenChild(s, item) || blocked(s, item) {
+		if (s.Records[item].Status == "closed" && s.Merged[item]) || !passed(s, s.Records[gate]) || itemDone(s, item) || hasOpenChild(s, item) || blocked(s, item) {
 			continue
 		}
 		judge := false
@@ -507,6 +526,10 @@ func completeEntry(s State) (Changes, error) {
 // gatePassEvidence is the common evidence check for gate writers and readers.
 // A close reason alone cannot replace a registered, fully receipted passing panel.
 func gatePassEvidence(s State, gate Record) (string, bool, error) {
+	tuple, _, _ := gate.Tuple()
+	if completionHoldsGate(s, tuple.WorkItem, false) {
+		return "", false, nil
+	}
 	round, has, err := Decode[GateRound](gate.Metadata, KeyRound)
 	if err != nil || !has {
 		return "", false, err
@@ -521,7 +544,6 @@ func gatePassEvidence(s State, gate Record) (string, bool, error) {
 	if verifyPassed(s, round) {
 		return reviewSubject(round), true, nil
 	}
-	tuple, _, _ := gate.Tuple()
 	for i, id := range round.Slots {
 		slot, ok, err := s.Records[id].Tuple()
 		if err != nil || !ok || slot.Gate != tuple.Gate || slot.Round != round.Round || slot.Slot != i+1 || reg.Slots[i] != fmt.Sprintf("R%d", i+1) {

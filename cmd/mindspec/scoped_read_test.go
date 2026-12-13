@@ -326,6 +326,45 @@ func s135SubmitFaults(t *testing.T, f *kerneltest.Fixture, args []string, initia
 }
 
 func TestS135ScopedRead(t *testing.T) {
+	t.Run("completion-check", func(t *testing.T) {
+		counts := []int{}
+		for _, size := range []int{50, 2000} {
+			t.Run(fmt.Sprint(size), func(t *testing.T) {
+
+				f, args := s135SubmitCase(t, "implement")
+				s135Runner(t, f)
+				rebindWrite(t, f.Root, "internal/core/change.go", "package core\n")
+				actorCmdGit(t, f, "add", "internal/core/change.go")
+				actorCmdGit(t, f, "-c", "user.name=Test", "-c", "user.email=test@example.invalid", "commit", "-qm", "source")
+				head := actorCmdGit(t, f, "rev-parse", "HEAD")
+				actorCmdGit(t, f, "update-ref", "refs/heads/bead/"+f.Items[0], head)
+				id := args[0]
+				args[len(args)-1] = head
+				_, err := kernelPanelRun(t, submitCmd, args...)
+				f.Must(err)
+				s135Bulk(f, size)
+				withTestChdir(t, f.Root)
+				tr := s135StartTrace(t, f)
+				_, err = kernelPanelRun(t, nextActionCmd, "--spec", f.SpecID, "--apply")
+				if err != nil && otelExitCode(err) != 3 {
+					t.Fatal(err)
+				}
+				counts = append(counts, s135CheckTrace(t, f, tr, ""))
+				if counts[len(counts)-1] == 0 {
+					t.Fatal("completion check made no writes")
+				}
+				check, has, err := kernel.Decode[kernel.CompletionCheck](f.State().Records[id].Metadata, kernel.KeyCompletionCheck)
+				f.Must(err)
+				if !has || check.Status != "FAIL" || check.Fix == "" {
+					t.Fatalf("check did not create a fix: %+v", check)
+				}
+			})
+		}
+		if len(counts) != 2 || counts[0] != counts[1] {
+			t.Fatalf("writes scale with store: %v", counts)
+		}
+	})
+
 	t.Run("token-submit", func(t *testing.T) {
 		for _, kind := range []string{"implement", "fix", "lens", "verify", "change-judge", "kernel-gate slot"} {
 			t.Run(kind, func(t *testing.T) {
@@ -685,7 +724,13 @@ func s135RuleFixture(t *testing.T, name string) *kerneltest.Fixture {
 		remove(impl)
 	case "retry-attempt":
 		clear(impl, kernel.KeyClose)
-	case "round-open": // The fixture has a passed implement and no round.
+	case "round-open": // Isolate round creation after the completion check passed.
+		r := f.State().Records[impl]
+		receipt, _, err := kernel.Decode[kernel.Receipt](r.Metadata, kernel.KeyClose)
+		f.Must(err)
+		lease, _, err := kernel.Decode[kernel.LeaseRecord](r.Metadata, kernel.KeyLease)
+		f.Must(err)
+		f.Must(f.Store.WriteMetadata(impl, kernel.Metadata(kernel.KeyCompletionCheck, kernel.CompletionCheck{Status: "PASS", Commit: receipt.Commit, Generation: lease.Generation})))
 	case "lens-create":
 		kernelPanelAuthorise(f, gate, head, 1, 2)
 		round, _, err := kernel.Decode[kernel.GateRound](f.State().Records[gate].Metadata, kernel.KeyRound)

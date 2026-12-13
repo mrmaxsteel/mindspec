@@ -45,7 +45,7 @@ func prepareKernelComplete(s kernel.State, item string, apply bool) (kernel.Stat
 	if err := kernel.CheckHalt(s); err != nil {
 		return s, err
 	}
-	err := kernel.WithWritePlan(s, func(prepared kernel.State) error {
+	check := func(prepared kernel.State) error {
 		s = prepared
 		fresh, err := kernel.ReadState(s.Store, s.SpecID, s.SpecDir)
 		if err != nil {
@@ -84,7 +84,13 @@ func prepareKernelComplete(s kernel.State, item string, apply bool) (kernel.Stat
 		}
 		s = result.State
 		return errors.Join(kernel.CheckWorkItem(s, item), kernel.CheckPassedGate(s, kernel.GateBase(item)))
-	})
+	}
+	var err error
+	if apply {
+		err = kernel.WithWritePlan(s, check)
+	} else {
+		err = check(s)
+	}
 	s.Store = store
 	return s, err
 }

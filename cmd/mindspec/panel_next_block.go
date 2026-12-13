@@ -224,9 +224,7 @@ func renderPanelNextBlock(d panel.Decision, f tallyRecoveryFacts) []string {
 			"fix: mindspec rules --scope fixer",
 			"fix: give the reproduced findings to one fresh fixer agent",
 		)
-		if o.gate == "bead" {
-			lines = append(lines, "fix: mindspec complete "+o.bead+" --check")
-		}
+		lines = append(lines, "fix: run the verification commands in the approved plan")
 		lines = append(lines,
 			"fix: make one commit",
 			"fix: "+o.createArgv(),

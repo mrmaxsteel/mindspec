@@ -3,12 +3,14 @@ package main
 import (
 	"fmt"
 	"os"
+	"strings"
 
 	"github.com/mrmaxsteel/mindspec/internal/approve"
 	"github.com/mrmaxsteel/mindspec/internal/bead"
 	"github.com/mrmaxsteel/mindspec/internal/guard"
 	"github.com/mrmaxsteel/mindspec/internal/idvalidate"
 	"github.com/mrmaxsteel/mindspec/internal/idvalidate/idrender"
+	"github.com/mrmaxsteel/mindspec/internal/next/kernel"
 	"github.com/mrmaxsteel/mindspec/internal/termsafe"
 	"github.com/mrmaxsteel/mindspec/internal/workspace"
 	"github.com/spf13/cobra"
@@ -203,7 +205,31 @@ Use this to recover when plan-approve failed to create beads.`,
 	},
 }
 
+var beadOverrideADRCmd = &cobra.Command{
+	Use: "override-adr <bead-id>", Short: "Record a reason to bypass the architecture divergence check", Args: cobra.ExactArgs(1),
+	RunE: func(cmd *cobra.Command, args []string) error {
+		reason, _ := cmd.Flags().GetString("reason")
+		if strings.TrimSpace(reason) == "" {
+			return termsafe.NewFailure("--reason requires non-empty text", "mindspec bead override-adr <bead-id> --reason <text>")
+		}
+		if err := idvalidate.BeadID(args[0]); err != nil {
+			return termsafe.NewFailure("select a valid work item", "mindspec state show")
+		}
+		state, err := kernelCommandState("", args[0])
+		if err != nil {
+			return err
+		}
+		if err := kernel.OverrideADR(state, args[0], reason); err != nil {
+			return err
+		}
+		fmt.Fprintln(cmd.OutOrStdout(), "Override reason recorded.")
+		return nil
+	},
+}
+
 func init() {
+	beadOverrideADRCmd.Flags().String("reason", "", "Reason for the override")
+	beadCmd.AddCommand(beadOverrideADRCmd)
 	beadWorktreeCmd.Flags().Bool("create", false, "Create a new worktree for the bead")
 	beadHygieneCmd.Flags().Int("stale-days", 7, "Days without update before a bead is considered stale")
 	beadHygieneCmd.Flags().Bool("fix", false, "Auto-close beads marked as done (dry-run by default)")
