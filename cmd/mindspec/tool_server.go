@@ -8,6 +8,7 @@ import (
 	"github.com/mrmaxsteel/mindspec/internal/config"
 	"github.com/mrmaxsteel/mindspec/internal/next/kernel"
 	"github.com/mrmaxsteel/mindspec/internal/panel"
+	"github.com/mrmaxsteel/mindspec/internal/workspace"
 	"github.com/spf13/cobra"
 )
 
@@ -39,6 +40,14 @@ func init() {
 type commandToolBackend struct{ root string }
 
 func (b commandToolBackend) SubmitSlot(t panel.ToolTarget, token string, payload json.RawMessage) (any, error) {
+	root := b.root
+	if root == "" {
+		var err error
+		root, err = workspace.FindRoot(t.Dir)
+		if err != nil {
+			return nil, err
+		}
+	}
 	reg := panel.Registration{Dir: t.Dir}
 	registration, err := os.ReadFile(filepath.Join(t.Dir, panel.FileName))
 	if err != nil {
@@ -48,7 +57,7 @@ func (b commandToolBackend) SubmitSlot(t panel.ToolTarget, token string, payload
 		return nil, err
 	}
 	if reg.Panel.KernelGate != "" {
-		state, err := panelKernelStateFn(b.root, reg.Panel.Spec)
+		state, err := panelKernelStateFn(root, reg.Panel.Spec)
 		if err != nil {
 			return nil, err
 		}
@@ -66,7 +75,7 @@ func (b commandToolBackend) SubmitSlot(t panel.ToolTarget, token string, payload
 		return latest[t.Slot], err
 	}
 	backend := panel.SlotToolBackend{Resolve: func(p panel.Panel, slot panel.RosterSlot) (panel.SubmitResolution, error) {
-		cfg, err := config.Load(b.root)
+		cfg, err := config.Load(root)
 		if err != nil {
 			return panel.SubmitResolution{}, err
 		}

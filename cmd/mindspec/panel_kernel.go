@@ -85,9 +85,12 @@ func panelCountsDocumentRounds(root, specDir, spec string) bool {
 var panelKernelStateFn = readPanelKernelState
 
 func readPanelKernelState(root, spec string) (*kernel.State, error) {
+	// Linked worktrees share the tracker in the main checkout, even when
+	// root pins a spec checkout for config and validation.
+	storeRoot := workspace.MainWorktreeRoot(root)
 	available := os.Getenv("BEADS_DIR") != ""
 	for _, name := range []string{"config.yaml", "metadata.json", "dolt", "beads.db", "redirect"} {
-		if _, err := os.Stat(filepath.Join(root, ".beads", name)); err == nil {
+		if _, err := os.Stat(filepath.Join(storeRoot, ".beads", name)); err == nil {
 			available = true
 		} else if !os.IsNotExist(err) {
 			return nil, panelStoreFailure(err)

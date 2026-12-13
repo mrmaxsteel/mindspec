@@ -39,7 +39,7 @@ type refusalRecoveryFixture struct {
 var refusalRecoveryRows = func() []refusalRecoveryRow {
 	rows := lensRepairRecoveryRows()
 	for _, group := range [][]refusalRecoveryRow{
-		commandRecoveryRows(), append(leaseRecoveryRows(), leaseCacheRecoveryRow()),
+		toolServerRecoveryRows(), commandRecoveryRows(), append(leaseRecoveryRows(), leaseCacheRecoveryRow()),
 		submissionTokenRecoveryRows(), recordSubmitRecoveryRows(), submitRecoveryRows(),
 		resumeRecoveryRows(), slotRecordRecoveryRows(), lineageRecoveryRows(), judgementRecoveryRows(), briefRecoveryRows(), repairEvidenceRecoveryRows(), scopeRecoveryRows(), lensRecoveryRows(), verifyRecoveryRows(), kernelStateRecoveryRows(), completionRecoveryRows(), suppliedPathRecoveryRows(), storeRecoveryRows(),
 		[]refusalRecoveryRow{rejectedRoundRecoveryRow(), passRecoveryRow(), metadataRecoveryRow(), contractRecoveryRow(), submitChangedRecoveryRow()},
@@ -359,6 +359,9 @@ func refusalSites(t *testing.T) map[string]bool {
 	for _, stem := range []string{"submit", "lease", "brief", "next_action", "next_kernel", "state", "panel_kernel", "repair", "repair_lens", "repair_requirements", "tool_server"} {
 		files = append(files, filepath.Join(root, "cmd/mindspec", stem+".go"))
 	}
+	// Include the bound-token refusal in the protocol handler. The default
+	// slot backend refusals predate this command-level recovery table.
+	files = append(files, filepath.Join(root, "internal/panel/toolserver.go"))
 	sites := map[string]bool{}
 	for _, path := range files {
 		if strings.HasSuffix(path, "_test.go") {
@@ -405,6 +408,9 @@ func refusalSites(t *testing.T) map[string]bool {
 		for _, declaration := range f.Decls {
 			switch declaration := declaration.(type) {
 			case *ast.FuncDecl:
+				if filepath.ToSlash(rel) == "internal/panel/toolserver.go" && declaration.Name.Name != "call" {
+					continue
+				}
 				visit(declaration.Name.Name, declaration)
 			case *ast.GenDecl:
 				for _, spec := range declaration.Specs {

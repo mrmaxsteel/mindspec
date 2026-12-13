@@ -8,6 +8,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"strings"
 
 	"github.com/mrmaxsteel/mindspec/internal/termsafe"
 )
@@ -93,7 +94,11 @@ type ToolServer struct {
 
 func (s ToolServer) call(raw json.RawMessage) (any, error) {
 	if s.Bound != nil && s.Token == "" {
-		return nil, termsafe.NewFailure("tool server got no "+ToolTokenVariable, "set "+ToolTokenVariable+" in the launcher environment, then repeat mindspec panel launch")
+		recovery := "set " + ToolTokenVariable + " in the launcher environment, then repeat mindspec panel launch"
+		if s.Bound.Kind == "step" {
+			recovery = "run mindspec lease '" + strings.ReplaceAll(s.Bound.Step, "'", "'\"'\"'") + "' --tool-binding <family> --take --reason 'Restore the submission tool'; set " + ToolTokenVariable + " to the submission token it prints, then start the agent with the new attach entry"
+		}
+		return nil, termsafe.NewFailure("tool server got no "+ToolTokenVariable, recovery)
 	}
 	var params struct {
 		Name string                     `json:"name"`

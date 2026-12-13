@@ -498,3 +498,24 @@ func TestS135ToolServerEndBeforeEndAppend(t *testing.T) {
 		t.Errorf("attempt must have one end: %+v", got)
 	}
 }
+
+func TestS135ToolServerNoVarRecovery(t *testing.T) {
+	for _, row := range []struct {
+		kind, step, recovery string
+	}{
+		{"slot", "", "set MINDSPEC_TOOL_TOKEN in the launcher environment, then repeat mindspec panel launch"},
+		{"step", "trial-item.impl.a1", "run mindspec lease 'trial-item.impl.a1' --tool-binding <family> --take --reason 'Restore the submission tool'; set MINDSPEC_TOOL_TOKEN to the submission token it prints, then start the agent with the new attach entry"},
+	} {
+		t.Run(row.kind, func(t *testing.T) {
+			target := ToolTarget{Kind: row.kind, Step: row.step}
+			results := toolResults(t, ToolServer{Bound: &target}, toolMessage(t, 1, map[string]any{"payload": map[string]any{}}))
+			if len(results) != 1 || !results[0].IsError || len(results[0].Content) != 1 {
+				t.Fatal("missing token must refuse the call")
+			}
+			want := "tool server got no " + ToolTokenVariable + "\nrecovery: " + row.recovery
+			if got := results[0].Content[0].Text; got != want {
+				t.Fatalf("wrong %s recovery: got %q, want %q", row.kind, got, want)
+			}
+		})
+	}
+}

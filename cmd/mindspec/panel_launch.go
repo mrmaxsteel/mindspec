@@ -15,6 +15,7 @@ import (
 	"github.com/mrmaxsteel/mindspec/internal/panel"
 	"github.com/mrmaxsteel/mindspec/internal/panellaunch"
 	"github.com/mrmaxsteel/mindspec/internal/termsafe"
+	"github.com/mrmaxsteel/mindspec/internal/workspace"
 	"github.com/spf13/cobra"
 )
 
@@ -353,7 +354,14 @@ func runPanelLaunch(cmd *cobra.Command, args []string) (runErr error) {
 			return err
 		}
 		target := panel.ToolTarget{Step: step, Generation: generation, Kind: "slot", Dir: reg.Dir, Spec: reg.Panel.Spec, Panel: reg.Slug(), Slot: args[1], Round: reg.Panel.Round, Attempt: in.Attempt, AttemptDir: dir}
-		argv = panellaunch.AttachArgv(argv, panellaunch.CodexAttach(executable, root, target))
+		// The server runs outside the spec checkout. Keep the config root
+		// selected by this launch instead of selecting again from its cwd.
+		cwd, err := os.Getwd()
+		if err != nil {
+			return err
+		}
+		toolRoot := workspace.ConfigRoot(root, cwd)
+		argv = panellaunch.AttachArgv(argv, panellaunch.CodexAttach(executable, toolRoot, target))
 		template, _ := json.Marshal(argv)
 		start := panel.LaunchRecord{Step: step, Generation: generation, Record: panel.RecordLaunch, Spec: panelRecordSpec(reg.Panel), Panel: reg.Slug(), Slot: args[1], Round: reg.Panel.Round, Attempt: in.Attempt, Family: resolved.Family, Model: resolved.Model, Status: "started", RunnerKind: "process", RunnerSource: resolved.RunnerSource, ArgvSHA256: panellaunch.Hash(template), NonceSHA256: panellaunch.Hash([]byte(in.Nonce)), TokenSHA256: tokenHash, CreatedAt: time.Now().UTC().Format(time.RFC3339Nano)}
 		timeout := time.Hour
