@@ -19,13 +19,13 @@ permissions:
 #
 # The permanent CI gate against re-introduction of the dep is the
 # specgate test at `internal/specgate/verify_no_agentmind_dep_test.go`,
-# which runs in the regular `go test -short ./...` invocation below.
+# which runs in the rest test shard below.
 # See ADR-0027 for the architectural rationale.
 
 jobs:
   # HC-1 keystone (spec 094): the adversarial redaction golden-corpus gate
   # runs as its OWN dedicated, always-run job — not merely a step inside
-  # `test` — so a redaction leak is a distinct, required, non-skippable
+  # a test shard — so a redaction leak is a distinct, required, non-skippable
   # status that can never be masked by an unrelated matrix entry
   # (codex-completeness). It has no `if:` guard and no continue-on-error,
   # and runs `-race` over the whole redact + version surface including the
@@ -41,9 +41,13 @@ jobs:
       - name: Redaction + version privacy gate
         run: go test -race ./internal/redact/... ./internal/version/...
 
-  test:
-    name: Test
+  test-shard:
+    name: Test (${{ matrix.shard }})
     runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [cmd, kernel, rest]
     steps:
       - uses: actions/checkout@v4
 
@@ -58,13 +62,75 @@ jobs:
 
       # HC-1 keystone (spec 094): the adversarial redaction golden-corpus
       # gate, ALSO run inline here (in addition to the dedicated
-      # redaction-gate job above and `./...` below) so a redaction leak
+      # redaction-gate job above and the rest shard below) so a redaction leak
       # fails the build loudly and visibly, never as an advisory.
       - name: Redaction golden-corpus gate (spec 094 HC-1)
+        if: matrix.shard == 'rest'
         run: go test ./internal/redact/...
 
       - name: Run tests
-        run: go test -short -race -timeout 30m -coverprofile=coverage.out -covermode=atomic ./...
+        env:
+          TEST_SHARD: ${{ matrix.shard }}
+        run: |
+          case "$TEST_SHARD" in
+            cmd) packages=(./cmd/mindspec) ;;
+            kernel) packages=(./internal/next/kernel) ;;
+            rest)
+              package_list=$(go list ./...)
+              package_list=$(printf '%s\n' "$package_list" | awk '
+                $0 != "github.com/mrmaxsteel/mindspec/cmd/mindspec" &&
+                $0 != "github.com/mrmaxsteel/mindspec/internal/next/kernel"
+              ')
+              if [ -z "$package_list" ]; then
+                echo "::error::The rest package list is empty."
+                exit 1
+              fi
+              mapfile -t packages <<< "$package_list"
+              ;;
+            *) exit 1 ;;
+          esac
+          go test -short -race -timeout 30m -coverprofile="coverage-${TEST_SHARD}.out" -covermode=atomic "${packages[@]}"
+
+      - name: Upload shard coverage
+        uses: actions/upload-artifact@v4
+        with:
+          name: coverage-${{ matrix.shard }}
+          path: coverage-${{ matrix.shard }}.out
+          if-no-files-found: error
+
+  test:
+    name: Test
+    runs-on: ubuntu-latest
+    needs: [test-shard]
+    if: always()
+    steps:
+      - name: Check shard results
+        env:
+          SHARD_RESULT: ${{ needs.test-shard.result }}
+        run: |
+          if [ "$SHARD_RESULT" != success ]; then
+            echo "::error::Test shards did not all pass: $SHARD_RESULT"
+            exit 1
+          fi
+
+      - name: Download shard coverage
+        uses: actions/download-artifact@v4
+        with:
+          pattern: coverage-*
+          path: coverage-profiles
+          merge-multiple: true
+
+      - name: Merge coverage
+        run: |
+          profiles=(coverage-profiles/coverage-{cmd,kernel,rest}.out)
+          printf 'mode: atomic\n' > coverage.out
+          awk '
+            FNR == 1 {
+              if ($0 != "mode: atomic") exit 1
+              next
+            }
+            { print }
+          ' "${profiles[@]}" >> coverage.out
 
       - name: Upload coverage
         uses: actions/upload-artifact@v4

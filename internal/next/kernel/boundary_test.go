@@ -6,6 +6,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strconv"
 	"strings"
 	"testing"
@@ -102,19 +103,18 @@ func TestS134Boundary_CIInstall(t *testing.T) {
 		t.Fatal(err)
 	}
 	text := string(ci)
-	test := strings.Index(text, "\n  test:")
+	test := strings.Index(text, "\n  test-shard:")
 	if test < 0 {
-		t.Fatal("test job missing")
+		t.Fatal("test-shard job missing")
 	}
-	end := strings.Index(text[test:], "\n  build:")
-	if end < 0 {
-		t.Fatal("test job end missing")
+	job := text[test+1:]
+	if next := regexp.MustCompile(`\n  [A-Za-z_][A-Za-z0-9_-]*:`).FindStringIndex(job); next != nil {
+		job = job[:next[0]]
 	}
-	job := text[test : test+end]
 	install := strings.Index(job, "scripts/ci-install-bd.sh")
 	tests := strings.Index(job, "go test")
 	if install < 0 || tests < 0 || install > tests {
-		t.Fatal("bd install must precede go test in the test job")
+		t.Fatal("bd install must precede go test in the test-shard job")
 	}
 	script, err := os.ReadFile(filepath.Join(root, "scripts", "ci-install-bd.sh"))
 	if err != nil {
