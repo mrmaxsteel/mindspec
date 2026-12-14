@@ -23,7 +23,7 @@ func submissionTokenRecoveryRows() []refusalRecoveryRow {
 		shape, message string
 	}{
 		{"noCurrentLease", 1, "no-lease", "step has no current lease"},
-		{"prepareSubmission", 1, "lease-token", "lease tokens do not authorise agent submissions"},
+		{"prepareSubmission", 1, "lease-token", "lease tokens do not authorize agent submissions"},
 		{"prepareSubmission", 2, "evidence-kind", "artifact does not fit the step kind"},
 		{"prepareSubmission", 3, "credential", "payload must not contain the submission credential"},
 		{"prepareSubmission", 4, "target-step", "payload target differs from the step"},

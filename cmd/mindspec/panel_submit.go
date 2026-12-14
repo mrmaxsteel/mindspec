@@ -261,7 +261,7 @@ func runPanelSubmit(cmd *cobra.Command, args []string) error {
 		}
 		legacy, _ := cmd.Flags().GetString("lease")
 		if legacy != "" {
-			return guard.NewFailure("lease tokens do not authorise slot submissions", kernel.SubmissionRecovery(*state, head.Key()))
+			return guard.NewFailure("lease tokens do not authorize slot submissions", kernel.SubmissionRecovery(*state, head.Key()))
 		}
 		artifact, e := filepath.Abs(file)
 		if e != nil {
@@ -279,7 +279,7 @@ func runPanelSubmit(cmd *cobra.Command, args []string) error {
 			if e != nil {
 				return e
 			}
-			return guard.NewFailure("lease tokens do not authorise slot submissions", panel.SlotTokenRecovery(slug, slot, resolved.RunnerKind))
+			return guard.NewFailure("lease tokens do not authorize slot submissions", panel.SlotTokenRecovery(slug, slot, resolved.RunnerKind))
 		}
 		err = submit()
 	}

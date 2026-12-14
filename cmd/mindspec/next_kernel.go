@@ -25,7 +25,7 @@ func readNextKernelStates(root, spec string, targets ...string) ([]kernel.State,
 	if _, err := os.Stat(filepath.Join(root, ".beads")); os.IsNotExist(err) && os.Getenv("BEADS_DIR") == "" {
 		return nil, nil
 	}
-	states, _, err := probeKernelStates(root, spec, targetArgument(targets))
+	states, err := probeKernelStates(root, spec, targetArgument(targets))
 	return states, err
 }
 
@@ -37,30 +37,30 @@ func targetArgument(targets []string) string {
 }
 
 // probeKernelStates uses one discovery snapshot for all non-closed epics.
-func probeKernelStates(root, spec, target string) ([]kernel.State, bool, error) {
+func probeKernelStates(root, spec, target string) ([]kernel.State, error) {
 	store := kernel.NewStore(root, "", nil)
 	cwd, err := os.Getwd()
 	if err != nil {
-		return nil, false, err
+		return nil, err
 	}
 	spec, err = kernel.ResolveScope(store, cwd, spec, target)
 	if err != nil && strings.HasPrefix(err.Error(), "target has no spec epic\n") {
-		return nil, false, nil
+		return nil, nil
 	}
 	discovery := err != nil && target == "" && strings.Contains(err.Error(), "select a spec outside a spec worktree")
 	if err != nil && !discovery && !errors.Is(err, phase.ErrNoSpecID) {
-		return nil, false, err
+		return nil, err
 	}
 	if errors.Is(err, phase.ErrNoSpecID) {
 		epic, readErr := store.ReadKey(store.Epic)
 		if readErr != nil {
-			return nil, false, readErr
+			return nil, readErr
 		}
 		enrolled, readErr := store.EpicWitness(*epic, "")
 		if readErr != nil || !enrolled {
-			return nil, false, readErr
+			return nil, readErr
 		}
-		return nil, false, err
+		return nil, err
 	}
 	var rows []kernel.Record
 	if discovery {
@@ -69,12 +69,12 @@ func probeKernelStates(root, spec, target string) ([]kernel.State, bool, error) 
 		rows, err = store.All()
 	}
 	if err != nil {
-		return nil, discovery, err
+		return nil, err
 	}
 	if store.Spec == "" && store.Epic != "" {
 		epic, e := store.ReadKey(store.Epic)
 		if e != nil {
-			return nil, false, e
+			return nil, e
 		}
 		rows = append(rows, *epic)
 	}
@@ -89,19 +89,19 @@ func probeKernelStates(root, spec, target string) ([]kernel.State, bool, error) 
 			if !enrolled {
 				continue
 			}
-			return nil, discovery, e
+			return nil, e
 		}
 		if spec != "" && id != spec {
 			continue
 		}
 		dir, e := workspace.SpecDir(root, id)
 		if e != nil {
-			return nil, discovery, e
+			return nil, e
 		}
 		if discovery {
 			enrolled, e := kernel.EnrolmentWitness(r, rows, dir)
 			if e != nil {
-				return nil, true, e
+				return nil, e
 			}
 			if enrolled {
 				states = append(states, kernel.State{Enrolled: true})
@@ -112,16 +112,16 @@ func probeKernelStates(root, spec, target string) ([]kernel.State, bool, error) 
 		candidate.Epic = r.ID
 		state, e := kernel.ReadState(&candidate, id, dir)
 		if e != nil {
-			return nil, discovery, e
+			return nil, e
 		}
 		if state.Enrolled {
 			states = append(states, state)
 		}
 	}
 	if discovery && len(states) > 0 {
-		return nil, true, termsafe.NewFailure("select a spec outside a spec worktree", "rerun with --spec <id>")
+		return nil, termsafe.NewFailure("select a spec outside a spec worktree", "rerun with --spec <id>")
 	}
-	return states, discovery, nil
+	return states, nil
 }
 
 func runKernelNext(cmd *cobra.Command, root, spec, name string, pick int, signals []string, flagGiven bool, evidence string) (bool, error) {

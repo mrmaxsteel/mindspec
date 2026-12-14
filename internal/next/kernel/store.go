@@ -110,7 +110,7 @@ func (s *Store) All() ([]Record, error) { return s.all(true, false) }
 // ResolvedEpicRecords needs an epic proved unique for this spec.
 func (s *Store) ResolvedEpicRecords() ([]Record, error) { return s.all(true, true) }
 
-// EnrolmentRecords reads the scoped snapshot before initial epic labelling.
+// EnrolmentRecords reads the scoped snapshot before initial epic labeling.
 // The enrolment writer resolves its epic first and labels it after its gates.
 func (s *Store) EnrolmentRecords() ([]Record, error) { return s.all(false, false) }
 

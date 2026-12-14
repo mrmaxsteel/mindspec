@@ -361,7 +361,7 @@ func TestS135CmdAgentLeaseRefused(t *testing.T) {
 			}
 			argv := append([]string{}, args...)
 			argv[1], argv[2] = "--lease", lease.Token
-			refusal := s135AssertCmdRefusal(t, f, "", submitCmd, argv, "lease tokens do not authorise")
+			refusal := s135AssertCmdRefusal(t, f, "", submitCmd, argv, "lease tokens do not authorize")
 			if kind == "review-slot" && (!strings.Contains(refusal.Error(), "panel checkout") || strings.Contains(refusal.Error(), "mindspec lease")) {
 				t.Fatal("review-slot recovery names lease")
 			}

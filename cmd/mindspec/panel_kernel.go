@@ -102,7 +102,7 @@ func readPanelKernelState(root, spec string) (*kernel.State, error) {
 		}
 		return nil, nil
 	}
-	states, _, err := probeKernelStates(root, spec, "")
+	states, err := probeKernelStates(root, spec, "")
 	if err != nil {
 		var failure *termsafe.Failure
 		if errors.As(err, &failure) {

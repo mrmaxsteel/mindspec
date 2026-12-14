@@ -58,7 +58,7 @@ func prepareSubmission(s State, o SubmitOptions) (SubmitOptions, func(), error) 
 	o.Step = r.Key()
 	recovery := SubmissionRecovery(s, r.Key())
 	if o.Lease != "" {
-		return o, noop, termsafe.NewFailure("lease tokens do not authorise agent submissions", recovery)
+		return o, noop, termsafe.NewFailure("lease tokens do not authorize agent submissions", recovery)
 	}
 	if !o.Repair {
 		if (t.Kind == "implement" || t.Kind == "fix") && o.Record != "" || t.Kind == "review-slot" && o.Record != "" ||
