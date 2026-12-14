@@ -53,6 +53,7 @@ var inlineCompositionAllowlist = map[string]inlineEntry{
 // naming its covering gate.
 var joinWithIDAllowlist = map[string]joinEntry{
 	"internal/next/kernel/kerneltest/fixture.go fixture filepath.Join(...SpecID...)":       {Count: 1, Gate: "Test fixture: SpecID is selected from fixed literals in this function; the join must keep the flat fixture layout."},
+	"internal/next/kernel/kerneltest/template.go Template.New filepath.Join(...SpecID...)": {Count: 1, Gate: "Test fixture: Capture copies SpecID from fixed fixture values; Template.New restores that value and keeps the flat fixture layout."},
 	"internal/approve/document_gate.go trackedPlanDeferralIDs filepath.Join(...specID...)": {Count: 1, Gate: "ApprovePlan validates specID with validate.SpecID before trackedPlanDeferralIDs; the join selects tracked ledger paths and performs no write"},
 	"internal/complete/closing.go SpecLedgerPaths filepath.Join(...specID...)":             {Count: 1, Gate: "SpecDir(root, specID) validated the ID immediately above; its error returns before this flat-layout comparison Join (spec 130 R6.6)"},
 	"internal/contextpack/budgeter.go BuildBead filepath.Join(...specID...)":               {Count: 1, Gate: "in-func idvalidate.SpecID immediately before the Join - agent-writable bd-metadata spec_id provenance (round 6 O3), GATED, never allowlisted-with-a-false-gate"},
