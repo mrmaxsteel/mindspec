@@ -10,10 +10,11 @@ import (
 )
 
 func TestS134PanelRepanel_LaterRounds(t *testing.T) {
+	parallelFinalKernelTest(t)
 	for _, kind := range []string{"bead", "final"} {
 		for _, trigger := range []string{"subject-move", "refused-round"} {
 			t.Run(kind+"/"+trigger, func(t *testing.T) {
-				e := finalKernelFixture(t)
+				e := parallelFinalKernelFixture(t)
 				e.apply()
 				e.create(e.implement(0))
 				e.review("APPROVE")

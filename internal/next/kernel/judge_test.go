@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"reflect"
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/mrmaxsteel/mindspec/internal/next/kernel"
@@ -29,7 +30,25 @@ func judgeCommit(t *testing.T, f *kerneltest.Fixture, path, content string) stri
 	reducerGit(t, f, "update-ref", "HEAD", oid)
 	return oid
 }
+
+var judgeTemplate struct {
+	sync.Once
+	image         *kerneltest.Template
+	gate, subject string
+}
+
 func judgeFixture(t *testing.T) (*kerneltest.Fixture, string, string) {
+	t.Helper()
+	kerneltest.SetClock(t, fixedTime)
+	judgeTemplate.Do(func() {
+		f, gate, subject := buildJudgeFixture(t)
+		judgeTemplate.image = kerneltest.Capture(f)
+		judgeTemplate.gate, judgeTemplate.subject = gate, subject
+	})
+	return judgeTemplate.image.New(t), judgeTemplate.gate, judgeTemplate.subject
+}
+
+func buildJudgeFixture(t *testing.T) (*kerneltest.Fixture, string, string) {
 	t.Helper()
 	f := reducerFixture(t)
 	branch, err := workspace.BeadBranch(f.Items[0])
@@ -62,7 +81,7 @@ func judgeSubmit(t *testing.T, f *kerneltest.Fixture, gate string, j kernel.Judg
 	t.Helper()
 	id := gate + ".judge.a1"
 	lease := leaseActor(t, f, id, kernel.LeaseDeps{})
-	reg, _, err := kernel.Decode[kernel.RegistrationRecord](f.State().Records[gate].Metadata, kernel.KeyRegistration)
+	reg, _, err := kernel.Decode[kernel.RegistrationRecord](f.Record(gate).Metadata, kernel.KeyRegistration)
 	f.Must(err)
 	artifact := judgeArtifact(t, f, j, reg.Slug)
 	out, err := submitActor(t, f, kernel.SubmitOptions{Step: id, Token: lease.SubmissionToken, Record: artifact})

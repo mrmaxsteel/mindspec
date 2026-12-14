@@ -466,7 +466,7 @@ func lensE2EApprove(t *testing.T, e *kernelE2E, count int) {
 	}
 }
 func TestS134PanelRepanel_DefaultRosterAndComplete(t *testing.T) {
-	e := finalKernelFixture(t, "enforcement:\n  panel_gate: false\nauto_open_finalize_pr: false\npanel: {}\n")
+	e := parallelFinalKernelFixture(t, "enforcement:\n  panel_gate: false\nauto_open_finalize_pr: false\npanel: {}\n")
 	e.apply()
 	e.create(e.implement(0))
 	cfg, err := config.Load(e.f.Root)
@@ -613,9 +613,10 @@ func TestS134PanelCreate_LensPassedThenSubjectMove(t *testing.T) {
 	}
 }
 func TestS134PanelRepanel_RejudgeCurrentLens(t *testing.T) {
+	parallelFinalKernelTest(t)
 	for _, closed := range []bool{false, true} {
 		t.Run(fmt.Sprint(closed), func(t *testing.T) {
-			e := finalKernelFixture(t)
+			e := parallelFinalKernelFixture(t)
 			e.apply()
 			e.create(e.implement(0))
 			e.review("APPROVE")

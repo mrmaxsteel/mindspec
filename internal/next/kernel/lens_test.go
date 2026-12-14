@@ -28,11 +28,11 @@ func lensFixture(t *testing.T) (*kerneltest.Fixture, string, string) {
 }
 func lensRecordFor(t *testing.T, f *kerneltest.Fixture, gate, id, text string) kernel.LensRecord {
 	t.Helper()
-	round, _, err := kernel.Decode[kernel.GateRound](f.State().Records[gate].Metadata, kernel.KeyRound)
+	round, _, err := kernel.Decode[kernel.GateRound](f.Record(gate).Metadata, kernel.KeyRound)
 	f.Must(err)
 	cfg, err := config.Load(f.Root)
 	f.Must(err)
-	tuple, _, err := f.State().Records[gate].Tuple()
+	tuple, _, err := f.Record(gate).Tuple()
 	f.Must(err)
 	kind := "bead"
 	if tuple.WorkItem == "" {
@@ -56,9 +56,9 @@ func submitLens(t *testing.T, f *kerneltest.Fixture, id string, lease kernel.Lea
 }
 func closeDraftLens(t *testing.T, f *kerneltest.Fixture, gate string) {
 	t.Helper()
-	round, _, err := kernel.Decode[kernel.GateRound](f.State().Records[gate].Metadata, kernel.KeyRound)
+	round, _, err := kernel.Decode[kernel.GateRound](f.Record(gate).Metadata, kernel.KeyRound)
 	f.Must(err)
-	if f.State().Records[round.Lens].Status == "closed" {
+	if f.Record(round.Lens).Status == "closed" {
 		return
 	}
 	lease := leaseActor(t, f, round.Lens, kernel.LeaseDeps{})
@@ -66,7 +66,7 @@ func closeDraftLens(t *testing.T, f *kerneltest.Fixture, gate string) {
 	// Use the same default record as the Authorise seeder.
 	cfg, err := config.Load(f.Root)
 	f.Must(err)
-	tuple, _, err := f.State().Records[gate].Tuple()
+	tuple, _, err := f.Record(gate).Tuple()
 	f.Must(err)
 	kind := "bead"
 	if tuple.WorkItem == "" {

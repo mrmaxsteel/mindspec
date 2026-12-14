@@ -138,6 +138,19 @@ func (f *Fixture) State() kernel.State {
 	f.Must(err)
 	return s
 }
+
+// Record reads fresh tracker data without reading Git refs or panel files.
+// Seeders use it when they need only one record's metadata or status.
+func (f *Fixture) Record(id string) kernel.Record {
+	f.t.Helper()
+	f.Store.ResetIndex()
+	r, err := f.Store.Lookup(id)
+	f.Must(err)
+	if r == nil {
+		return kernel.Record{}
+	}
+	return *r
+}
 func (f *Fixture) Create(id, parent string) *kernel.Record {
 	f.t.Helper()
 	tuple, err := kernelid.Parse(id)

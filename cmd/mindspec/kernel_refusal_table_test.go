@@ -19,6 +19,8 @@ import (
 )
 
 func TestS134SubmitCmd_RefusalProducers(t *testing.T) {
+	matrix := newProcessMatrix(t)
+	defer matrix.Finish()
 	bin := buildMindspecBinary(t)
 	for _, producer := range []string{
 		"checkLens.unknown-field", "checkLens.nested-unknown", "checkLens.missing", "checkLens.extra", "checkLens.empty", "checkLens.repeated", "checkLens.adversarial", "checkLens.two-bad", "checkLens.nil", "checkLens.step", "panelCreate.lens",
@@ -31,7 +33,7 @@ func TestS134SubmitCmd_RefusalProducers(t *testing.T) {
 		"SlotLineageHead.none", "judgement.path-cover", "judge.round-panel",
 		"judge.changed-paths", "judge.prior-read", "judge.prior-locate", "judge.round-read",
 	} {
-		t.Run(producer, func(t *testing.T) {
+		matrix.Run(producer, func(t *testing.T) {
 			if strings.HasPrefix(producer, "checkLens.") || producer == "panelCreate.lens" {
 				binaryLensRefusal(t, bin, producer)
 				return

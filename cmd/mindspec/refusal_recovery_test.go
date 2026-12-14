@@ -164,15 +164,19 @@ func lensRepairRecoveryRows() []refusalRecoveryRow {
 }
 
 func TestS135RefusalRecovery(t *testing.T) {
-	refusalRecoveryParent = t
-	refusalRecoveryBases = map[string]refusalRecoveryBase{}
-	t.Cleanup(func() { refusalRecoveryParent = nil; refusalRecoveryBases = nil })
-	t.Setenv("GIT_CONFIG_GLOBAL", "/dev/null")
-	t.Setenv("GIT_CONFIG_SYSTEM", "/dev/null")
-	t.Setenv("GIT_TERMINAL_PROMPT", "0")
-	t.Setenv("GIT_ASKPASS", "/usr/bin/false")
+	matrix := newProcessMatrix(t)
+	defer matrix.Finish()
+	if matrix.child || matrix.local {
+		refusalRecoveryParent = t
+		refusalRecoveryBases = map[string]refusalRecoveryBase{}
+		t.Cleanup(func() { refusalRecoveryParent = nil; refusalRecoveryBases = nil })
+		t.Setenv("GIT_CONFIG_GLOBAL", "/dev/null")
+		t.Setenv("GIT_CONFIG_SYSTEM", "/dev/null")
+		t.Setenv("GIT_TERMINAL_PROMPT", "0")
+		t.Setenv("GIT_ASKPASS", "/usr/bin/false")
+	}
 	for _, row := range refusalRecoveryRows {
-		t.Run(row.site, func(t *testing.T) {
+		matrix.Run(row.site, func(t *testing.T) {
 			c := row.setup(t)
 			if c.repeatReason != "" {
 				covered := false

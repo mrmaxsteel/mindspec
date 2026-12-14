@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"reflect"
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/mrmaxsteel/mindspec/internal/config"
@@ -27,9 +28,35 @@ func kernelPanelFixture(t *testing.T) (*kerneltest.Fixture, string, string) {
 	return kernelPanelFixtureIDs(t, true)
 }
 
+type kernelPanelTemplate struct {
+	sync.Once
+	image      *kerneltest.Template
+	gate, head string
+}
+
+var kernelPanelTemplates [2]kernelPanelTemplate
+
 // kernelPanelFixtureIDs takes the store identity mode. A test in which the
 // binary creates records uses the binary's mode, so all rows share one grammar.
 func kernelPanelFixtureIDs(t *testing.T, native bool) (*kerneltest.Fixture, string, string) {
+	t.Helper()
+	index := 0
+	if native {
+		index = 1
+	}
+	cached := &kernelPanelTemplates[index]
+	cached.Do(func() {
+		f, gate, head := buildKernelPanelFixture(t, native)
+		cached.image = kerneltest.Capture(f)
+		cached.gate, cached.head = gate, head
+	})
+	f := cached.image.New(t)
+	withTestChdir(t, f.Root)
+	bindKernelPanelFixture(t, f)
+	return f, cached.gate, cached.head
+}
+
+func buildKernelPanelFixture(t *testing.T, native bool) (*kerneltest.Fixture, string, string) {
 	t.Helper()
 	f := kerneltest.Enrolled(t, kerneltest.WithFake(native))
 	withTestChdir(t, f.Root)
@@ -50,14 +77,20 @@ func kernelPanelFixtureIDs(t *testing.T, native bool) (*kerneltest.Fixture, stri
 	f.Create(impl, f.Items[0])
 	kernelPanelClose(t, f, impl, head)
 	f.Must(f.Store.WriteMetadata(impl, kernel.Metadata(kernel.KeyLease, kernel.LeaseRecord{Generation: 1, ClaimBase: head})))
+	bindKernelPanelFixture(t, f)
+	return f, f.Items[0] + ".review", head
+}
+
+func bindKernelPanelFixture(t *testing.T, f *kerneltest.Fixture) {
+	t.Helper()
 	old := panelKernelStateFn
 	panelKernelStateFn = func(_, _ string) (*kernel.State, error) { s := f.State(); return &s, nil }
 	t.Cleanup(func() { panelKernelStateFn = old })
 	oldMeta := panelSubmitMetadataFn
 	panelSubmitMetadataFn = func(string) (map[string]interface{}, error) { return map[string]interface{}{}, nil }
 	t.Cleanup(func() { panelSubmitMetadataFn = oldMeta })
-	return f, f.Items[0] + ".review", head
 }
+
 func kernelPanelClose(t *testing.T, f *kerneltest.Fixture, id, head string) {
 	t.Helper()
 	receipt := kernel.Receipt{Kind: "passed", Path: "proof.txt", Commit: head, Blob: actorCmdGit(t, f, "rev-parse", head+":proof.txt")}
@@ -70,15 +103,16 @@ func kernelPanelClose(t *testing.T, f *kerneltest.Fixture, id, head string) {
 }
 func kernelPanelAuthorise(f *kerneltest.Fixture, gate, head string, n, size int) {
 	slots := []string{}
-	s := f.State()
-	base := gateBase(s, gate)
+	tuple, _, err := f.Record(gate).Tuple()
+	f.Must(err)
+	base := tuple.Gate
 	for i := 1; i <= size; i++ {
 		slots = append(slots, fmt.Sprintf("%s.r%d.R%d", base, n, i))
 	}
 	kerneltest.Authorise(f, gate, kernel.GateRound{Round: n, Subject: head, Slots: slots, SlotCount: size})
-	round, _, err := kernel.Decode[kernel.GateRound](f.State().Records[gate].Metadata, kernel.KeyRound)
+	round, _, err := kernel.Decode[kernel.GateRound](f.Record(gate).Metadata, kernel.KeyRound)
 	f.Must(err)
-	row := f.State().Records[round.Lens]
+	row := f.Record(round.Lens)
 	lease, _, err := kernel.Decode[kernel.LeaseRecord](row.Metadata, kernel.KeyLease)
 	f.Must(err)
 	if lease.Generation != 0 {
@@ -587,8 +621,10 @@ func kernelPanelVerdict(t *testing.T, f *kerneltest.Fixture, gate, head, slug, s
 		return panel.SubmitResolution{Family: "harness", Model: "test-model", RunnerKind: "harness", RunnerSource: "default"}, nil
 	})
 	f.Must(e)
-	id := fmt.Sprintf("%s.r%d.%s", gateBase(f.State(), gate), n, slot)
-	if _, ok := f.State().Records[id]; !ok {
+	tuple, _, err := f.Record(gate).Tuple()
+	f.Must(err)
+	id := fmt.Sprintf("%s.r%d.%s", tuple.Gate, n, slot)
+	if f.Record(id).ID == "" {
 		f.Create(id, gate)
 	}
 	kernelPanelCloseSlot(t, f, id, data)

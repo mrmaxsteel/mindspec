@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"reflect"
 	"strings"
+	"sync"
 	"testing"
 
 	"crypto/sha256"
@@ -16,7 +17,31 @@ import (
 	"os"
 )
 
+type tallyFixtureTemplate struct {
+	sync.Once
+	image         *kerneltest.Template
+	gate, subject string
+}
+
+var tallyTemplates [2]tallyFixtureTemplate
+
 func tallyJudgeFixture(t *testing.T, refused bool) (*kerneltest.Fixture, string, string) {
+	t.Helper()
+	kerneltest.SetClock(t, fixedTime)
+	index := 0
+	if refused {
+		index = 1
+	}
+	cached := &tallyTemplates[index]
+	cached.Do(func() {
+		f, gate, subject := buildTallyJudgeFixture(t, refused)
+		cached.image = kerneltest.Capture(f)
+		cached.gate, cached.subject = gate, subject
+	})
+	return cached.image.New(t), cached.gate, cached.subject
+}
+
+func buildTallyJudgeFixture(t *testing.T, refused bool) (*kerneltest.Fixture, string, string) {
 	t.Helper()
 	f := reducerFixture(t)
 	reducerGit(t, f, "switch", "bead/"+f.Items[0])

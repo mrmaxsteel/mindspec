@@ -16,9 +16,11 @@ import (
 
 func s135Probe(t *testing.T, enrolled bool) (*kerneltest.Fixture, string) {
 	t.Helper()
-	f := kerneltest.PreKernelSpec(t, kerneltest.WithFake(true))
+	var f *kerneltest.Fixture
 	if enrolled {
 		f = kerneltest.Enrolled(t, kerneltest.WithFake(true))
+	} else {
+		f = kerneltest.PreKernelSpec(t, kerneltest.WithFake(true))
 	}
 	withTestChdir(t, f.Root)
 	rebindWrite(t, f.Root, ".beads/config.yaml", "types.custom: gate,step\n")

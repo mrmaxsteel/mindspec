@@ -248,6 +248,7 @@ func TestS134State_EnrolledAndForeign(t *testing.T) {
 	}
 }
 func TestS134State_RealStore(t *testing.T) {
+	t.Parallel()
 	f := kerneltest.Enrolled(t)
 	s := f.State()
 	r := s.Records[f.Items[1]]
@@ -379,6 +380,7 @@ func TestS134Store_RequireStepType(t *testing.T) {
 }
 
 func TestS134State_PreKernelForeignWitness(t *testing.T) {
+	t.Parallel()
 	for _, mode := range []string{"fallback", "native", "real"} {
 		t.Run(mode, func(t *testing.T) {
 			var options []kerneltest.Option

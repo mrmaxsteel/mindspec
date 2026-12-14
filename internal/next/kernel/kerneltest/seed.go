@@ -16,13 +16,14 @@ import (
 )
 
 func PassGate(f *Fixture, gate, subject string) {
-	round, has, err := kernel.Decode[kernel.GateRound](f.State().Records[gate].Metadata, kernel.KeyRound)
+	gateRecord := f.Record(gate)
+	round, has, err := kernel.Decode[kernel.GateRound](gateRecord.Metadata, kernel.KeyRound)
 	f.Must(err)
 	if !has {
 		round = kernel.GateRound{Round: 1, Subject: subject, SlotCount: 3, Slots: []string{}}
 	}
 	round.Subject = subject
-	reg, has, err := kernel.Decode[kernel.RegistrationRecord](f.State().Records[gate].Metadata, kernel.KeyRegistration)
+	reg, has, err := kernel.Decode[kernel.RegistrationRecord](gateRecord.Metadata, kernel.KeyRegistration)
 	f.Must(err)
 	if !has {
 		reg = kernel.RegistrationRecord{Slug: gate, Round: round.Round, Subject: subject}
@@ -65,7 +66,7 @@ func seedPassingSlots(f *Fixture, gate string, reg kernel.RegistrationRecord) {
 		})
 		f.Must(err)
 		id := fmt.Sprintf("%s.r%d.%s", tuple.Gate, reg.Round, slot)
-		if _, exists := f.State().Records[id]; !exists {
+		if f.Record(id).ID == "" {
 			f.Create(id, gate)
 			f.Must(f.Store.WriteMetadata(id, kernel.Metadata(kernel.KeySubject, kernel.Subject{Commit: reg.Subject})))
 		}
@@ -118,7 +119,7 @@ func OpenDecision(f *Fixture, gate, cause string, round int, options ...string) 
 	tuple, err := kernelid.Parse(id)
 	f.Must(err)
 	metadata := kernel.Metadata(kernel.KeyDecision, kernel.DecisionRecord{Gate: tuple.Gate, Cause: cause, Options: options})
-	roundRecord, _, err := kernel.Decode[kernel.GateRound](f.State().Records[gate].Metadata, kernel.KeyRound)
+	roundRecord, _, err := kernel.Decode[kernel.GateRound](f.Record(gate).Metadata, kernel.KeyRound)
 	f.Must(err)
 	if roundRecord.Verify != "" {
 		metadata[kernel.KeyFrom] = kernel.From(roundRecord.Verify)
@@ -159,7 +160,7 @@ func Register(f *Fixture, gate string, registration kernel.RegistrationRecord) {
 	}
 	cfg, err := config.Load(f.Root)
 	f.Must(err)
-	round, hasRound, err := kernel.Decode[kernel.GateRound](f.State().Records[gate].Metadata, kernel.KeyRound)
+	round, hasRound, err := kernel.Decode[kernel.GateRound](f.Record(gate).Metadata, kernel.KeyRound)
 	f.Must(err)
 	if !hasRound {
 		// Registration-only fixtures can deliberately lack authorization. Keep
@@ -183,9 +184,9 @@ func Register(f *Fixture, gate string, registration kernel.RegistrationRecord) {
 			kernel.KeyRecord: string(data), kernel.KeyClose: kernel.Receipt{Kind: "passed", Generation: 1, RecordSHA256: fmt.Sprintf("%x", sha256.Sum256(data))},
 		}))
 		closeRecord(f, id)
-	} else if round.Lens == "" || f.State().Records[round.Lens].Status != "closed" {
+	} else if round.Lens == "" || f.Record(round.Lens).Status != "closed" {
 		Authorise(f, gate, round) //nolint:misspell // A registration fixture starts after lens close.
-		round, _, err = kernel.Decode[kernel.GateRound](f.State().Records[gate].Metadata, kernel.KeyRound)
+		round, _, err = kernel.Decode[kernel.GateRound](f.Record(gate).Metadata, kernel.KeyRound)
 		f.Must(err)
 	}
 	rosterRound := round
@@ -193,7 +194,9 @@ func Register(f *Fixture, gate string, registration kernel.RegistrationRecord) {
 	selected, err := kernel.RoundReviewerSlots(cfg, gateKind, rosterRound)
 	f.Must(err)
 	roster := []panel.RosterSlot{}
-	lenses, err := kernel.RoundLenses(f.State(), round)
+	lenses, err := kernel.RoundLenses(kernel.State{Records: map[string]kernel.Record{
+		round.Lens: f.Record(round.Lens),
+	}}, round)
 	f.Must(err)
 	for i, slot := range registration.Slots {
 		r := selected[i]
@@ -222,9 +225,8 @@ func Register(f *Fixture, gate string, registration kernel.RegistrationRecord) {
 	}
 	snapshot := panel.Panel{Orchestrated: true, KernelGate: gate, Scope: round.Paths, VerdictSchema: 2, BeadID: beadID, Spec: f.SpecID, Target: target, Round: registration.Round, ExpectedReviewers: len(roster), ReviewerCountSource: "explicit", ReviewedHeadSHA: registration.Subject, SubjectDigest: digest, Gate: gateKind, Roster: roster, Telemetry: "required"}
 	var createdSlots []string
-	state := f.State()
 	for _, id := range round.Slots {
-		if _, exists := state.Records[id]; !exists {
+		if f.Record(id).ID == "" {
 			createdSlots = append(createdSlots, id)
 		}
 	}
@@ -283,7 +285,7 @@ func Verify(f *Fixture, gate string, record kernel.VerifyRecord, findings []kern
 		kernel.KeyClose:   kernel.Receipt{Kind: "passed", Generation: 1, RecordSHA256: digest, At: at.Format(time.RFC3339Nano)},
 	}))
 	closeRecord(f, id)
-	round, has, err := kernel.Decode[kernel.GateRound](f.State().Records[gate].Metadata, kernel.KeyRound)
+	round, has, err := kernel.Decode[kernel.GateRound](f.Record(gate).Metadata, kernel.KeyRound)
 	f.Must(err)
 	if has {
 		round.Verify = id
@@ -296,7 +298,8 @@ func Verify(f *Fixture, gate string, record kernel.VerifyRecord, findings []kern
 func Lens(f *Fixture, gate string, record kernel.LensRecord) string {
 	f.t.Helper()
 	f.Create(record.Step, gate)
-	round, _, err := kernel.Decode[kernel.GateRound](f.State().Records[gate].Metadata, kernel.KeyRound)
+	gateRecord := f.Record(gate)
+	round, _, err := kernel.Decode[kernel.GateRound](gateRecord.Metadata, kernel.KeyRound)
 	f.Must(err)
 	data, err := json.Marshal(record)
 	f.Must(err)
@@ -305,7 +308,7 @@ func Lens(f *Fixture, gate string, record kernel.LensRecord) string {
 		kernel.KeySubject: kernel.Subject{Commit: round.Subject}, kernel.KeyRound: kernel.LensAuthorization(round), kernel.KeyRecord: string(data),
 		kernel.KeyClose: kernel.Receipt{Kind: "passed", Generation: 1, RecordSHA256: fmt.Sprintf("%x", sha256.Sum256(data))},
 	}
-	if scope, has, err := kernel.Decode[kernel.RePanel](f.State().Records[gate].Metadata, kernel.KeyRePanel); err != nil {
+	if scope, has, err := kernel.Decode[kernel.RePanel](gateRecord.Metadata, kernel.KeyRePanel); err != nil {
 		f.Must(err)
 	} else if has {
 		metadata[kernel.KeyRePanel] = scope

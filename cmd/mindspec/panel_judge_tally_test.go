@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"reflect"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -16,7 +17,34 @@ import (
 	"github.com/mrmaxsteel/mindspec/internal/panel/paneltest"
 )
 
+type judgePanelTemplate struct {
+	sync.Once
+	image      *kerneltest.Template
+	gate, head string
+}
+
+var judgePanelTemplates [2]judgePanelTemplate
+
 func judgePanelFixture(t *testing.T, stray bool) (*kerneltest.Fixture, string, string, string) {
+	t.Helper()
+	kerneltest.SetClock(t, time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC))
+	index := 0
+	if stray {
+		index = 1
+	}
+	cached := &judgePanelTemplates[index]
+	cached.Do(func() {
+		f, gate, head, _ := buildJudgePanelFixture(t, stray)
+		cached.image = kerneltest.Capture(f)
+		cached.gate, cached.head = gate, head
+	})
+	f := cached.image.New(t)
+	withTestChdir(t, f.Root)
+	bindKernelPanelFixture(t, f)
+	return f, cached.gate, cached.head, filepath.Join(f.SpecDir, "reviews", "review")
+}
+
+func buildJudgePanelFixture(t *testing.T, stray bool) (*kerneltest.Fixture, string, string, string) {
 	t.Helper()
 	kerneltest.SetClock(t, time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC))
 	f, gate, _ := kernelPanelFixture(t)
@@ -43,8 +71,9 @@ func panelJudgeSubmit(t *testing.T, f *kerneltest.Fixture, gate, old, newest, va
 	_, err := kernel.NextAction(f.State(), true)
 	f.Must(err)
 	judge := ""
-	for _, id := range f.State().Steps {
-		r := f.State().Records[id]
+	state := f.State()
+	for _, id := range state.Steps {
+		r := state.Records[id]
 		tuple, _, _ := r.Tuple()
 		if tuple.Kind == "change-judge" && r.Status != "closed" {
 			judge = id
@@ -256,9 +285,10 @@ func TestS134PanelRefute_LimitReattempt(t *testing.T) {
 }
 
 func TestS134JudgeCmd_OpenTallyOutcomes(t *testing.T) {
+	parallelFinalKernelTest(t)
 	for _, value := range []string{"carry-over", "re-panel"} {
 		t.Run(value, func(t *testing.T) {
-			e := finalKernelFixture(t)
+			e := parallelFinalKernelFixture(t)
 			e.apply()
 			e.create(e.implement(0))
 			item := e.f.Items[0]

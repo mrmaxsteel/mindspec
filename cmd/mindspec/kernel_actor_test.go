@@ -27,7 +27,26 @@ func actorCmdGit(t *testing.T, f *kerneltest.Fixture, args ...string) string {
 	}
 	return strings.TrimSpace(string(data))
 }
+
+var actorCmdTemplate struct {
+	sync.Once
+	image *kerneltest.Template
+	step  string
+}
+
 func actorCmdFixture(t *testing.T, options ...kerneltest.Option) (*kerneltest.Fixture, string) {
+	t.Helper()
+	if len(options) != 0 {
+		return buildActorCmdFixture(t, options...)
+	}
+	actorCmdTemplate.Do(func() {
+		f, step := buildActorCmdFixture(t)
+		actorCmdTemplate.image, actorCmdTemplate.step = kerneltest.Capture(f), step
+	})
+	return actorCmdTemplate.image.New(t), actorCmdTemplate.step
+}
+
+func buildActorCmdFixture(t *testing.T, options ...kerneltest.Option) (*kerneltest.Fixture, string) {
 	t.Helper()
 	f := kerneltest.Enrolled(t, append(options, kerneltest.WithFake(false))...)
 	actorCmdGit(t, f, "branch", "spec/"+f.SpecID)

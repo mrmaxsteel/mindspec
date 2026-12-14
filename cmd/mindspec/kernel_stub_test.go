@@ -12,6 +12,7 @@ import (
 )
 
 func TestS134VerbStub_PreKernelNoWrites(t *testing.T) {
+	t.Parallel()
 	f := kerneltest.PreKernelSpec(t)
 	if out, err := f.Command("git", "branch", "spec/"+f.SpecID); err != nil {
 		t.Fatalf("spec branch: %v %s", err, out)

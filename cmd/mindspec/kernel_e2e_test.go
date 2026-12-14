@@ -29,6 +29,7 @@ type kernelE2E struct {
 	t                                      *testing.T
 	f                                      *kerneltest.Fixture
 	bin, proof, cwd, note, bug, unlabelled string
+	trackerBin                             string
 	seen                                   map[string]bool
 }
 
@@ -83,7 +84,12 @@ func newKernelE2EWithConfig(t *testing.T, bin string, f *kerneltest.Fixture, doc
 // newKernelE2EWithPlan lets a caller change the plan text before plan approval.
 func newKernelE2EWithPlan(t *testing.T, bin string, f *kerneltest.Fixture, docs, panelConfig string, editPlan func(string) string, sizes ...int) *kernelE2E {
 	t.Helper()
-	e := &kernelE2E{t: t, f: f, bin: bin}
+	return newKernelE2EWithTracker(t, bin, f, docs, panelConfig, editPlan, "", sizes...)
+}
+
+func newKernelE2EWithTracker(t *testing.T, bin string, f *kerneltest.Fixture, docs, panelConfig string, editPlan func(string) string, tracker string, sizes ...int) *kernelE2E {
+	t.Helper()
+	e := &kernelE2E{t: t, f: f, bin: bin, trackerBin: tracker}
 	root := f.Root
 	t.Logf("sandbox %s", root)
 	size := 3
@@ -123,7 +129,11 @@ func newKernelE2EWithPlan(t *testing.T, bin string, f *kerneltest.Fixture, docs,
 	var epic kernel.Record
 	e.must(json.Unmarshal(e.tracker("create", "--title", "[SPEC 001-x] Example", "--type", "epic", "--metadata", `{"spec_id":"001-x","mindspec_phase":"plan"}`, "--json"), &epic))
 	f.Epic = epic.ID
-	f.Store = kernel.NewStore(root, f.Epic, kerneltest.Runner(t, root))
+	run := kerneltest.Runner(t, root)
+	if tracker != "" {
+		run = func(args ...string) ([]byte, error) { return f.Command(tracker, args...) }
+	}
+	f.Store = kernel.NewStore(root, f.Epic, run)
 	planOutput := e.ok("plan", "approve", f.SpecID)
 	if !strings.Contains(planOutput, "mindspec next-action "+shellQuoteTarget(f.SpecID)+" --apply") || strings.Contains(planOutput, "Plan is approved. Run `mindspec next`") || strings.Contains(planOutput, "**No active worktree.** Run `mindspec next`") {
 		t.Fatalf("new approval did not direct the kernel loop: %s", planOutput)
@@ -163,7 +173,11 @@ func (e *kernelE2E) git(root string, args ...string) string {
 func (e *kernelE2E) tracker(args ...string) []byte {
 	e.t.Helper()
 	defer e.f.Store.ResetIndex()
-	out, err := e.f.Command("bd", args...)
+	name := e.trackerBin
+	if name == "" {
+		name = "bd"
+	}
+	out, err := e.f.Command(name, args...)
 	if err != nil {
 		e.t.Fatalf("sandbox tracker %v: %v %s", args, err, out)
 	}

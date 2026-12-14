@@ -37,21 +37,31 @@ func subjectFilesCommit(t *testing.T, f *kerneltest.Fixture, branch string, file
 
 func TestS134Subject_RegistrationBoundary(t *testing.T) {
 	for _, final := range []bool{false, true} {
+		var image *kerneltest.Template
 		for _, mode := range []string{"untracked-panel", "untracked-ledger", "untracked-same-slug", "untracked-link-panel", "untracked-link-ledger", "ignored-panel", "leaf-physical", "leaf-lexical", "parent-lexical", "tracked-panel", "tracked-ledger", "same-commit-panel", "same-commit-ledger", "stored-panel"} {
 			t.Run(fmt.Sprintf("final=%t/%s", final, mode), func(t *testing.T) {
-				f := reducerFixture(t)
+				kerneltest.SetClock(t, fixedTime)
+				if image == nil {
+					f := reducerFixture(t)
+					gate, slug := f.Items[0]+".review", "panel"
+					if final {
+						gate, slug = f.Epic+".final", "review"
+						for _, item := range f.Items {
+							doneItem(t, f, item)
+						}
+						registerGate(t, f, gate, slug, 1)
+						kerneltest.PassGate(f, gate, gateHead(t, f, gate))
+					} else {
+						passingPanel(t, f)
+					}
+					reduce(t, f, true)
+					image = kerneltest.Capture(f)
+				}
+				f := image.New(t)
 				gate, branch, slug := f.Items[0]+".review", "bead/"+f.Items[0], "panel"
 				if final {
 					gate, branch, slug = f.Epic+".final", "spec/"+f.SpecID, "review"
-					for _, item := range f.Items {
-						doneItem(t, f, item)
-					}
-					registerGate(t, f, gate, slug, 1)
-					kerneltest.PassGate(f, gate, gateHead(t, f, gate))
-				} else {
-					passingPanel(t, f)
 				}
-				reduce(t, f, true)
 				old := recoveryRound(t, f, gate)
 				if !final {
 					f.Must(kernel.CheckPassedGate(f.State(), gate))

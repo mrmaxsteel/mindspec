@@ -1,15 +1,12 @@
 package main
 
 import (
-	"context"
 	"encoding/json"
 	"fmt"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/mrmaxsteel/mindspec/internal/config"
 	"github.com/mrmaxsteel/mindspec/internal/contextpack"
@@ -310,14 +307,7 @@ func runRepairRequirements(t *testing.T, spec string) (string, error) {
 	return b.String(), err
 }
 func TestS135FinalBriefBinary(t *testing.T) {
-	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
-	defer cancel()
-	build := exec.CommandContext(ctx, "make", "build")
-	build.Dir = repoRootFromTestDir(t)
-	if out, err := build.CombinedOutput(); err != nil {
-		t.Fatalf("make build: %v %s", err, out)
-	}
-	bin := filepath.Join(build.Dir, "bin", "mindspec")
+	bin := finalKernelBinary(t)
 	f, _ := actorCmdFixture(t)
 	subjectCLIWrite(t, f.Root, ".mindspec/config.yaml", "enforcement:\n  panel_gate: false\n")
 	subjectCLIWrite(t, f.Root, ".beads/config.yaml", "types.custom: step,gate\n")
@@ -327,7 +317,8 @@ func TestS135FinalBriefBinary(t *testing.T) {
 	actorCmdGit(t, f, "update-ref", "refs/heads/main", local)
 	tree := actorCmdGit(t, f, "rev-parse", "HEAD^{tree}")
 	parent := local
-	for i := 0; i < 100; i++ {
+	// Two upstream commits prove that local main is stale.
+	for i := 0; i < 2; i++ {
 		parent = actorCmdGit(t, f, "-c", "user.name=Kernel Test", "-c", "user.email=kernel@example.invalid", "commit-tree", tree, "-p", parent, "-m", "upstream")
 	}
 	base := parent

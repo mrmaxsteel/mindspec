@@ -227,6 +227,8 @@ func ReadState(store *Store, specID, specDir string) (State, error) {
 			s.Refs[parts[0]] = parts[1]
 		}
 	}
+	// Items can share a tip. Check each commit pair once in this state read.
+	mergedTips := map[[2]string]bool{}
 	for i, id := range s.Items {
 		tip := s.Refs[names[i+1]]
 		if tip == "" {
@@ -255,11 +257,19 @@ func ReadState(store *Store, specID, specDir string) (State, error) {
 		if tip == "" || target == "" {
 			continue
 		}
+		pair := [2]string{tip, target}
+		if merged, checked := mergedTips[pair]; checked {
+			if merged {
+				s.Merged[id] = true
+			}
+			continue
+		}
 		if _, err := kernelGit(s.Root, "merge-base", "--is-ancestor", tip, target); err == nil {
 			s.Merged[id] = true
 		} else if e, ok := err.(*exec.ExitError); !ok || e.ExitCode() != 1 {
 			return s, fmt.Errorf("read merge state: %w", err)
 		}
+		mergedTips[pair] = s.Merged[id]
 	}
 	return s, nil
 }

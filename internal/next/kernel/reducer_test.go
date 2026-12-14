@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"reflect"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -17,7 +18,19 @@ import (
 	"github.com/mrmaxsteel/mindspec/internal/panel/paneltest"
 )
 
+var reducerTemplate struct {
+	sync.Once
+	image *kerneltest.Template
+}
+
 func reducerFixture(t *testing.T) *kerneltest.Fixture {
+	t.Helper()
+	kerneltest.SetClock(t, fixedTime)
+	reducerTemplate.Do(func() { reducerTemplate.image = kerneltest.Capture(buildReducerFixture(t)) })
+	return reducerTemplate.image.New(t)
+}
+
+func buildReducerFixture(t *testing.T) *kerneltest.Fixture {
 	t.Helper()
 	kerneltest.SetClock(t, fixedTime)
 	f := kerneltest.Enrolled(t, kerneltest.WithFake(false))

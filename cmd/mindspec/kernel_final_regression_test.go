@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"sync"
 	"testing"
@@ -36,18 +37,43 @@ func finalKernelBinary(t *testing.T) string {
 // finalKernelFixture uses the built command and a serialized, isolated tracker.
 func finalKernelFixture(t *testing.T, configs ...string) *kernelE2E {
 	t.Helper()
+	return newFinalKernelFixture(t, false, configs...)
+}
+
+func parallelFinalKernelFixture(t *testing.T, configs ...string) *kernelE2E {
+	t.Helper()
+	if runtime.GOOS == "windows" {
+		return finalKernelFixture(t, configs...)
+	}
+	t.Parallel()
+	return newFinalKernelFixture(t, true, configs...)
+}
+
+func parallelFinalKernelTest(t *testing.T) {
+	t.Helper()
+	if runtime.GOOS != "windows" {
+		t.Parallel()
+	}
+}
+
+func newFinalKernelFixture(t *testing.T, private bool, configs ...string) *kernelE2E {
+	t.Helper()
 	f := kerneltest.Enrolled(t, kerneltest.WithFake(false))
-	t.Setenv("MINDSPEC_TEST_FULL_BD", "1")
 	f.Fake.Records = map[string]kernel.Record{}
 	f.Must(os.MkdirAll(filepath.Join(f.Root, ".beads"), 0755))
 	f.Must(os.WriteFile(filepath.Join(f.Root, ".beads/config.yaml"), []byte("types.custom: gate,step\n"), 0600))
-	actorCmdStore(t, f)
-	var e *kernelE2E
-	if len(configs) == 0 {
-		e = newKernelE2EWithFixture(t, finalKernelBinary(t), f, 1)
+	bin, tracker := finalKernelBinary(t), ""
+	if private {
+		bin, tracker = finalKernelCommands(t, f, bin)
 	} else {
-		e = newKernelE2EWithConfig(t, finalKernelBinary(t), f, ".mindspec", configs[0], 1)
+		t.Setenv("MINDSPEC_TEST_FULL_BD", "1")
+		actorCmdStore(t, f)
 	}
+	settings := kernelE2EConfig
+	if len(configs) != 0 {
+		settings = configs[0]
+	}
+	e := newKernelE2EWithTracker(t, bin, f, ".mindspec", settings, nil, tracker, 1)
 	item := e.f.Items[0]
 	e.write(e.cwd, ".mindspec/domains/workflow/OWNERSHIP.yaml", "paths:\n  - internal/widget/**\n")
 	e.write(e.cwd, ".mindspec/domains/workflow/architecture.md", "Workflow documentation.\n")
@@ -58,10 +84,26 @@ func finalKernelFixture(t *testing.T, configs ...string) *kernelE2E {
 	return e
 }
 
+// These wrappers set only child environments. Each fixture owns its store.
+func finalKernelCommands(t *testing.T, f *kerneltest.Fixture, binary string) (string, string) {
+	t.Helper()
+	dir := t.TempDir()
+	store := filepath.Join(dir, "store.json")
+	f.Must(os.WriteFile(store, []byte("{}"), 0600))
+	quote := func(s string) string { return "'" + strings.ReplaceAll(s, "'", "'\"'\"'") + "'" }
+	env := "#!/bin/sh\nexport MINDSPEC_TEST_FULL_BD=1 MINDSPEC_TEST_FAKE_BD=1\nexport MINDSPEC_TEST_FAKE_STORE=" + quote(store) + "\nexport PATH=" + quote(dir) + ":\"$PATH\"\n"
+	tracker := filepath.Join(dir, "bd")
+	command := filepath.Join(dir, "mindspec")
+	f.Must(os.WriteFile(tracker, []byte(env+"exec "+quote(fakeBDBinary(t))+" \"$@\"\n"), 0700))
+	f.Must(os.WriteFile(command, []byte(env+"exec "+quote(binary)+" \"$@\"\n"), 0700))
+	return command, tracker
+}
+
 func TestS134Final_GateCloseNeedsPanelEvidence(t *testing.T) {
+	parallelFinalKernelTest(t)
 	for _, mode := range []string{"path", "retally", "tally-label", "orphan-panel-file", "gate-attempt", "final-only"} {
 		t.Run(mode, func(t *testing.T) {
-			e := finalKernelFixture(t)
+			e := parallelFinalKernelFixture(t)
 			e.apply()
 			item := e.f.Items[0]
 			out := e.implement(0)
@@ -142,9 +184,10 @@ func TestS134Final_GateCloseNeedsPanelEvidence(t *testing.T) {
 }
 
 func TestS134Final_SlotRetryVerbs(t *testing.T) {
+	parallelFinalKernelTest(t)
 	for _, mode := range []string{"submit", "panel-submit", "request-changes", "reject", "missing-from", "wrong-slot", "wrong-round", "wrong-gate", "valid-original", "multi-hop"} {
 		t.Run(mode, func(t *testing.T) {
-			e := finalKernelFixture(t)
+			e := parallelFinalKernelFixture(t)
 			e.apply()
 			e.create(e.implement(0))
 			slots := e.apply()
@@ -271,7 +314,7 @@ func TestS134Final_SlotRetryVerbs(t *testing.T) {
 }
 
 func TestS134Final_CheckAndPrintedSubmit(t *testing.T) {
-	e := finalKernelFixture(t)
+	e := parallelFinalKernelFixture(t)
 	out := e.apply()
 	var action kernel.Action
 	for _, a := range out.Actions {

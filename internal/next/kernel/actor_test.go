@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"reflect"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -25,14 +26,21 @@ func actorCommand(t *testing.T, f *kerneltest.Fixture, args ...string) string {
 	}
 	return strings.TrimSpace(string(data))
 }
+
+var actorTemplate struct {
+	sync.Once
+	image *kerneltest.Template
+	step  string
+}
+
 func actorFixture(t *testing.T) (*kerneltest.Fixture, string, kernel.LeaseDeps) {
 	t.Helper()
 	kerneltest.SetClock(t, fixedTime)
-	f := kerneltest.Enrolled(t, kerneltest.WithFake(false))
-	actorCommand(t, f, "branch", "spec/"+f.SpecID)
-	actorCommand(t, f, "branch", "bead/"+f.Items[0])
-	id := f.Items[0] + ".impl.a1"
-	f.Create(id, f.Items[0])
+	actorTemplate.Do(func() {
+		f, id := buildActorFixture(t)
+		actorTemplate.image, actorTemplate.step = kerneltest.Capture(f), id
+	})
+	f, id := actorTemplate.image.New(t), actorTemplate.step
 	deps := kernel.LeaseDeps{EnsureWorktree: func(root, item, spec string) (string, error) {
 		if root != f.Root || item != f.Items[0] || spec != f.SpecID {
 			t.Fatal("wrong worktree inputs")
@@ -40,6 +48,17 @@ func actorFixture(t *testing.T) (*kerneltest.Fixture, string, kernel.LeaseDeps) 
 		return f.Root, nil
 	}}
 	return f, id, deps
+}
+
+func buildActorFixture(t *testing.T) (*kerneltest.Fixture, string) {
+	t.Helper()
+	kerneltest.SetClock(t, fixedTime)
+	f := kerneltest.Enrolled(t, kerneltest.WithFake(false))
+	actorCommand(t, f, "branch", "spec/"+f.SpecID)
+	actorCommand(t, f, "branch", "bead/"+f.Items[0])
+	id := f.Items[0] + ".impl.a1"
+	f.Create(id, f.Items[0])
+	return f, id
 }
 func leaseActor(t *testing.T, f *kerneltest.Fixture, id string, deps kernel.LeaseDeps) kernel.LeaseResult {
 	t.Helper()
@@ -63,10 +82,11 @@ func actorCommit(t *testing.T, f *kerneltest.Fixture, path, content, branch stri
 		actorCommand(t, f, "update-ref", "refs/heads/"+branch, commit)
 	}
 	if filepath.Base(path) == "verdict.json" {
-		for key, row := range f.State().Records {
+		state := f.State()
+		for key, row := range state.Records {
 			tuple, has, _ := row.Tuple()
 			if has && tuple.Kind == "review-slot" && tuple.Slot == 1 && tuple.Round == 1 {
-				if _, err := kernel.SlotVerdictPath(f.State(), key); err == nil {
+				if _, err := kernel.SlotVerdictPath(state, key); err == nil {
 					attemptVerdict(t, f, "R1", content)
 					break
 				}

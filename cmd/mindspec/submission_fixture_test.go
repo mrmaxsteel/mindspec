@@ -81,7 +81,7 @@ func leaseFixtureActor(t *testing.T, f *kerneltest.Fixture, options kernel.Lease
 		fixtureLeaseTokens[f], fixtureActorTokens[f] = map[string]string{}, map[string]string{}
 		t.Cleanup(func() { delete(fixtureLeaseTokens, f); delete(fixtureActorTokens, f) })
 	}
-	row := f.State().Records[options.Step]
+	row := f.Record(options.Step)
 	tuple, _, _ := row.Tuple()
 	if tuple.Kind == "review-slot" {
 		if path, err := kernel.SlotVerdictPath(f.State(), options.Step); err == nil {

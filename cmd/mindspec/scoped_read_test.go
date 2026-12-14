@@ -8,11 +8,13 @@ import (
 	"reflect"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
 	"github.com/mrmaxsteel/mindspec/internal/next/kernel"
 	"github.com/mrmaxsteel/mindspec/internal/next/kernel/kerneltest"
+	"github.com/mrmaxsteel/mindspec/internal/panel"
 	"github.com/mrmaxsteel/mindspec/internal/panel/paneltest"
 	"github.com/mrmaxsteel/mindspec/internal/phase"
 )
@@ -51,7 +53,54 @@ func s135Commit(t *testing.T, f *kerneltest.Fixture) string {
 	actorCmdGit(t, f, "update-ref", "refs/heads/bead/"+f.Items[0], head)
 	return head
 }
+
+type submitCaseTemplate struct {
+	sync.Once
+	image  *kerneltest.Template
+	args   []string
+	record []byte
+}
+
+var submitCaseTemplates sync.Map
+
 func s135SubmitCase(t *testing.T, kind string) (*kerneltest.Fixture, []string) {
+	t.Helper()
+	if kind == "review-slot" {
+		return buildSubmitCase(t, kind)
+	}
+	kerneltest.SetClock(t, time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC))
+	value, _ := submitCaseTemplates.LoadOrStore(kind, &submitCaseTemplate{})
+	cached := value.(*submitCaseTemplate)
+	cached.Do(func() {
+		f, args := buildSubmitCase(t, kind)
+		cached.args = append([]string(nil), args...)
+		if kind != "decision" && kind != "implement" && kind != "fix" {
+			var err error
+			cached.record, err = os.ReadFile(args[len(args)-1])
+			f.Must(err)
+		}
+		cached.image = kerneltest.Capture(f)
+	})
+	f := cached.image.New(t)
+	withTestChdir(t, f.Root)
+	bindKernelPanelFixture(t, f)
+	args := append([]string(nil), cached.args...)
+	if kind != "decision" {
+		// Each repository needs its own submission credential.
+		row := f.Record(args[0])
+		lease, _, err := kernel.Decode[kernel.LeaseRecord](row.Metadata, kernel.KeyLease)
+		f.Must(err)
+		args[2], lease.SubmissionSHA256, err = panel.MintToken()
+		f.Must(err)
+		f.Must(f.Store.WriteMetadata(args[0], kernel.Metadata(kernel.KeyLease, lease)))
+	}
+	if cached.record != nil {
+		args[len(args)-1] = s135RecordFile(t, f, json.RawMessage(cached.record))
+	}
+	return f, args
+}
+
+func buildSubmitCase(t *testing.T, kind string) (*kerneltest.Fixture, []string) {
 	t.Helper()
 	kerneltest.SetClock(t, time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC))
 	f, gate, head := kernelPanelFixtureIDs(t, false)
@@ -326,8 +375,10 @@ func s135SubmitFaults(t *testing.T, f *kerneltest.Fixture, args []string, initia
 }
 
 func TestS135ScopedRead(t *testing.T) {
+	matrix := newProcessMatrix(t)
+	defer matrix.Finish()
 	for _, verb := range []string{"repair-lens", "repair-requirements-digest"} {
-		t.Run(verb, func(t *testing.T) {
+		matrix.Run(verb, func(t *testing.T) {
 			var counts []int
 			for _, size := range []int{50, 2000} {
 				t.Run(fmt.Sprint(size), func(t *testing.T) {
@@ -364,7 +415,7 @@ func TestS135ScopedRead(t *testing.T) {
 		})
 	}
 
-	t.Run("completion-check", func(t *testing.T) {
+	matrix.Run("completion-check", func(t *testing.T) {
 		counts := []int{}
 		for _, size := range []int{50, 2000} {
 			t.Run(fmt.Sprint(size), func(t *testing.T) {
@@ -403,7 +454,7 @@ func TestS135ScopedRead(t *testing.T) {
 		}
 	})
 
-	t.Run("token-submit", func(t *testing.T) {
+	matrix.Run("token-submit", func(t *testing.T) {
 		for _, kind := range []string{"implement", "fix", "lens", "verify", "change-judge", "kernel-gate slot"} {
 			t.Run(kind, func(t *testing.T) {
 				fixtureKind := kind
@@ -432,7 +483,7 @@ func TestS135ScopedRead(t *testing.T) {
 	})
 
 	for _, kind := range []string{"implement", "fix", "review-slot", "lens", "verify", "change-judge", "decision"} {
-		t.Run("submit-"+kind, func(t *testing.T) {
+		matrix.Run("submit-"+kind, func(t *testing.T) {
 			counts := []int{}
 			for _, size := range []int{50, 2000} {
 				t.Run(fmt.Sprint(size), func(t *testing.T) {
@@ -458,7 +509,7 @@ func TestS135ScopedRead(t *testing.T) {
 		})
 	}
 	for _, apply := range []bool{false, true} {
-		t.Run(fmt.Sprintf("next-action-apply=%t", apply), func(t *testing.T) {
+		matrix.Run(fmt.Sprintf("next-action-apply=%t", apply), func(t *testing.T) {
 			for _, contract := range kernel.RuleContracts {
 				if contract.Mode == kernel.FlagOnly {
 					continue
@@ -518,7 +569,7 @@ func TestS135ScopedRead(t *testing.T) {
 			}
 		})
 	}
-	t.Run("panel-create", func(t *testing.T) {
+	matrix.Run("panel-create", func(t *testing.T) {
 		counts := []int{}
 		for _, size := range []int{50, 2000} {
 			t.Run(fmt.Sprint(size), func(t *testing.T) {

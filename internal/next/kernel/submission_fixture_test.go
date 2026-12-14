@@ -28,7 +28,7 @@ func testLease(t *testing.T, f *kerneltest.Fixture, o kernel.LeaseOptions, d ker
 		t.Cleanup(func() { delete(fixtureTokens, f) })
 	}
 	step := o.Step
-	r := f.State().Records[step]
+	r := f.Record(step)
 	tuple, _, _ := r.Tuple()
 	if tuple.Kind == "review-slot" {
 		if path, err := kernel.SlotVerdictPath(f.State(), step); err == nil {
