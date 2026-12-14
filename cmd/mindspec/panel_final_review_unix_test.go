@@ -146,10 +146,10 @@ func TestPanelLaunch_UnsafeOutputClassification(t *testing.T) {
 		quota, orphan bool
 		want          string
 	}{
-		{"zero", 0, false, false, "malformed"},
-		{"nonzero", 7, false, false, "launch_failed"},
+		{"zero", 0, false, false, "submitted"},
+		{"nonzero", 7, false, false, "no_result"},
 		{"quota", 7, true, false, "quota_wall"},
-		{"orphan-zero", 0, false, true, "launch_failed"},
+		{"orphan-zero", 0, false, true, "submitted"},
 		{"orphan-nonzero", 7, false, true, "launch_failed"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -167,10 +167,7 @@ func TestPanelLaunch_UnsafeOutputClassification(t *testing.T) {
 					return err
 				}
 				path := filepath.Join(in.Dir, "verdict.json")
-				if err := os.Rename(path, path+".saved"); err != nil {
-					return err
-				}
-				if err := os.Symlink(path+".saved", path); err != nil {
+				if err := os.Symlink(f.script, path); err != nil {
 					return err
 				}
 				if tc.orphan {
@@ -178,8 +175,13 @@ func TestPanelLaunch_UnsafeOutputClassification(t *testing.T) {
 				}
 				return nil
 			}
-			if out, err := f.run(t, false); err == nil {
-				t.Fatalf("unsafe output counted as final: %s", out)
+			out, err := f.run(t, false)
+			if tc.want == "submitted" && !tc.orphan {
+				if err != nil {
+					t.Fatalf("tool result lost: %v %s", err, out)
+				}
+			} else if err == nil {
+				t.Fatal("missing result or interrupted launch returned success")
 			}
 			if tc.orphan {
 				if err := checkProcessOrphans(f.root, panel.Registration{Dir: f.dir, Panel: f.p}, f.layout(t)); err != nil {
@@ -195,13 +197,20 @@ func TestPanelLaunch_UnsafeOutputClassification(t *testing.T) {
 				t.Fatalf("exit %d orphan=%v: want %s with %d events, got %+v", tc.code, tc.orphan, tc.want, count, events)
 			}
 			outcome := events[len(events)-1]
-			if outcome.ExitCode == nil || *outcome.ExitCode != tc.code {
+			if tc.want != "submitted" && (outcome.ExitCode == nil || *outcome.ExitCode != tc.code) {
 				t.Fatalf("outcome lost exit code %d: %+v", tc.code, outcome)
 			}
-			if f.latest(t).Seq != 0 {
-				t.Fatal("unsafe output created a submission")
+			if tc.code == 0 {
+				if f.latest(t).Seq != 1 {
+					t.Fatal("tool result was lost")
+				}
+				f.status(t, "final")
+			} else {
+				if f.latest(t).Seq != 0 {
+					t.Fatal("file created a submission")
+				}
+				f.status(t, tc.want)
 			}
-			f.status(t, tc.want)
 		})
 	}
 }
@@ -221,14 +230,16 @@ func TestPanelSubmit_OversizeInputParity(t *testing.T) {
 				rootCmd.SetIn(strings.NewReader(string(data)))
 				t.Cleanup(func() { rootCmd.SetIn(nil) })
 			}
-			_, err := runPanelVerbCmd(f.args(file)...)
-			if err == nil || !strings.Contains(err.Error(), "/: file exceeds 1 MiB") || !strings.Contains(err.Error(), "recovery:") {
+			// No credential is needed to reach the payload size check.
+			_, err := runPanelVerbCmd("submit", "p", "--slot", "R1", "--round", "1", "--file", file)
+			want := "/: file exceeds 1 MiB"
+			if err == nil || !strings.Contains(err.Error(), want) || !strings.Contains(err.Error(), "recovery:") {
 				t.Fatalf("oversize input needs validator pointer and recovery: %v", err)
 			}
 			messages = append(messages, err.Error())
 		})
 	}
-	if len(messages) == 2 && messages[0] != messages[1] {
+	if len(messages) != 2 || messages[0] != messages[1] {
 		t.Fatalf("file and stdin messages differ: %q", messages)
 	}
 }

@@ -18,7 +18,7 @@ func authorisedRound(s State, gate string, n int, head string) (GateRound, error
 	if err != nil {
 		return GateRound{}, err
 	}
-	cfg, err := config.Load(s.Root)
+	cfg, err := config.Load(s.configRoot())
 	if err != nil {
 		return GateRound{}, err
 	}

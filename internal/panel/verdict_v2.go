@@ -16,6 +16,12 @@ import (
 )
 
 const MaxVerdictBytes = 1 << 20
+
+// MaxStoredVerdictBytes covers NormaliseVerdict output. JSON escaping uses at
+// most six bytes per input byte. A redacted /tmp/ uses 16 bytes for five input
+// bytes, including HTML escapes. Other tokens are longer. Resolving a seven
+// digit commit id adds at most 33 bytes. Caps and field removal cannot add bytes.
+const MaxStoredVerdictBytes = 6*MaxVerdictBytes + 33
 const MaxCommandTailBytes = 4096
 
 type ChangeRequired struct {
@@ -82,7 +88,8 @@ func verdictV2Definition() *verdictSchemaNode {
 	schema := integer()
 	schema.Enum = []any{2}
 	sha := stringSchema(false)
-	sha.Pattern = "^[0-9a-f]{40}$"
+	sha.Pattern = "^[0-9a-f]{7,40}$"
+	sha.Description = "A full commit id or an unambiguous short id of at least 7 hex digits. Submit stores the full id."
 	artifactPath := stringSchema(true)
 	artifactPath.Pattern = `^[^/\x00-\x1f\x7f\\][^\x00-\x1f\x7f\\]*$`
 	artifactPath.Not = &verdictSchemaNode{Type: "string", Pattern: `(^|/)\.\.(/|$)`}
@@ -101,7 +108,8 @@ func verdictV2Definition() *verdictSchemaNode {
 		})},
 	})
 	s.Properties["findings"].Description = "Minor notes on APPROVE verdicts. Use panel defer with ccr[i] to defer a note. These notes do not count toward the gate."
-	s.Description = "Transport and relation checks outside this schema: file size at most 1 MiB; UTF-8 tail size at most 4096 bytes; void_reason presence only for VOID; non-empty rationale unless VOID; executed command index binding; no command on other bases; verdict and concrete_changes_required cardinality."
+	s.Properties["concrete_changes_required"].Items.Properties["command"].Description = "Required for executed items. Submit drops command on a traced item and warns with its field path. Forbidden on hypothesis items."
+	s.Description = "Transport and relation checks outside this schema: incoming file size at most 1 MiB; UTF-8 tail size at most 4096 bytes; void_reason presence only for VOID; non-empty rationale unless VOID; executed command index binding; command dropped on traced items with a field-path warning and forbidden on hypothesis items; verdict and concrete_changes_required cardinality."
 	return s
 }
 
@@ -261,10 +269,32 @@ func normalizeIntegers(v any) any {
 	}
 	return v
 }
+
+// ParseVerdictV2 checks an incoming payload, including its transport limit.
 func ParseVerdictV2(data []byte) (VerdictV2, error) {
-	var v VerdictV2
 	if len(data) > MaxVerdictBytes {
-		return v, verdictError("", "file exceeds 1 MiB")
+		return VerdictV2{}, verdictError("", "file exceeds 1 MiB")
+	}
+	return parseVerdictV2(data)
+}
+
+// ParseStoredVerdictV2 checks and normalises a stored verdict before decoding it.
+// Stored records can exceed the incoming limit due to redaction and escaping.
+func ParseStoredVerdictV2(data []byte) (VerdictV2, error) {
+	stored, _, err := NormaliseStoredVerdict(data, nil)
+	if err != nil {
+		return VerdictV2{}, err
+	}
+	return parseVerdictV2(stored)
+}
+
+// parseVerdictV2 validates bytes without changing them. Submission uses it
+// before normalisation; stored readers use ParseStoredVerdictV2.
+func parseVerdictV2(data []byte) (VerdictV2, error) {
+	MarkDispositionEvent("parse")
+	var v VerdictV2
+	if len(data) > MaxStoredVerdictBytes {
+		return v, verdictError("", fmt.Sprintf("stored verdict exceeds %d bytes", MaxStoredVerdictBytes))
 	}
 	if !utf8.Valid(data) {
 		return v, verdictError("", "file is not UTF-8")
@@ -289,6 +319,8 @@ func ParseVerdictV2(data []byte) (VerdictV2, error) {
 			if !valid || index.Sign() < 0 || index.Cmp(commandCount) >= 0 {
 				return v, verdictError(pointer, "executed item needs an existing command index")
 			}
+		} else if item["basis"] == "traced" {
+			delete(item, "command")
 		} else if present {
 			return v, verdictError(pointer, "allowed only for executed items")
 		}

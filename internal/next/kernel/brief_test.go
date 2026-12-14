@@ -32,6 +32,10 @@ func briefContains(t *testing.T, body string, values ...string) {
 }
 
 func TestS134Brief_ActorsAndArgv(t *testing.T) {
+	if kernel.SerialKernelTest(t) {
+		return
+	}
+
 	f := reducerFixture(t)
 	gate := f.Items[0] + ".review"
 	base := gateHead(t, f, gate)
@@ -43,7 +47,7 @@ func TestS134Brief_ActorsAndArgv(t *testing.T) {
 	before := kerneltest.Snapshot(t, f)
 	body, err := kernel.Brief(f.State(), id)
 	f.Must(err)
-	briefContains(t, body, "## verify", v.Subject, "Finding: R1", "Finding: R2", "Finding: R3", "mindspec submit '"+id+"' --lease '<token>' --record", id+".g1.json")
+	briefContains(t, body, "## verify", v.Subject, "Finding: R1", "Finding: R2", "Finding: R3", "mindspec submit '"+id+"' --token - --record", id+".g1.json")
 	// The verify brief names each record field and the value form of each.
 	briefContains(t, body, "Step: "+id+"\n", "Subject: "+v.Subject+"\n",
 		"Return a record with these fields:\n- step: the Step value above\n- subject: the Subject value above\n- returns: one entry for each finding below\n",
@@ -61,7 +65,7 @@ func TestS134Brief_ActorsAndArgv(t *testing.T) {
 	if strings.Contains(body, "Finding: R2") || strings.Contains(body, "Finding: R3") {
 		t.Fatal("fix brief includes refuted findings")
 	}
-	if !strings.HasSuffix(body, "mindspec complete '"+f.Items[0]+"' --check\n") {
+	if !strings.Contains(body, "run the plan verification commands") && !strings.Contains(body, "Run the plan verification commands") {
 		t.Fatalf("fix lacks final check: %s", body)
 	}
 	out := reduce(t, f, false)
@@ -86,6 +90,10 @@ func TestS134Brief_ActorsAndArgv(t *testing.T) {
 }
 
 func TestS134Brief_FrozenPrior(t *testing.T) {
+	if kernel.SerialKernelTest(t) {
+		return
+	}
+
 	f := reducerFixture(t)
 	gate := f.Items[0] + ".review"
 	base := gateHead(t, f, gate)
@@ -106,7 +114,7 @@ func TestS134Brief_FrozenPrior(t *testing.T) {
 			v.ConcreteChangesRequired[0].Text = long
 		}
 		data := paneltest.Bytes(t, v)
-		_, err := panel.Submit(panel.SubmitTarget{Dir: dir, Spec: f.SpecID, Panel: "review", Slot: v.Slot, Round: 1}, data, verifyResolution)
+		_, err := panel.Submit(authorisePanelTest(t, panel.SubmitTarget{Dir: dir, Spec: f.SpecID, Panel: "review", Slot: v.Slot, Round: 1}), data, verifyResolution)
 		f.Must(err)
 		closeSlotPass(t, f, gate+".r1."+v.Slot, data)
 	}
@@ -128,8 +136,12 @@ func TestS134Brief_FrozenPrior(t *testing.T) {
 	reducerGit(t, f, "-c", "user.name=Kernel Test", "-c", "user.email=kernel@example.invalid", "commit", "-qm", "edit pinned verdict and add stray")
 	actorCommit(t, f, "mid-fix.go", "intermediate fix", "bead/"+f.Items[0])
 	commit := actorCommit(t, f, "fixed.txt", "fixed", "bead/"+f.Items[0])
-	_, err = kernel.Submit(f.State(), kernel.SubmitOptions{Step: fix, Lease: fl.Token, Commit: commit})
+	_, err = submitActor(t, f, kernel.SubmitOptions{Step: fix, Token: fl.SubmissionToken, Commit: commit})
 	f.Must(err)
+	// The next apply owns the completion check before it opens a review round.
+	// This fixture's git branches are independent; the gate result is local evidence.
+	f.Store.CompletionChecker = func(kernel.State, string, string) (string, error) { return "", nil }
+	reduce(t, f, true)
 	body, err := kernel.ReviewSlotBody(f.State(), gate)
 	f.Must(err)
 	briefContains(t, body, "late requirement: retain full text", long, "finding-2", "finding-3", "Return: reproduced", "Return: refuted", "Evidence: https://example.invalid/evidence", "Paths changed since the prior round subject", "fixed.txt", "Do not raise a refuted or deferred finding again without new evidence")
@@ -155,6 +167,10 @@ func TestS134Brief_FrozenPrior(t *testing.T) {
 }
 
 func TestS134Brief_PriorAsksAloneAndHostileText(t *testing.T) {
+	if kernel.SerialKernelTest(t) {
+		return
+	}
+
 	f := reducerFixture(t)
 	gate := f.Items[0] + ".review"
 	subject := gateHead(t, f, gate)
@@ -172,10 +188,15 @@ func TestS134Brief_PriorAsksAloneAndHostileText(t *testing.T) {
 }
 
 func TestS134Brief_FinalAndJudge(t *testing.T) {
+	if kernel.SerialKernelTest(t) {
+		return
+	}
+
 	f := reducerFixture(t)
 	gate := f.Epic + ".final"
 	base := gateHead(t, f, gate)
 	reducerGit(t, f, "branch", "main", base)
+	reducerGit(t, f, "update-ref", "refs/remotes/origin/main", base)
 	reducerGit(t, f, "switch", "main")
 	actorCommit(t, f, "main-only.go", "destination only", "main")
 	reducerGit(t, f, "switch", "spec/"+f.SpecID)
@@ -186,7 +207,9 @@ func TestS134Brief_FinalAndJudge(t *testing.T) {
 	f.Must(f.Store.WriteMetadata(gate, kernel.Metadata(kernel.KeyRound, kernel.GateRound{Round: 1, Subject: head, SlotCount: 3})))
 	body, err := kernel.ReviewSlotBody(f.State(), gate)
 	f.Must(err)
-	briefContains(t, body, "Spec-owned summary")
+	if strings.Contains(body, "Spec-owned summary") {
+		t.Fatal("final brief inlined spec text")
+	}
 	scope := briefSection(t, body, "Files in Scope")
 	briefContains(t, scope, "- Path: first-feature.go", "- Path: feature.go")
 	if strings.Contains(scope, "main-only.go") {
@@ -203,11 +226,15 @@ func TestS134Brief_FinalAndJudge(t *testing.T) {
 }
 
 func TestS134Brief_RefusesNonActors(t *testing.T) {
+	if kernel.SerialKernelTest(t) {
+		return
+	}
+
 	f := reducerFixture(t)
 	for _, id := range []string{f.Epic, f.Items[0], f.Items[0] + ".review", "missing"} {
 		before := kerneltest.Snapshot(t, f)
 		_, err := kernel.Brief(f.State(), id)
-		if err == nil || !strings.HasSuffix(err.Error(), "\nrecovery: mindspec next-action") {
+		if err == nil || !strings.HasSuffix(err.Error(), "\nrecovery: mindspec next-action; select an actor step and rerun brief") {
 			t.Fatalf("nonactor brief accepted: %v", err)
 		}
 		if before != kerneltest.Snapshot(t, f) {
@@ -217,6 +244,10 @@ func TestS134Brief_RefusesNonActors(t *testing.T) {
 }
 
 func TestS134Brief_VetoFix(t *testing.T) {
+	if kernel.SerialKernelTest(t) {
+		return
+	}
+
 	f := reducerFixture(t)
 	gate := f.Items[0] + ".review"
 	refusedPanel(t, f, gate, "review", 1, panel.VerdictReject)
@@ -238,6 +269,10 @@ func TestS134Brief_VetoFix(t *testing.T) {
 }
 
 func TestS134Brief_ActionArgv(t *testing.T) {
+	if kernel.SerialKernelTest(t) {
+		return
+	}
+
 	for _, kind := range []string{"implement", "lens", "verify", "fix", "change-judge", "review-slot"} {
 		t.Run(kind, func(t *testing.T) {
 			f := reducerFixture(t)
@@ -271,9 +306,6 @@ func TestS134Brief_ActionArgv(t *testing.T) {
 				}
 				found = true
 				want := []string{"mindspec", "brief", id}
-				if kind == "implement" {
-					want = []string{"mindspec", "next", f.Items[0], "--emit-only"}
-				}
 				if kind == "review-slot" {
 					want = []string{"mindspec", "panel", "prompt", "", "--slot", "R1", "--spec", f.SpecID}
 				}
@@ -289,6 +321,10 @@ func TestS134Brief_ActionArgv(t *testing.T) {
 }
 
 func TestS134Brief_RecordPathReadOnly(t *testing.T) {
+	if kernel.SerialKernelTest(t) {
+		return
+	}
+
 	f := reducerFixture(t)
 	gate := f.Items[0] + ".review"
 	refusedPanel(t, f, gate, "review", 1, panel.VerdictRequestChanges)
@@ -310,6 +346,10 @@ func TestS134Brief_RecordPathReadOnly(t *testing.T) {
 }
 
 func TestS134Brief_FinalFixVerification(t *testing.T) {
+	if kernel.SerialKernelTest(t) {
+		return
+	}
+
 	f := reducerFixture(t)
 	gate := f.Epic + ".final"
 	id := gate + ".r2.fix"
@@ -341,6 +381,10 @@ func briefSection(t *testing.T, body, title string) string {
 // before that round registers, the judge brief starts at the gate's accepted
 // subject, not at the scoped round's subject, so its diff holds both changes.
 func TestS134Brief_JudgeAfterPendingRepanel(t *testing.T) {
+	if kernel.SerialKernelTest(t) {
+		return
+	}
+
 	f, gate, accepted := judgeFixture(t)
 	scoped := judgeChange(t, f)
 	reduce(t, f, true)

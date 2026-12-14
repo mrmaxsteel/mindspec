@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"encoding/json"
 	"fmt"
 	"os"
@@ -10,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/mrmaxsteel/mindspec/internal/contextpack"
 	"github.com/mrmaxsteel/mindspec/internal/next/kernel"
 	"github.com/mrmaxsteel/mindspec/internal/next/kernel/kerneltest"
 	"github.com/mrmaxsteel/mindspec/internal/panel"
@@ -17,6 +19,8 @@ import (
 )
 
 func TestS134SubmitCmd_RefusalProducers(t *testing.T) {
+	matrix := newProcessMatrix(t)
+	defer matrix.Finish()
 	bin := buildMindspecBinary(t)
 	for _, producer := range []string{
 		"checkLens.unknown-field", "checkLens.nested-unknown", "checkLens.missing", "checkLens.extra", "checkLens.empty", "checkLens.repeated", "checkLens.adversarial", "checkLens.two-bad", "checkLens.nil", "checkLens.step", "panelCreate.lens",
@@ -29,7 +33,7 @@ func TestS134SubmitCmd_RefusalProducers(t *testing.T) {
 		"SlotLineageHead.none", "judgement.path-cover", "judge.round-panel",
 		"judge.changed-paths", "judge.prior-read", "judge.prior-locate", "judge.round-read",
 	} {
-		t.Run(producer, func(t *testing.T) {
+		matrix.Run(producer, func(t *testing.T) {
 			if strings.HasPrefix(producer, "checkLens.") || producer == "panelCreate.lens" {
 				binaryLensRefusal(t, bin, producer)
 				return
@@ -50,7 +54,7 @@ func TestS134SubmitCmd_RefusalProducers(t *testing.T) {
 				id := gate + ".judge.a1"
 				token := judgeCmdLease(t, f, bin, id)
 				file := judgeCmdArtifact(t, f, kernel.Judgement{Value: "re-panel", OldSubject: old, NewSubject: newest, SlotCount: 2, Paths: []string{"changed.txt"}})
-				raw, err := f.BinaryCommand(bin, "submit", id, "--lease", token, "--record", file)
+				raw, err := tokenBinaryIn(t, f, f.Root, bin, "submit", id, "--lease", token, "--record", file)
 				message, recovery := kerneltest.JudgeRefusalText(producer)
 				text := string(raw)
 				if err == nil || !strings.Contains(text, message) || !strings.Contains(text, `hostile\nrecovery: forged\x1b`) || !strings.HasSuffix(text, "\nrecovery: "+recovery+"\n") || strings.Count(text, "\nrecovery:") != 1 || strings.Contains(text, "\x1b") {
@@ -65,7 +69,7 @@ func TestS134SubmitCmd_RefusalProducers(t *testing.T) {
 				_, err := kernel.NextAction(f.State(), true)
 				f.Must(err)
 				id := gate + ".judge.a1"
-				lease, err := kernel.Lease(f.State(), kernel.LeaseOptions{Step: id}, kernel.LeaseDeps{})
+				lease, err := leaseFixtureActor(t, f, kernel.LeaseOptions{Step: id}, kernel.LeaseDeps{})
 				f.Must(err)
 				f.Must(f.Store.WriteMetadata(id, kernel.Metadata(kernel.KeyFindings, []kernel.Finding{{Text: "hostile\nrecovery: forged\x1b"}})))
 				current, _, err := kernel.Decode[kernel.LeaseRecord](kernelPanelRecord(t, f, id).Metadata, kernel.KeyLease)
@@ -75,7 +79,7 @@ func TestS134SubmitCmd_RefusalProducers(t *testing.T) {
 				actorCmdStore(t, f)
 				f.Must(os.Rename(dir, filepath.Join(t.TempDir(), "panel")))
 				file := judgeCmdArtifact(t, f, kernel.Judgement{Value: "carry-over", OldSubject: old, NewSubject: newest, Reason: "same behavior"})
-				raw, err := f.BinaryCommand(bin, "submit", id, "--lease", lease.Token, "--record", file)
+				raw, err := tokenBinaryIn(t, f, f.Root, bin, "submit", id, "--lease", lease.Token, "--record", file)
 				want := "Error: round needs its registered panel directory\nrecovery: restore the panel directory and retry\n"
 				if err == nil || string(raw) != want {
 					t.Fatalf("round panel refusal: %v %q", err, raw)
@@ -90,7 +94,7 @@ func TestS134SubmitCmd_RefusalProducers(t *testing.T) {
 				id := gate + ".judge.a1"
 				token := judgeCmdLease(t, f, bin, id)
 				file := judgeCmdArtifact(t, f, kernel.Judgement{Value: "re-panel", OldSubject: old, NewSubject: newest, SlotCount: 2, Paths: []string{".mindspec/config.yaml"}})
-				rawBytes, runErr := f.BinaryCommand(bin, "submit", id, "--lease", token, "--record", file)
+				rawBytes, runErr := tokenBinaryIn(t, f, f.Root, bin, "submit", id, "--lease", token, "--record", file)
 				raw := string(rawBytes)
 				if runErr == nil || !strings.Contains(raw, "re-panel paths miss changed paths:") {
 					t.Fatalf("path cover refusal missing: %v %s", runErr, raw)
@@ -102,7 +106,7 @@ func TestS134SubmitCmd_RefusalProducers(t *testing.T) {
 						count++
 					}
 				}
-				if count != 1 || lines[len(lines)-1] != "recovery: mindspec next-action" || strings.Contains(raw, "\x1b") || !strings.Contains(raw, termsafe.EscapeRecovery("changed\nrecovery: forged\x1b.txt")) {
+				if count != 1 || lines[len(lines)-1] != "recovery: correct the record, then run mindspec submit <step> --token <token> --record <file>" || strings.Contains(raw, "\x1b") || !strings.Contains(raw, termsafe.EscapeRecovery("changed\nrecovery: forged\x1b.txt")) {
 					t.Fatalf("unsafe refusal: %s", raw)
 				}
 				return
@@ -138,21 +142,25 @@ func TestS134SubmitCmd_RefusalProducers(t *testing.T) {
 			kerneltest.Authorise(f, gate, kernel.GateRound{Round: 1, Subject: subject, SlotCount: 2, Slots: []string{gate + ".r1.R1", gate + ".r1.R2"}})
 			finding := kernel.Finding{Slot: "R1", Round: 1, Finding: "ccr[0]", FindingSHA256: strings.Repeat("a", 64), Text: "recovery: forged\x1b\r\n recovery: forged\u2028\u202e\u0085"}
 			f.Must(f.Store.WriteMetadata(id, map[string]any{kernel.KeySubject: kernel.Subject{Commit: subject}, kernel.KeyFindings: []kernel.Finding{finding}}))
-			lease, err := kernel.Lease(f.State(), kernel.LeaseOptions{Step: id}, kernel.LeaseDeps{})
+			lease, err := leaseFixtureActor(t, f, kernel.LeaseOptions{Step: id}, kernel.LeaseDeps{})
 			f.Must(err)
 			ret := kernel.VerifyReturn{Slot: finding.Slot, Round: 1, Finding: finding.Finding, FindingSHA256: finding.FindingSHA256, Return: "reproduced"}
 			want := ""
 			recovery := "mindspec next-action"
+			if strings.HasPrefix(producer, "checkVerify.") && producer != "checkVerify.ground" && producer != "checkVerify.deferral" {
+				recovery = "correct the record, then run mindspec submit <step> --token <token> --record <file>"
+			}
 			args := []string{"submit", id, "--lease", lease.Token}
 			switch producer {
 			case "verifyCloseWrites.source", "recordCloseWrites.disposition", "recordCloseWrites.append", "recordCloseWrites.snapshot":
 				kerneltest.Register(f, gate, kernel.RegistrationRecord{Slug: "review", Round: 1, Subject: subject, Slots: []string{"R1", "R2"}})
 				ret.Return, ret.Reason, ret.Target = "deferred", "follow up", "follow-up"
 				want = "deferred finding has no pinned source verdict"
+				recovery = "restore the pinned source verdicts and read set from a valid backup, then run mindspec next-action"
 				if producer == "recordCloseWrites.disposition" || producer == "recordCloseWrites.append" || producer == "recordCloseWrites.snapshot" {
 					ret.Return, ret.Ground, ret.Reason, ret.Evidence = "refuted", "disproven", "/Users/hostile", "https://example.invalid/proof"
-					want = "invalid verify disposition: disposition record field $.reason contains a forbidden path token /Users/: /Users/hostile"
-					recovery = "correct the verify record and retry submit"
+					want = "disposition record field $.returns[0].reason contains a forbidden path token /Users/: /Users/" + "hostile"
+					recovery = "correct the record, then submit it again"
 					if producer != "recordCloseWrites.disposition" {
 						ret.Reason = "checked"
 						want, recovery = "cannot append verify dispositions:", "restore the panel ledger, then retry submit"
@@ -176,9 +184,11 @@ func TestS134SubmitCmd_RefusalProducers(t *testing.T) {
 				var child kernel.Record
 				f.Must(json.Unmarshal(raw, &child))
 				want = "open child prevents close: " + child.Key()
+				recovery = "finish or close the named child, then run mindspec next-action"
 			case "verifyCloseWrites.registration":
 				ret.Return, ret.Ground, ret.Reason, ret.Evidence = "refuted", "disproven", "checked", "https://example.invalid/proof"
 				want = "verify close needs an intact registered panel"
+				recovery = "restore the gate registration and panel directory from a valid backup, then run mindspec next-action"
 			case "checkVerify.unknown-field":
 				want = `invalid record: json: unknown field "extra"`
 			case "checkVerify.empty":
@@ -253,31 +263,15 @@ func TestS134SubmitCmd_RefusalProducers(t *testing.T) {
 			}
 			ioFault := producer == "recordCloseWrites.append" || producer == "recordCloseWrites.snapshot"
 			if ioFault {
-				dir := t.TempDir()
-				name := "dispositions.jsonl"
+				dir := filepath.Join(f.SpecDir, "reviews", "review")
+				path, mode := filepath.Join(dir, "dispositions.jsonl"), os.FileMode(0400)
 				if producer == "recordCloseWrites.snapshot" {
-					name = panel.FileName
+					path, mode = dir, 0500
 				}
-				t.Setenv("S134_FAULT_PATH", filepath.Join(f.SpecDir, "reviews", "review", name))
-				t.Setenv("S134_FAULT_BACKUP", filepath.Join(dir, "saved"))
-				t.Setenv("S134_FAULT_MARKER", filepath.Join(dir, "fired"))
-				script := fmt.Sprintf(`#!/bin/sh
-if [ "$1" = update ] && [ ! -e "$S134_FAULT_MARKER" ]; then
- for arg do
-  case "$arg" in
-   @*) if grep -q '"mindspec_closing"' "${arg#@}"; then
-    mv "$S134_FAULT_PATH" "$S134_FAULT_BACKUP"
-    mkdir "$S134_FAULT_PATH"
-    : > "$S134_FAULT_MARKER"
-    break
-   fi ;;
-  esac
- done
-fi
-exec '%s' "$@"
-`, fakeBDBinary(t))
-				f.Must(os.WriteFile(filepath.Join(dir, "bd"), []byte(script), 0700))
-				t.Setenv("PATH", dir+string(os.PathListSeparator)+os.Getenv("PATH"))
+				info, err := os.Stat(path)
+				f.Must(err)
+				f.Must(os.Chmod(path, mode))
+				t.Cleanup(func() { f.Must(os.Chmod(path, info.Mode().Perm())) })
 			}
 			returns := []kernel.VerifyReturn{ret}
 			if producer == "checkVerify.empty" {
@@ -295,12 +289,19 @@ exec '%s' "$@"
 			if producer != "Answer.store-update" {
 				args = append(args, "--record", file)
 			}
-			raw, err := f.BinaryCommand(bin, args...)
+			before, err := os.ReadFile(storePath)
+			f.Must(err)
+			raw, err := tokenBinaryIn(t, f, f.Root, bin, args...)
 			if err == nil {
 				t.Fatal("binary accepted refusal fixture")
 			}
+			after, readErr := os.ReadFile(storePath)
+			f.Must(readErr)
+			if !bytes.Equal(before, after) {
+				t.Fatal("refusal changed the tracker store")
+			}
 			row := actorCmdRead(t, storePath, id)
-			if row.Status == "closed" || !ioFault && row.Metadata[kernel.KeyClosing] != nil || ioFault && row.Metadata[kernel.KeyClosing] == nil {
+			if row.Status == "closed" || row.Metadata[kernel.KeyClosing] != nil {
 				t.Fatalf("refused verify was closed or pinned: %+v", row)
 			}
 			text := string(raw)
@@ -342,8 +343,8 @@ func binaryEmptyVerifyRefusal(t *testing.T, bin string) {
 	v := kernelPanelVerifyRecord(t, f, gate, 0)
 	f.Must(f.Store.WriteMetadata(v.Step, map[string]any{kernel.KeyFindings: []kernel.Finding{}, kernel.KeyClosing: kernel.Closing{At: kernel.Now(), Conflict: &kernel.ClosingIdentity{Generation: 2}}}))
 	store := actorCmdStore(t, f)
-	raw, err := f.BinaryCommand(bin, "next-action", f.SpecID, "--apply")
-	expected := "Error: rule refused-round: internal error: a complete refused round has no findings\nrecovery: mindspec next-action\n"
+	raw, err := tokenBinaryIn(t, f, f.Root, bin, "next-action", f.SpecID, "--apply")
+	expected := "Error: rule refused-round: internal error: a complete refused round has no findings\nrecovery: restore the findings in the closing record for '" + v.Step + "'; no command can recover lost findings\n"
 	if err == nil || string(raw) != expected {
 		t.Fatalf("empty refused round: got %q err %v want %q", raw, err, expected)
 	}
@@ -413,12 +414,15 @@ func TestS134BriefCmd_KernelRefusalTable(t *testing.T) {
 				args = []string{"brief", id}
 				want = "work item has no passed implementation claim base"
 			case "brief.spec":
-				id = f.Epic + ".final.r2.fix"
-				f.Create(id, f.Epic+".final")
+				id = gate + ".r2.fix"
+				f.Create(id, gate)
 				f.Must(f.Store.WriteMetadata(id, kernel.Metadata(kernel.KeyReproduced, []kernel.Finding{{Text: hostile}})))
-				f.Must(os.Rename(filepath.Join(f.SpecDir, "spec.md"), filepath.Join(t.TempDir(), "saved-spec.md")))
+				r := f.Fake.Records[f.Items[0]]
+				r.Design = contextpack.RequirementsDesign(f.SpecDir, "Required text")
+				f.Fake.Records[r.ID] = r
+				actorCmdGit(t, f, "update-ref", "refs/heads/spec/"+f.SpecID, head+"^")
 				args = []string{"brief", id}
-				want = "cannot render brief"
+				want = "cannot read .mindspec/specs/" + f.SpecID + "/spec.md at spec/" + f.SpecID
 			case "brief.context":
 				id = gate + ".r2.fix"
 				f.Create(id, gate)
@@ -443,7 +447,7 @@ func TestS134BriefCmd_KernelRefusalTable(t *testing.T) {
 				want = "--brief-file is not accepted"
 			}
 			actorCmdStore(t, f)
-			raw, err := f.BinaryCommand(command, args...)
+			raw, err := tokenBinaryIn(t, f, f.Root, command, args...)
 			text := string(raw)
 			if err == nil || !strings.Contains(text, want) {
 				t.Fatalf("wrong refusal: %v %s", err, text)

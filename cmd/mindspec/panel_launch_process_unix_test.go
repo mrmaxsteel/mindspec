@@ -142,11 +142,12 @@ func TestPanelLaunch_OrphanOutcomeDigests(t *testing.T) {
 		t.Fatal(err)
 	}
 	events := f.events(t)
-	if len(events) != 2 || events[1].Status != "launch_failed" || events[1].ExitCode == nil || *events[1].ExitCode != 1 || events[1].StdoutSHA256 == "" || events[1].StderrSHA256 == "" || events[1].VerdictSHA256 == "" {
+	if len(events) != 2 || events[1].Status != "launch_failed" || events[1].ExitCode == nil || *events[1].ExitCode != 1 || events[1].StdoutSHA256 == "" || events[1].StderrSHA256 == "" || events[1].VerdictSHA256 != "" {
 		t.Fatalf("unbound orphan output=%+v", events)
 	}
-	if out, e := launchRun(t, panelRecoverCmd, "run", "R1"); e != nil {
-		t.Fatalf("orphan recover %v %s", e, out)
+	f.runner(t, "", 0)
+	if out, e := f.run(t, false); e != nil {
+		t.Fatalf("new attempt %v %s", e, out)
 	}
 	f.status(t, "final")
 }
@@ -193,6 +194,8 @@ func TestPanelLaunch_VerifyLoopNoRefusal(t *testing.T) {
 		}
 	}()
 	for i := 0; i < 20; i++ {
+		f.v.Rationale = fmt.Sprintf("review pass %d", i)
+		f.runner(t, "", 0)
 		if out, e := f.run(t, true); e != nil {
 			t.Fatalf("launch %d %v %s", i, e, out)
 		}
@@ -259,7 +262,7 @@ func TestSlotLock_StableAcrossPrune(t *testing.T) {
 	}
 	defer paused.Close()
 	before, _ := paused.Stat()
-	release, e := cleanupPanelCheckouts(f.root, panel.Registration{Dir: f.dir, Panel: f.p}, f.isolation, 0, "R1")
+	release, e := cleanupPanelCheckouts(f.root, panel.Registration{Dir: f.dir, Panel: f.p}, f.isolation, 0, "R1", newExecutor(f.root).CheckSlotIgnore(f.root, f.isolation) == nil)
 	if e != nil {
 		t.Fatal(e)
 	}
@@ -347,7 +350,7 @@ func TestPanelLaunch_LiveVerification(t *testing.T) {
 	v := f.v
 	v.Slot = "R2"
 	v.Rationale = "second"
-	if _, e := panel.Submit(panel.SubmitTarget{Dir: f.dir, Panel: "run", Slot: "R2", Round: 1}, paneltest.Bytes(t, v), paneltest.Resolve); e != nil {
+	if _, e := panel.Submit(panel.SubmitTarget{Dir: f.dir, Panel: "run", Slot: "R2", Round: 1, Token: paneltest.Dispatch(t, f.dir, "R2", "", 0)}, paneltest.Bytes(t, v), paneltest.Resolve); e != nil {
 		t.Fatal(e)
 	}
 	f.stopLauncher(t, cmd)
@@ -407,13 +410,28 @@ func TestPanelLaunch_KilledOrphanCleanup(t *testing.T) {
 	f.runner(t, "touch marker\nsleep 20", 0)
 	cmd := f.external(t)
 	f.stopLauncher(t, cmd)
+	layout := f.layout(t)
+	verdict := filepath.Join(layout.AttemptDir(1), "verdict.json")
+	slotWrite(t, verdict, string(paneltest.Bytes(t, f.v)))
+	before := slotRead(t, verdict)
 	resetPanelCreateFlags(t)
 	out, e := runPanelCmd("create", "run", "--gate", "adhoc", "--target", "main", "--round", "2")
 	if e != nil {
 		t.Fatalf("orphan cleanup: %v %s", e, out)
 	}
-	if _, e := os.Stat(f.layout(t).Dir); !os.IsNotExist(e) {
-		t.Fatal("prior-round scratch remains")
+	for _, path := range []string{layout.Tree, layout.Metadata} {
+		if _, e := os.Stat(path); !os.IsNotExist(e) {
+			t.Fatalf("prior-round checkout remains: %s: %v", path, e)
+		}
+	}
+	if out := slotTestGit(t, f.root, "worktree", "list", "--porcelain"); strings.Contains(out, layout.Tree) {
+		t.Fatal("prior-round worktree registration remains")
+	}
+	if !bytes.Equal(before, slotRead(t, verdict)) {
+		t.Fatal("prior-round verdict changed")
+	}
+	if held, err := panel.ProbeSlotLock(filepath.Join(layout.AttemptDir(1), "run.lock")); err != nil || held {
+		t.Fatalf("orphan run lock held: %v %v", held, err)
 	}
 	events, e := panel.SlotAttempts(f.dir, 1)
 	if e != nil || len(events["R1"]) != 2 || events["R1"][1].Status != "launch_failed" {

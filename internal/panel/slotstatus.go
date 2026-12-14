@@ -143,6 +143,10 @@ func readSlotStatuses(res *Result, runtime map[string]SlotRuntime, now time.Time
 		data, readErr := RecordVerdictBytes(res.Dir, file, round.VerdictSchema, records)
 		exists := readErr == nil
 		matches := exists && sub.Seq > 0 && findingHash(data) == sub.FileSHA256
+		if matches && round.VerdictSchema == 2 {
+			_, err := ParseStoredVerdictV2(data)
+			matches = err == nil
+		}
 		if round.VerdictSchema != 2 {
 			if exists {
 				var v FindingVerdict
@@ -203,7 +207,7 @@ func readSlotStatuses(res *Result, runtime map[string]SlotRuntime, now time.Time
 						if rt.TimeoutMinutes != nil && now.Sub(when) > time.Duration(*rt.TimeoutMinutes)*time.Minute {
 							s.Status = "launch_failed"
 						}
-					case "quota_wall", "launch_failed", "malformed":
+					case "quota_wall", "launch_failed", "malformed", "no_result":
 						s.Status = e.Status
 					}
 				}

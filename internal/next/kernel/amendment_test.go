@@ -48,10 +48,14 @@ func recordFixture(t *testing.T, kind string) (*kerneltest.Fixture, string, kern
 }
 
 func TestS134Submit_RecordBytesAndReceipt(t *testing.T) {
+	if kernel.SerialKernelTest(t) {
+		return
+	}
+
 	f, id, lease, data := recordFixture(t, "lens")
 	path := recordFile(t, data)
 	status := reducerGit(t, f, "status", "--porcelain")
-	out, err := kernel.Submit(f.State(), kernel.SubmitOptions{Step: id, Lease: lease.Token, Record: path})
+	out, err := submitActor(t, f, kernel.SubmitOptions{Step: id, Token: lease.SubmissionToken, Record: path})
 	f.Must(err)
 	if out.Schema != "mindspec.next-action/v2" {
 		t.Fatalf("submit schema=%q", out.Schema)
@@ -89,7 +93,7 @@ func TestS134Submit_RecordBytesAndReceipt(t *testing.T) {
 		})
 	}
 	before := kerneltest.Snapshot(t, f)
-	_, err = kernel.Submit(f.State(), kernel.SubmitOptions{Step: id, Lease: lease.Token, Record: path})
+	_, err = submitActor(t, f, kernel.SubmitOptions{Step: id, Token: lease.SubmissionToken, Record: path})
 	f.Must(err)
 	if before != kerneltest.Snapshot(t, f) {
 		t.Fatal("record receipt retry wrote")
@@ -97,6 +101,10 @@ func TestS134Submit_RecordBytesAndReceipt(t *testing.T) {
 }
 
 func TestS134Submit_FixPanelOnlyCommit(t *testing.T) {
+	if kernel.SerialKernelTest(t) {
+		return
+	}
+
 	f := reducerFixture(t)
 	reducerGit(t, f, "switch", "bead/"+f.Items[0])
 	gate := f.Items[0] + ".review"
@@ -107,8 +115,8 @@ func TestS134Submit_FixPanelOnlyCommit(t *testing.T) {
 	path, err := filepath.Rel(f.Root, filepath.Join(f.SpecDir, "reviews", "review", "note.txt"))
 	f.Must(err)
 	commit := actorCommit(t, f, path, "review note", "bead/"+f.Items[0])
-	_, err = kernel.Submit(f.State(), kernel.SubmitOptions{Step: id, Lease: lease.Token, Commit: commit})
-	assertSubmitRefusal(t, err, "outside panel directories", "mindspec next-action")
+	_, err = submitActor(t, f, kernel.SubmitOptions{Step: id, Token: lease.SubmissionToken, Commit: commit})
+	assertSubmitRefusal(t, err, "outside panel directories", "commit the fix outside panel directories, then run the submit command with --commit and the new commit")
 	if err == nil || !strings.Contains(err.Error(), "outside panel directories") || actorRecord(t, f, id).Status == "closed" {
 		t.Fatalf("panel-only fix accepted: %v", err)
 	}
@@ -117,6 +125,10 @@ func TestS134Submit_FixPanelOnlyCommit(t *testing.T) {
 func digest(s string) string { sum := sha256.Sum256([]byte(s)); return hex.EncodeToString(sum[:]) }
 
 func TestS134Submit_RecordRefusals(t *testing.T) {
+	if kernel.SerialKernelTest(t) {
+		return
+	}
+
 	for _, mode := range []string{"worktree", "symlink-worktree", "unknown", "invalid-utf8", "artifact", "slot-record", "implement-record", "fix-record"} {
 		t.Run(mode, func(t *testing.T) {
 			f, id, lease, data := recordFixture(t, "lens")
@@ -152,13 +164,13 @@ func TestS134Submit_RecordRefusals(t *testing.T) {
 			case "artifact":
 				want = "kind"
 			}
-			opts := kernel.SubmitOptions{Step: id, Lease: lease.Token, Record: path}
+			opts := kernel.SubmitOptions{Step: id, Token: lease.SubmissionToken, Record: path}
 			if mode == "artifact" {
 				opts.Record = ""
 				opts.Artifact = path
 			}
 			before := kerneltest.Snapshot(t, f)
-			_, err := kernel.Submit(f.State(), opts)
+			_, err := submitActor(t, f, opts)
 			if err == nil || !strings.Contains(err.Error(), want) {
 				t.Fatalf("%s refusal: %v", mode, err)
 			}
@@ -170,6 +182,10 @@ func TestS134Submit_RecordRefusals(t *testing.T) {
 }
 
 func TestS134Store_MetadataFiles(t *testing.T) {
+	if kernel.SerialKernelTest(t) {
+		return
+	}
+
 	f := kerneltest.Enrolled(t, kerneltest.WithFake(false))
 	gate := f.Items[0] + ".review"
 	id := gate + ".r1.verify"
@@ -232,6 +248,10 @@ func TestS134Store_MetadataFiles(t *testing.T) {
 }
 
 func TestS134Store_MetadataBound(t *testing.T) {
+	if kernel.SerialKernelTest(t) {
+		return
+	}
+
 	for _, mode := range []string{"create", "update", "cas"} {
 		t.Run(mode, func(t *testing.T) {
 			f := kerneltest.Enrolled(t, kerneltest.WithFake(false))
@@ -281,6 +301,10 @@ func TestS134Store_MetadataBound(t *testing.T) {
 }
 
 func TestS134Store_MetadataSweep(t *testing.T) {
+	if kernel.SerialKernelTest(t) {
+		return
+	}
+
 	f := kerneltest.Enrolled(t, kerneltest.WithFake(false))
 	dir, err := kernel.KernelTempDir(f.Root)
 	f.Must(err)
@@ -314,12 +338,16 @@ func TestS134Store_MetadataSweep(t *testing.T) {
 }
 
 func TestS134Submit_ClosingPin(t *testing.T) {
+	if kernel.SerialKernelTest(t) {
+		return
+	}
+
 	for _, mode := range []string{"matching-rerun", "different-record", "different-generation", "receipted-record", "receipted-generation", "bad-record", "bad-token", "oversized-record", "oversized-hook"} {
 		t.Run(mode, func(t *testing.T) {
 			f, id, lease, data := recordFixture(t, "verify")
 			kerneltest.SetClock(t, fixedTime)
 			path := recordFile(t, data)
-			opts := kernel.SubmitOptions{Step: id, Lease: lease.Token, Record: path}
+			opts := kernel.SubmitOptions{Step: id, Token: lease.SubmissionToken, Record: path}
 			hookWrites, builds := 0, 0
 			t.Cleanup(kernel.ReplaceCloseWriteHookForTest("verify", func(s kernel.State, r kernel.Record, receipt kernel.Receipt) ([]kernel.Write, error) {
 				builds++
@@ -361,7 +389,7 @@ func TestS134Submit_ClosingPin(t *testing.T) {
 				opts.Record = recordFile(t, strings.TrimSuffix(data, "}")+`,"unknown":1}`)
 			}
 			if mode == "bad-token" {
-				opts.Lease = "bad-token"
+				opts.Token = "bad-token"
 			}
 			if mode == "oversized-record" {
 				f.Must(f.Store.WriteMetadata(id, map[string]any{"stored": strings.Repeat("y", 9<<20)}))
@@ -372,7 +400,11 @@ func TestS134Submit_ClosingPin(t *testing.T) {
 				opts.Record = recordFile(t, body)
 			}
 			if strings.HasPrefix(mode, "bad-") || strings.HasPrefix(mode, "oversized-") {
-				_, err := kernel.Submit(f.State(), opts)
+				before := kerneltest.Snapshot(t, f)
+				_, err := submitActor(t, f, opts)
+				if before != kerneltest.Snapshot(t, f) {
+					t.Fatal("bad submission changed the store")
+				}
 				if err == nil {
 					t.Fatal("bad submit accepted")
 				}
@@ -385,25 +417,36 @@ func TestS134Submit_ClosingPin(t *testing.T) {
 				return
 			}
 			crash := errors.New("killed after close hook")
-			opts.BeforeClose = func(kernel.State, kernel.Receipt) error { return crash }
-			_, err := kernel.Submit(f.State(), opts)
+			var pin kernel.Closing
+			opts.BeforeClose = func(s kernel.State, _ kernel.Receipt) error {
+				row, err := s.Store.Lookup(id)
+				f.Must(err)
+				pin, _, err = kernel.Decode[kernel.Closing](row.Metadata, kernel.KeyClosing)
+				f.Must(err)
+				return crash
+			}
+			beforeRefusal := kerneltest.Snapshot(t, f)
+			_, err := submitActor(t, f, opts)
 			if !errors.Is(err, crash) {
 				t.Fatalf("crash fixture: %v", err)
 			}
-			pin, has, err := kernel.Decode[kernel.Closing](actorRecord(t, f, id).Metadata, kernel.KeyClosing)
-			f.Must(err)
-			if !has || pin.At != fixedTime || pin.RecordSHA256 != digest(data) || hookWrites != 1 {
+			if beforeRefusal != kerneltest.Snapshot(t, f) {
+				t.Fatal("failed validation changed the store")
+			}
+			if pin.At != fixedTime || pin.RecordSHA256 != digest(data) || hookWrites != 0 {
 				t.Fatalf("pin=%+v hook writes=%d", pin, hookWrites)
 			}
 			if _, has, _ := kernel.Decode[kernel.Receipt](actorRecord(t, f, id).Metadata, kernel.KeyClose); has {
 				t.Fatal("kill wrote receipt")
 			}
+			// Model a crash after the pin and record writes, after validation passed.
+			f.Must(f.Store.WriteMetadata(id, map[string]any{kernel.KeyClosing: pin, kernel.KeyRecord: data}))
 			opts.BeforeClose = nil
 			kerneltest.SetClock(t, fixedTime.Add(time.Minute))
 			if strings.HasPrefix(mode, "receipted-") || mode == "matching-rerun" {
-				_, err = kernel.Submit(f.State(), opts)
+				_, err = submitActor(t, f, opts)
 				f.Must(err)
-				if hookWrites != 2 {
+				if hookWrites != 1 {
 					t.Fatalf("matching rerun did not rerun hook: %d", hookWrites)
 				}
 				receipt := actorReceipt(t, f, id)
@@ -421,18 +464,18 @@ func TestS134Submit_ClosingPin(t *testing.T) {
 					current.Generation++
 					current.TokenHash = "sha256:" + digest("new-token")
 					f.Must(f.Store.WriteMetadata(id, kernel.Metadata(kernel.KeyLease, current)))
-					opts.Lease = "new-token"
+					opts.Token = "new-token"
 				} else {
-					taken, err := kernel.Lease(f.State(), kernel.LeaseOptions{Step: id, Take: true, Reason: "replace"}, kernel.LeaseDeps{})
+					taken, err := testLease(t, f, kernel.LeaseOptions{Step: id, Take: true, Reason: "replace"}, kernel.LeaseDeps{})
 					f.Must(err)
-					opts.Lease = taken.Token
+					opts.Token = taken.SubmissionToken
 				}
 			} else {
 				opts.Record = recordFile(t, strings.Replace(data, `"reproduced"`, `"refuted","ground":"disproven","reason":"tested","evidence":"https://example.com/proof"`, 1))
 			}
 			before := actorRecord(t, f, id)
 			submitSnapshot := kerneltest.Snapshot(t, f)
-			_, err = kernel.Submit(f.State(), opts)
+			_, err = submitActor(t, f, opts)
 			if err == nil {
 				t.Fatal("different record or generation was accepted")
 			}
@@ -446,7 +489,7 @@ func TestS134Submit_ClosingPin(t *testing.T) {
 				if !jsonEqual(before.Metadata[kernel.KeyClose], after.Metadata[kernel.KeyClose]) {
 					t.Fatal("receipt changed")
 				}
-				if hookWrites != 2 || submitSnapshot != kerneltest.Snapshot(t, f) {
+				if hookWrites != 1 || submitSnapshot != kerneltest.Snapshot(t, f) {
 					t.Fatal("receipted refusal made a close write")
 				}
 				_, err = kernel.Pass(kernel.DefaultRegistry, f.State(), true)
@@ -456,20 +499,17 @@ func TestS134Submit_ClosingPin(t *testing.T) {
 				}
 				return
 			}
-			if !strings.Contains(err.Error(), "mindspec_closing") || current.Conflict == nil || !current.At.Equal(pin.At) {
-				t.Fatalf("missing immutable conflict: %+v %v", current, err)
-			}
-			delete(before.Metadata, kernel.KeyClosing)
-			delete(after.Metadata, kernel.KeyClosing)
-			if !jsonEqual(before, after) {
-				t.Fatal("conflict wrote outside mindspec_closing")
+			if !strings.Contains(err.Error(), "mindspec_closing") || !jsonEqual(current, pin) || submitSnapshot != kerneltest.Snapshot(t, f) || !jsonEqual(before, after) {
+				t.Fatalf("closing refusal changed the pin or store: %+v %v", current, err)
 			}
 			if _, ok := after.Metadata[kernel.KeyClose]; ok {
 				t.Fatal("conflict wrote a receipt")
 			}
+			pin.Conflict = &kernel.ClosingIdentity{Generation: pin.Generation + 1, RecordSHA256: "different"}
+			f.Must(f.Store.WriteMetadata(id, kernel.Metadata(kernel.KeyClosing, pin)))
 			snapshot := kerneltest.Snapshot(t, f)
 			opts.Record = path
-			_, err = kernel.Submit(f.State(), opts)
+			_, err = submitActor(t, f, opts)
 			if err == nil || !strings.Contains(err.Error(), "mindspec_closing") || kerneltest.Snapshot(t, f) != snapshot {
 				t.Fatalf("conflicted attempt accepted or wrote: %v", err)
 			}
@@ -478,6 +518,10 @@ func TestS134Submit_ClosingPin(t *testing.T) {
 }
 
 func TestS134Submit_RoundSubjectAfterCommit(t *testing.T) {
+	if kernel.SerialKernelTest(t) {
+		return
+	}
+
 	f := reducerFixture(t)
 	doneItem(t, f, f.Items[0])
 	gate := f.Items[1] + ".review"
@@ -501,7 +545,7 @@ func TestS134Submit_RoundSubjectAfterCommit(t *testing.T) {
 	}
 	for i, id := range round.Slots {
 		path := recoveryVerdict(t, f, fmt.Sprintf("R%d", i+1), 2, round.Subject, fmt.Sprintf("verdict-%d.json", i+1))
-		_, err := kernel.Submit(f.State(), kernel.SubmitOptions{Step: id, Lease: leases[id].Token, Artifact: path})
+		_, err := submitActor(t, f, kernel.SubmitOptions{Step: id, Token: leases[id].SubmissionToken, Artifact: path})
 		f.Must(err)
 		if actorReceipt(t, f, id).Kind != "passed" {
 			t.Fatalf("round-subject verdict did not submit: %s", id)
@@ -510,18 +554,28 @@ func TestS134Submit_RoundSubjectAfterCommit(t *testing.T) {
 }
 
 func TestS134Submit_ClosingConflictBeforeReceipt(t *testing.T) {
+	if kernel.SerialKernelTest(t) {
+		return
+	}
+
 	f, id, lease, data := recordFixture(t, "verify")
-	_, err := kernel.Submit(f.State(), kernel.SubmitOptions{Step: id, Lease: lease.Token, Record: recordFile(t, data), BeforeClose: func(_ kernel.State, _ kernel.Receipt) error {
-		pin, has, err := kernel.Decode[kernel.Closing](actorRecord(t, f, id).Metadata, kernel.KeyClosing)
+	before := kerneltest.Snapshot(t, f)
+	_, err := submitActor(t, f, kernel.SubmitOptions{Step: id, Token: lease.SubmissionToken, Record: recordFile(t, data), BeforeClose: func(s kernel.State, _ kernel.Receipt) error {
+		row, err := s.Store.Lookup(id)
+		f.Must(err)
+		pin, has, err := kernel.Decode[kernel.Closing](row.Metadata, kernel.KeyClosing)
 		f.Must(err)
 		if !has {
 			t.Fatal("missing closing pin before receipt")
 		}
 		pin.Conflict = &kernel.ClosingIdentity{Generation: 2, RecordSHA256: "different"}
-		return f.Store.WriteMetadata(id, kernel.Metadata(kernel.KeyClosing, pin))
+		return s.Store.WriteMetadata(id, kernel.Metadata(kernel.KeyClosing, pin))
 	}})
 	if err == nil || !strings.Contains(err.Error(), "mindspec_closing") {
 		t.Fatalf("closing conflict was not reread: %v", err)
+	}
+	if before != kerneltest.Snapshot(t, f) {
+		t.Fatal("closing conflict changed the store")
 	}
 	if _, has := actorRecord(t, f, id).Metadata[kernel.KeyClose]; has {
 		t.Fatal("conflict gained a receipt")

@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -18,6 +19,8 @@ import (
 )
 
 func TestS134IDs_Grammar(t *testing.T) {
+	t.Parallel()
+
 	for _, base := range []string{"test-abc.1.review.r2.verify", "test-abc.1.review.r2.lens", "test-abc.final.r1.verify", "test-abc.1.impl", "test-abc.1.review", "test-abc.final", "test-abc.1.review.r2.R3", "test-abc.final.r2.R3", "test-abc.1.review.r2.fix", "test-abc.final.r2.fix", "test-abc.1.review.decide.reject.r1", "test-abc.final.decide.limit.r5", "test-abc.1.review.judge", "test-abc.final.judge"} {
 		for _, suffix := range []string{"", ".a1", ".a2"} {
 			id := base + suffix
@@ -44,6 +47,8 @@ func TestS134IDs_Grammar(t *testing.T) {
 	}
 }
 func TestS134Witness_Independent(t *testing.T) {
+	t.Parallel()
+
 	cases := []struct {
 		name              string
 		w                 kernelid.Witnesses
@@ -78,6 +83,10 @@ func TestS134Witness_Independent(t *testing.T) {
 	}
 }
 func TestS134Store_IDModesAndOwnership(t *testing.T) {
+	if kernel.SerialKernelTest(t) {
+		return
+	}
+
 	for _, native := range []bool{false, true} {
 		t.Run(fmt.Sprint(native), func(t *testing.T) {
 			f := kerneltest.Enrolled(t, kerneltest.WithFake(native))
@@ -89,7 +98,7 @@ func TestS134Store_IDModesAndOwnership(t *testing.T) {
 					parent = work + ".review"
 				}
 				r := f.Create(id, parent)
-				if r.Title != "[mindspec] "+mustTuple(t, id).Kind || !reflect.DeepEqual(r.Labels, []string{"mindspec"}) {
+				if r.Title != "[mindspec] "+mustTuple(t, id).Kind || !reflect.DeepEqual(r.Labels, []string{"mindspec", "spec:" + f.SpecID, "mindspec-key:" + id}) {
 					t.Fatalf("unmarked create: %+v", r)
 				}
 				if f.ID(id) != r.ID {
@@ -111,7 +120,7 @@ func TestS134Store_IDModesAndOwnership(t *testing.T) {
 				physical = "foreign-abc"
 				metadata[kernel.KeyID] = collision
 			}
-			f.Fake.Records[physical] = kernel.Record{ID: physical, Parent: work, Title: "foreign", Type: "bug", Status: "open", Metadata: metadata}
+			f.Fake.Records[physical] = kernel.Record{ID: physical, Parent: work, Title: "foreign", Type: "bug", Status: "open", Labels: []string{"mindspec", "spec:" + f.SpecID}, Metadata: metadata}
 			before := kerneltest.Snapshot(t, f)
 			if err := f.Store.Collision(collision, mustTuple(t, collision)); err == nil || !strings.Contains(err.Error(), "id-collision") {
 				t.Fatalf("collision accepted %v", err)
@@ -130,6 +139,10 @@ func TestS134Store_IDModesAndOwnership(t *testing.T) {
 	}
 }
 func TestStoreRejectsMalformedPhysicalIDs(t *testing.T) {
+	if kernel.SerialKernelTest(t) {
+		return
+	}
+
 	for _, id := range []string{"--help", "../test-abc", "test-abc.*", "test-abc.1.review.extra"} {
 		for _, op := range []string{"status", "metadata", "downstream", "upstream", "parent"} {
 			t.Run(id+"/"+op, func(t *testing.T) {
@@ -139,6 +152,7 @@ func TestStoreRejectsMalformedPhysicalIDs(t *testing.T) {
 				r.ID = id
 				r.Metadata[kernel.KeyID] = work
 				f.Fake.Records[work] = r
+				f.Store.ResetIndex()
 				writes := 0
 				f.Fake.Hook = func(args []string) error {
 					if args[0] != "list" {
@@ -177,6 +191,10 @@ func mustTuple(t *testing.T, id string) kernel.Tuple {
 	return tuple
 }
 func TestS134Store_CAS(t *testing.T) {
+	if kernel.SerialKernelTest(t) {
+		return
+	}
+
 	f := kerneltest.Enrolled(t, kerneltest.WithFake(false))
 	id := f.Items[0] + ".impl.a1"
 	f.Create(id, f.Items[0])
@@ -195,6 +213,9 @@ func TestS134Store_CAS(t *testing.T) {
 	if after := kerneltest.Snapshot(t, f); after != before || writes != 1 {
 		t.Fatalf("mismatch wrote or retried: %d", writes)
 	}
+	// Snapshot ends the previous read pass. Load this pass before the retry hook.
+	_, err := f.Store.All()
+	f.Must(err)
 	for _, failures := range []int{1, 2} {
 		calls := 0
 		reads := 0
@@ -217,15 +238,19 @@ func TestS134Store_CAS(t *testing.T) {
 			}
 			return f.Store.SetStatusIf(id, r.Status, "in_progress")
 		})
-		if (failures == 1) != (err == nil) || calls != 2 || reads < 2 {
+		if (failures == 1) != (err == nil) || calls != 2 || reads != 0 {
 			t.Fatalf("retry failures=%d calls=%d reads=%d: %v", failures, calls, reads, err)
 		}
 	}
 }
 func TestS134State_EnrolledAndForeign(t *testing.T) {
+	if kernel.SerialKernelTest(t) {
+		return
+	}
+
 	for _, native := range []bool{false, true} {
 		f := kerneltest.Enrolled(t, kerneltest.WithFake(native))
-		f.Fake.Records["foreign-abc"] = kernel.Record{ID: "foreign-abc", Parent: f.Epic, Type: "task", Status: "open"}
+		f.Seed(kernel.Record{ID: "foreign-abc", Parent: f.Epic, Type: "task", Status: "open"})
 		s := f.State()
 		if !s.Enrolled || s.MarkerMissing || !reflect.DeepEqual(s.Items, f.Items) || len(s.Gates) != 4 || len(s.Links) != 3 || !reflect.DeepEqual(s.Foreign, []string{"foreign-abc"}) {
 			t.Fatalf("bad state %+v", s)
@@ -243,6 +268,10 @@ func TestS134State_EnrolledAndForeign(t *testing.T) {
 	}
 }
 func TestS134State_RealStore(t *testing.T) {
+	if kernel.SerialKernelTest(t) {
+		return
+	}
+
 	f := kerneltest.Enrolled(t)
 	s := f.State()
 	r := s.Records[f.Items[1]]
@@ -254,6 +283,10 @@ func TestS134State_RealStore(t *testing.T) {
 	}
 }
 func TestS134Contract_PreKernelEntryPoints(t *testing.T) {
+	if kernel.SerialKernelTest(t) {
+		return
+	}
+
 	f := kerneltest.PreKernelSpec(t, kerneltest.WithFake(false))
 	s := f.State()
 	before := kerneltest.Snapshot(t, f)
@@ -274,6 +307,10 @@ func TestS134Contract_PreKernelEntryPoints(t *testing.T) {
 // The next-action refusal of a pre-kernel spec names the existing cycle in
 // order and ends with exactly one recovery line.
 func TestS134Contract_PreKernelNamesCycleInOrder(t *testing.T) {
+	if kernel.SerialKernelTest(t) {
+		return
+	}
+
 	f := kerneltest.PreKernelSpec(t, kerneltest.WithFake(false))
 	_, err := kernel.NextAction(f.State(), false)
 	if !errors.Is(err, kernel.ErrPreKernel) {
@@ -294,6 +331,10 @@ func TestS134Contract_PreKernelNamesCycleInOrder(t *testing.T) {
 	}
 }
 func TestS134Contract_Registry(t *testing.T) {
+	if kernel.SerialKernelTest(t) {
+		return
+	}
+
 	reg := kernel.NewRegistry("first", "second")
 	noop := func(kernel.State) (kernel.Changes, error) { return kernel.Changes{}, nil }
 	if reg.Register("other", kernel.Ordinary, noop) == nil {
@@ -319,6 +360,10 @@ func TestS134Contract_Registry(t *testing.T) {
 	}()
 }
 func TestS134Contract_WithRulesRestores(t *testing.T) {
+	if kernel.SerialKernelTest(t) {
+		return
+	}
+
 	reg := kernel.NewRegistry("test")
 	t.Run("override", func(t *testing.T) {
 		kerneltest.WithRules(t, reg)
@@ -331,6 +376,8 @@ func TestS134Contract_WithRulesRestores(t *testing.T) {
 	}
 }
 func TestS134Contract_RuleGolden(t *testing.T) {
+	t.Parallel()
+
 	data, err := os.ReadFile("testdata/rules.json")
 	if err != nil {
 		t.Fatal(err)
@@ -347,14 +394,20 @@ func TestS134Contract_RuleGolden(t *testing.T) {
 var fixedTime = time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC)
 
 func TestS134State_ForeignAnswerCannotHalt(t *testing.T) {
+	if kernel.SerialKernelTest(t) {
+		return
+	}
+
 	f := kerneltest.Enrolled(t, kerneltest.WithFake(false))
-	f.Fake.Records["foreign-abc"] = kernel.Record{ID: "foreign-abc", Parent: f.Epic, Status: "closed", Type: "decision", Metadata: kernel.Metadata(kernel.KeyClose, kernel.Receipt{Kind: "passed", Answer: &kernel.DecisionAnswer{Option: "halt", At: fixedTime}})}
+	f.Seed(kernel.Record{ID: "foreign-abc", Parent: f.Epic, Status: "closed", Type: "decision", Metadata: kernel.Metadata(kernel.KeyClose, kernel.Receipt{Kind: "passed", Answer: &kernel.DecisionAnswer{Option: "halt", At: fixedTime}})})
 	if f.State().Halted() {
 		t.Fatal("foreign answer halted the spec")
 	}
 }
 
 func TestS134Store_RequireStepType(t *testing.T) {
+	t.Parallel()
+
 	root := t.TempDir()
 	if err := os.Mkdir(filepath.Join(root, ".beads"), 0755); err != nil {
 		t.Fatal(err)
@@ -374,6 +427,10 @@ func TestS134Store_RequireStepType(t *testing.T) {
 }
 
 func TestS134State_PreKernelForeignWitness(t *testing.T) {
+	if kernel.SerialKernelTest(t) {
+		return
+	}
+
 	for _, mode := range []string{"fallback", "native", "real"} {
 		t.Run(mode, func(t *testing.T) {
 			var options []kerneltest.Option
@@ -393,8 +450,8 @@ func TestS134State_PreKernelForeignWitness(t *testing.T) {
 			if s.Enrolled {
 				t.Error("foreign kernel-shaped bead enrolled a pre-kernel spec")
 			}
-			if !reflect.DeepEqual(s.Collisions, []string{key}) {
-				t.Errorf("foreign identity not reported as a collision: %v", s.Collisions)
+			if len(s.Collisions) != 0 || slices.Contains(s.Foreign, key) {
+				t.Errorf("unlabelled identity was visible: collisions=%v foreign=%v", s.Collisions, s.Foreign)
 			}
 			if _, err := kernel.NextAction(s, false); !errors.Is(err, kernel.ErrPreKernel) {
 				t.Errorf("wrong refusal: %v", err)
@@ -407,6 +464,10 @@ func TestS134State_PreKernelForeignWitness(t *testing.T) {
 }
 
 func TestS134Store_NonCanonicalCreate(t *testing.T) {
+	if kernel.SerialKernelTest(t) {
+		return
+	}
+
 	for _, native := range []bool{false, true} {
 		t.Run(fmt.Sprint(native), func(t *testing.T) {
 			f := kerneltest.Enrolled(t, kerneltest.WithFake(native))
@@ -429,10 +490,14 @@ func TestS134Store_NonCanonicalCreate(t *testing.T) {
 }
 
 func TestS134State_DuplicateKeyRecovery(t *testing.T) {
+	if kernel.SerialKernelTest(t) {
+		return
+	}
+
 	f := kerneltest.Enrolled(t, kerneltest.WithFake(false))
 	key := f.Items[0] + ".impl.a1"
 	f.Create(key, f.Items[0])
-	f.Fake.Records[key] = kernel.Record{ID: key, Parent: f.Items[0], Type: "bug", Status: "open"}
+	f.Seed(kernel.Record{ID: key, Parent: f.Items[0], Type: "bug", Status: "open"})
 	_, err := kernel.ReadState(f.Store, f.SpecID, f.SpecDir)
 	if err == nil || !strings.Contains(err.Error(), "id-collision: "+key) || !strings.Contains(err.Error(), "remove that bead with bd") {
 		t.Fatalf("collision recovery lacks identity or action: %v", err)
@@ -440,6 +505,10 @@ func TestS134State_DuplicateKeyRecovery(t *testing.T) {
 }
 
 func TestS134State_WitnessNeedsSubtreeAndTuple(t *testing.T) {
+	if kernel.SerialKernelTest(t) {
+		return
+	}
+
 	for _, native := range []bool{false, true} {
 		for _, tc := range []struct {
 			name                    string
@@ -470,7 +539,7 @@ func TestS134State_WitnessNeedsSubtreeAndTuple(t *testing.T) {
 				if tc.parent {
 					parent = f.Epic
 				}
-				f.Fake.Records[id] = kernel.Record{ID: id, Parent: parent, Type: "step", Status: "open", Metadata: metadata}
+				f.Seed(kernel.Record{ID: id, Parent: parent, Type: "step", Status: "open", Metadata: metadata})
 				s := f.State()
 				want := tc.parent && tc.tuple && !tc.mismatch
 				if s.Enrolled != want {

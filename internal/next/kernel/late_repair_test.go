@@ -11,6 +11,7 @@ import (
 
 	"github.com/mrmaxsteel/mindspec/internal/next/kernel"
 	"github.com/mrmaxsteel/mindspec/internal/next/kernel/kerneltest"
+	"github.com/mrmaxsteel/mindspec/internal/panel"
 )
 
 // changeActorMetadata models a crash or a raw close without a lifecycle command.
@@ -24,6 +25,7 @@ func changeActorMetadata(t *testing.T, f *kerneltest.Fixture, id string, status 
 		r.Status = status
 	}
 	f.Fake.Records[r.ID] = r
+	f.Store.ResetIndex()
 }
 
 func seededRecordActor(t *testing.T, kind string) (*kerneltest.Fixture, string, string) {
@@ -60,101 +62,131 @@ func useDefaultRules(t *testing.T) {
 }
 
 func TestS134Submit_LateGeneration(t *testing.T) {
+	if kernel.SerialKernelTest(t) {
+		return
+	}
+
 	for _, kind := range []string{"slot", "verify"} {
 		t.Run(kind, func(t *testing.T) {
 			var f *kerneltest.Fixture
-			var id, artifact, data string
+			var id, data string
 			var first kernel.LeaseResult
 			if kind == "slot" {
 				var subject string
 				f, id, first, subject = slotFixture(t)
 				actorCommit(t, f, "verdict.json", verdictBytes(subject, "R1"), "")
-				artifact = "verdict.json"
+				attemptVerdict(t, f, "R1", verdictBytes(subject, "R1"))
 			} else {
 				f, id, data = seededRecordActor(t, kind)
 				changeActorMetadata(t, f, id, "open", kernel.KeyClose, kernel.KeyClosing, kernel.KeyReturns, kernel.KeyRecord)
 				first = leaseActor(t, f, id, kernel.LeaseDeps{})
 			}
 			useDefaultRules(t)
-			second, err := kernel.Lease(f.State(), kernel.LeaseOptions{Step: id, Take: true, Reason: "replace"}, kernel.LeaseDeps{})
+			second, err := testLease(t, f, kernel.LeaseOptions{Step: id, Take: true, Reason: "replace"}, kernel.LeaseDeps{})
 			f.Must(err)
 			takes, _, err := kernel.Decode[[]kernel.TakeReason](actorRecord(t, f, id).Metadata, kernel.KeyTakes)
 			f.Must(err)
 			if len(takes) != 1 || takes[0].Via != "lease" || takes[0].Generation != 2 || takes[0].RevokedTokenHash != first.Lease.TokenHash || takes[0].Subject == "" {
 				t.Fatalf("take event does not fence the revoked actor: %+v", takes)
 			}
-			o := kernel.SubmitOptions{Step: id, Lease: first.Token, Artifact: artifact}
+			o := kernel.SubmitOptions{Step: id, Token: first.SubmissionToken}
 			if kind == "verify" {
 				o.Record = recordFile(t, data)
+			} else {
+				o.Payload = []byte(readFixtureFile(t, filepath.Join(f.Root, "verdict.json")))
 			}
-			_, err = kernel.Submit(f.State(), o)
+			actorRefusal(t, f, func() error { _, e := submitActor(t, f, o); return e }, "submission token")
+			o.Token = second.SubmissionToken
+			_, err = submitActor(t, f, o)
 			f.Must(err)
 			receipt := actorReceipt(t, f, id)
-			lease, _, err := kernel.Decode[kernel.LeaseRecord](actorRecord(t, f, id).Metadata, kernel.KeyLease)
+			current, _, err := kernel.Decode[kernel.LeaseRecord](actorRecord(t, f, id).Metadata, kernel.KeyLease)
 			f.Must(err)
-			if receipt.Generation != 1 || receipt.SupersededGeneration != 2 || lease.Generation != 2 || lease.Ended != "superseded" {
-				t.Fatalf("late receipt or lease is wrong: receipt=%+v lease=%+v", receipt, lease)
+			if receipt.Generation != second.Lease.Generation || receipt.SupersededGeneration != 0 || current.Ended != "" {
+				t.Fatal("current holder did not own the receipt")
 			}
 			before := kerneltest.Snapshot(t, f)
-			_, err = kernel.Submit(f.State(), o)
+			_, err = submitActor(t, f, o)
 			f.Must(err)
 			if before != kerneltest.Snapshot(t, f) {
-				t.Fatal("accepted late receipt replay changed the step")
+				t.Fatal("identical current retry changed state")
 			}
-			o.Lease = second.Token
-			actorRefusal(t, f, func() error { _, err := kernel.Submit(f.State(), o); return err }, "different result")
+			o.Token = first.SubmissionToken
+			actorRefusal(t, f, func() error { _, e := submitActor(t, f, o); return e }, "submission token")
+
 			assertRetry(t, f, id, id+".a2", false)
 		})
 	}
 }
 
 func TestS134Submit_LateImplementAfterCommit(t *testing.T) {
+	if kernel.SerialKernelTest(t) {
+		return
+	}
+
 	f, id, deps := actorFixture(t)
 	first := leaseActor(t, f, id, deps)
 	commit := actorCommit(t, f, "implementation.txt", "finished before the takeover", "bead/"+f.Items[0])
-	second, err := kernel.Lease(f.State(), kernel.LeaseOptions{Step: id, Take: true, Reason: "replace"}, deps)
+	second, err := testLease(t, f, kernel.LeaseOptions{Step: id, Take: true, Reason: "replace"}, deps)
 	f.Must(err)
 	if second.Lease.ClaimBase != first.Lease.ClaimBase {
 		t.Fatalf("take changed the attempt's immutable claim base: old=%s new=%s", first.Lease.ClaimBase, second.Lease.ClaimBase)
 	}
-	_, err = kernel.Submit(f.State(), kernel.SubmitOptions{Step: id, Lease: first.Token, Commit: commit})
+	actorRefusal(t, f, func() error {
+		_, err := submitActor(t, f, kernel.SubmitOptions{Step: id, Token: first.SubmissionToken, Commit: commit})
+		return err
+	}, "submission token")
+	_, err = submitActor(t, f, kernel.SubmitOptions{Step: id, Token: second.SubmissionToken, Commit: commit})
 	f.Must(err)
 	receipt := actorReceipt(t, f, id)
-	if receipt.Commit != commit || receipt.Generation != 1 || receipt.SupersededGeneration != 2 {
-		t.Fatalf("late implementation was not accepted on its original subject: %+v", receipt)
+	if receipt.Commit != commit || receipt.Generation != second.Lease.Generation || receipt.SupersededGeneration != 0 {
+		t.Fatal("current holder did not own the implementation")
 	}
+
 }
 
 func TestS134Submit_RevokedCannotConflict(t *testing.T) {
+	if kernel.SerialKernelTest(t) {
+		return
+	}
+
 	for _, mode := range []string{"receipt", "pin", "closed-without-receipt", "changed-subject"} {
 		t.Run(mode, func(t *testing.T) {
 			f, id, data := seededRecordActor(t, "verify")
 			changeActorMetadata(t, f, id, "open", kernel.KeyClose, kernel.KeyClosing, kernel.KeyRecord, kernel.KeyReturns)
 			first := leaseActor(t, f, id, kernel.LeaseDeps{})
-			second, err := kernel.Lease(f.State(), kernel.LeaseOptions{Step: id, Take: true, Reason: "replace"}, kernel.LeaseDeps{})
+			second, err := testLease(t, f, kernel.LeaseOptions{Step: id, Take: true, Reason: "replace"}, kernel.LeaseDeps{})
 			f.Must(err)
 			useDefaultRules(t)
-			want := "mindspec_closing belongs to a newer generation"
+			want := "submission token"
 			switch mode {
 			case "receipt":
-				_, err = kernel.Submit(f.State(), kernel.SubmitOptions{Step: id, Lease: second.Token, Record: recordFile(t, data)})
+				_, err = submitActor(t, f, kernel.SubmitOptions{Step: id, Token: second.SubmissionToken, Record: recordFile(t, data)})
 				f.Must(err)
-				want = "step already has a receipt from another generation"
+				want = "submission token"
 			case "pin":
 				f.Must(f.Store.WriteMetadata(id, kernel.Metadata(kernel.KeyClosing, kernel.Closing{Generation: 2, RecordSHA256: digest(data), At: f.State().At})))
 			case "closed-without-receipt":
 				changeActorMetadata(t, f, id, "closed")
-				want = "step is closed"
+				want = "submission token"
 			case "changed-subject":
 				f.Must(f.Store.WriteMetadata(id, kernel.Metadata(kernel.KeySubject, kernel.Subject{Commit: strings.Repeat("b", 40)})))
-				want = "step subject changed since the take"
+				want = "verify record needs its step, subject and returns"
 			}
 			before := actorRecord(t, f, id)
 			for _, candidate := range []string{data, strings.Replace(data, "checked", "different result", 1)} {
 				actorRefusal(t, f, func() error {
-					_, err := kernel.Submit(f.State(), kernel.SubmitOptions{Step: id, Lease: first.Token, Record: recordFile(t, candidate)})
+					_, err := submitActor(t, f, kernel.SubmitOptions{Step: id, Token: first.SubmissionToken, Record: recordFile(t, candidate)})
 					return err
-				}, want)
+				}, func() string {
+					if mode == "receipt" && candidate != data {
+						return "step already has a different result"
+					}
+					if mode == "pin" && candidate != data {
+						return "mindspec_closing differs"
+					}
+					return want
+				}())
 			}
 			if !reflect.DeepEqual(before, actorRecord(t, f, id)) {
 				t.Fatal("refused revoked token wrote a conflict or changed its receipt or pin")
@@ -168,32 +200,42 @@ func TestS134Submit_RevokedCannotConflict(t *testing.T) {
 }
 
 func TestS134Submit_AbsentRevokedHashMatchesNoToken(t *testing.T) {
+	if kernel.SerialKernelTest(t) {
+		return
+	}
+
 	for _, token := range []string{"foreign", "1." + strings.Repeat("a", 64), ""} {
 		t.Run(fmt.Sprintf("token=%q", token), func(t *testing.T) {
 			f, id, data := seededRecordActor(t, "verify")
 			changeActorMetadata(t, f, id, "open", kernel.KeyClose, kernel.KeyClosing)
 			leaseActor(t, f, id, kernel.LeaseDeps{})
-			_, err := kernel.Lease(f.State(), kernel.LeaseOptions{Step: id, Take: true, Reason: "replace"}, kernel.LeaseDeps{})
+			_, err := testLease(t, f, kernel.LeaseOptions{Step: id, Take: true, Reason: "replace"}, kernel.LeaseDeps{})
 			f.Must(err)
 			subject, _, err := kernel.Decode[kernel.Subject](actorRecord(t, f, id).Metadata, kernel.KeySubject)
 			f.Must(err)
 			f.Must(f.Store.WriteMetadata(id, kernel.Metadata(kernel.KeyTakes, []kernel.TakeReason{{Via: "repair", Generation: 2, Subject: subject.Commit, Reason: "prior repair"}})))
 			useDefaultRules(t)
 			actorRefusal(t, f, func() error {
-				_, err := kernel.Submit(f.State(), kernel.SubmitOptions{Step: id, Lease: token, Record: recordFile(t, data)})
+				_, err := submitActor(t, f, kernel.SubmitOptions{Step: id, Token: token, Record: recordFile(t, data)})
 				return err
-			}, "lease token is not current")
+			}, "submission token")
 		})
 	}
 }
 
 func TestS134Closes_RepairSlot(t *testing.T) {
+	if kernel.SerialKernelTest(t) {
+		return
+	}
+
 	for _, mode := range []string{"fitting", "file", "missing", "another-subject"} {
 		t.Run(mode, func(t *testing.T) {
 			f, id, lease, subject := slotFixture(t)
 			put(t, filepath.Join(f.Root, ".beads", "config.yaml"), "types.custom: gate,step\n")
 			gate := f.Items[0] + ".review"
 			kerneltest.Register(f, gate, kernel.RegistrationRecord{Slug: "review", Round: 1, Subject: subject, Slots: []string{"R1", "R2"}})
+			target := authorisePanelTest(t, panel.SubmitTarget{Dir: filepath.Join(f.SpecDir, "reviews", "review"), Slot: "R1", Round: 1})
+			lease.SubmissionToken = target.Token
 			path, err := kernel.SlotVerdictPath(f.State(), id)
 			f.Must(err)
 			switch mode {
@@ -227,9 +269,9 @@ func TestS134Closes_RepairSlot(t *testing.T) {
 			assertRetry(t, f, id, id+".a2", false)
 			if !fitting {
 				actorRefusal(t, f, func() error {
-					_, err := kernel.Submit(f.State(), kernel.SubmitOptions{Step: id, Repair: true, Reason: "raw close"})
+					_, err := submitActor(t, f, kernel.SubmitOptions{Step: id, Repair: true, Reason: "raw close"})
 					return err
-				}, map[string]string{"missing": "verdict file is not readable", "another-subject": "verdict slot, round or subject"}[mode])
+				}, map[string]string{"missing": "verdict file is not readable", "another-subject": "differs from the current reviewed head"}[mode])
 				reduce(t, f, true)
 				assertRetry(t, f, id, id+".a2", true)
 				return
@@ -238,7 +280,7 @@ func TestS134Closes_RepairSlot(t *testing.T) {
 			if mode == "file" {
 				o.Artifact = filepath.Join(f.Root, path)
 			}
-			_, err = kernel.Submit(f.State(), o)
+			_, err = submitActor(t, f, o)
 			f.Must(err)
 			receipt := actorReceipt(t, f, id)
 			if receipt.RecordSHA256 != digestOf(verdictBytes(subject, "R1")) || actorRecord(t, f, id).Metadata[kernel.KeyRecord] != verdictBytes(subject, "R1") {
@@ -264,6 +306,10 @@ func TestS134Closes_RepairSlot(t *testing.T) {
 }
 
 func TestS134Submit_RepairRecordHooks(t *testing.T) {
+	if kernel.SerialKernelTest(t) {
+		return
+	}
+
 	for _, kind := range []string{"lens", "verify"} {
 		for _, tokened := range []bool{false, true} {
 			t.Run(fmt.Sprintf("%s/tokened=%v", kind, tokened), func(t *testing.T) {
@@ -284,15 +330,15 @@ func TestS134Submit_RepairRecordHooks(t *testing.T) {
 						t.Fatalf("stored record repair run missing: %+v", out.Run)
 					}
 					actorRefusal(t, f, func() error {
-						_, err := kernel.Submit(f.State(), kernel.SubmitOptions{Step: id, Repair: true, Reason: "crash", Record: recordFile(t, data+" ")})
+						_, err := submitActor(t, f, kernel.SubmitOptions{Step: id, Repair: true, Reason: "crash", Record: recordFile(t, data+" ")})
 						return err
 					}, "repair --record differs from mindspec_record")
 				}
 				o := kernel.SubmitOptions{Step: id, Repair: !tokened, Reason: "crash"}
 				if tokened {
-					o.Lease, o.Record, o.Reason = lease.Token, recordFile(t, data), ""
+					o.Token, o.Record, o.Reason = lease.SubmissionToken, recordFile(t, data), ""
 				}
-				_, err := kernel.Submit(f.State(), o)
+				_, err := submitActor(t, f, o)
 				f.Must(err)
 				r := actorRecord(t, f, id)
 				if r.Metadata["hook-ran"] != true || r.Metadata[kernel.KeyRecord] != data || actorReceipt(t, f, id).RecordSHA256 != digest(data) || !actorReceipt(t, f, id).Repaired {
@@ -305,6 +351,10 @@ func TestS134Submit_RepairRecordHooks(t *testing.T) {
 }
 
 func TestS134Closes_RetryKindContext(t *testing.T) {
+	if kernel.SerialKernelTest(t) {
+		return
+	}
+
 	for _, kind := range []string{"lens", "verify", "fix"} {
 		t.Run(kind, func(t *testing.T) {
 			var f *kerneltest.Fixture
@@ -350,6 +400,10 @@ func TestS134Closes_RetryKindContext(t *testing.T) {
 }
 
 func TestS134Closes_LargeVerifyRetryMetadataFile(t *testing.T) {
+	if kernel.SerialKernelTest(t) {
+		return
+	}
+
 	f, id, _ := seededRecordActor(t, "verify")
 	changeActorMetadata(t, f, id, "closed", kernel.KeyClose, kernel.KeyRecord, kernel.KeyClosing, kernel.KeyReturns)
 	findings := []kernel.Finding{{Slot: "R1", Finding: "veto", Text: strings.Repeat("full text ", 20000)}}
@@ -381,6 +435,10 @@ func TestS134Closes_LargeVerifyRetryMetadataFile(t *testing.T) {
 }
 
 func TestS134Submit_RepairStoredVerify(t *testing.T) {
+	if kernel.SerialKernelTest(t) {
+		return
+	}
+
 	for _, supplied := range []bool{false, true} {
 		t.Run(fmt.Sprintf("supplied=%v", supplied), func(t *testing.T) {
 			f, id, data := seededRecordActor(t, "verify")
@@ -393,7 +451,7 @@ func TestS134Submit_RepairStoredVerify(t *testing.T) {
 			if supplied {
 				o.Record = recordFile(t, data)
 			}
-			_, err := kernel.Submit(f.State(), o)
+			_, err := submitActor(t, f, o)
 			f.Must(err)
 			r := actorRecord(t, f, id)
 			returns, _, err := kernel.Decode[[]kernel.VerifyReturn](r.Metadata, kernel.KeyReturns)
@@ -416,13 +474,17 @@ func TestS134Submit_RepairStoredVerify(t *testing.T) {
 }
 
 func TestS134Closes_NeverLeasedVerify(t *testing.T) {
+	if kernel.SerialKernelTest(t) {
+		return
+	}
+
 	f, id, _ := seededRecordActor(t, "verify")
 	changeActorMetadata(t, f, id, "closed", kernel.KeyClose)
 	useDefaultRules(t)
 	actorRefusal(t, f, func() error {
-		_, err := kernel.Submit(f.State(), kernel.SubmitOptions{Step: id, Repair: true, Reason: "raw close"})
+		_, err := submitActor(t, f, kernel.SubmitOptions{Step: id, Repair: true, Reason: "raw close"})
 		return err
-	}, "step was never leased")
+	}, "repair refused: step was never leased")
 	out := reduce(t, f, true)
 	if hasRun(out, "mindspec", "submit", id, "--repair", "--reason", "<text>") {
 		t.Fatal("never-leased verify was offered a repair")
@@ -431,18 +493,22 @@ func TestS134Closes_NeverLeasedVerify(t *testing.T) {
 }
 
 func TestS134Submit_ClosedSlotRevokedDifferentResult(t *testing.T) {
+	if kernel.SerialKernelTest(t) {
+		return
+	}
+
 	f, id, first, subject := slotFixture(t)
-	second, err := kernel.Lease(f.State(), kernel.LeaseOptions{Step: id, Take: true, Reason: "replace"}, kernel.LeaseDeps{})
+	second, err := testLease(t, f, kernel.LeaseOptions{Step: id, Take: true, Reason: "replace"}, kernel.LeaseDeps{})
 	f.Must(err)
 	actorCommit(t, f, "verdict.json", verdictBytes(subject, "R1"), "")
-	_, err = kernel.Submit(f.State(), kernel.SubmitOptions{Step: id, Lease: second.Token, Artifact: "verdict.json"})
+	_, err = submitActor(t, f, kernel.SubmitOptions{Step: id, Token: second.SubmissionToken, Artifact: attemptVerdict(t, f, "R1", readFixtureFile(t, filepath.Join(f.Root, "verdict.json")))})
 	f.Must(err)
 	before := actorRecord(t, f, id)
 	actorCommit(t, f, "other-verdict.json", strings.Replace(verdictBytes(subject, "R1"), `"reviewed"`, `"different"`, 1), "")
 	actorRefusal(t, f, func() error {
-		_, err := kernel.Submit(f.State(), kernel.SubmitOptions{Step: id, Lease: first.Token, Artifact: "other-verdict.json"})
+		_, err := submitActor(t, f, kernel.SubmitOptions{Step: id, Token: first.SubmissionToken, Artifact: attemptVerdict(t, f, "R1", readFixtureFile(t, filepath.Join(f.Root, "other-verdict.json")))})
 		return err
-	}, "step already has a receipt from another generation")
+	}, "step already has a different result")
 	if !reflect.DeepEqual(before, actorRecord(t, f, id)) {
 		t.Fatal("refused different result changed the closed slot")
 	}
@@ -453,6 +519,10 @@ func TestS134Submit_ClosedSlotRevokedDifferentResult(t *testing.T) {
 }
 
 func TestS134Closes_RetryRoundPointerResume(t *testing.T) {
+	if kernel.SerialKernelTest(t) {
+		return
+	}
+
 	for _, kind := range []string{"lens", "verify"} {
 		t.Run(kind, func(t *testing.T) {
 			f, id, _ := seededRecordActor(t, kind)
@@ -475,6 +545,10 @@ func TestS134Closes_RetryRoundPointerResume(t *testing.T) {
 }
 
 func TestS134Closes_RetryPointerRejectsForeign(t *testing.T) {
+	if kernel.SerialKernelTest(t) {
+		return
+	}
+
 	f, id, _ := seededRecordActor(t, "verify")
 	changeActorMetadata(t, f, id, "closed", kernel.KeyClose, kernel.KeyRecord, kernel.KeyClosing, kernel.KeyReturns)
 	retry := f.Create(id+".a2", f.Items[0]+".review")
@@ -492,6 +566,10 @@ func TestS134Closes_RetryPointerRejectsForeign(t *testing.T) {
 }
 
 func TestS134Closes_RepairCommit(t *testing.T) {
+	if kernel.SerialKernelTest(t) {
+		return
+	}
+
 	for _, kind := range []string{"implement", "fix"} {
 		t.Run(kind, func(t *testing.T) {
 			f, id, deps := actorFixture(t)
@@ -517,7 +595,7 @@ func TestS134Closes_RepairCommit(t *testing.T) {
 				t.Fatalf("fitting code commit did not offer repair: %+v", out.Run)
 			}
 			assertRetry(t, f, id, strings.TrimSuffix(id, ".a1")+".a2", false)
-			_, err := kernel.Submit(f.State(), kernel.SubmitOptions{Step: id, Repair: true, Reason: "raw close", Commit: commit})
+			_, err := submitActor(t, f, kernel.SubmitOptions{Step: id, Repair: true, Reason: "raw close", Commit: commit})
 			f.Must(err)
 			receipt := actorReceipt(t, f, id)
 			current, _, err := kernel.Decode[kernel.LeaseRecord](actorRecord(t, f, id).Metadata, kernel.KeyLease)

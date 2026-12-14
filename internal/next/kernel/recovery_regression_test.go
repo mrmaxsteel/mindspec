@@ -40,7 +40,7 @@ func recoveryMovedHead(t *testing.T) (*kerneltest.Fixture, string, string, kerne
 		t.Fatalf("setup: %+v", old)
 	}
 	r2 := gate + ".r1.R2"
-	lease, err := kernel.Lease(f.State(), kernel.LeaseOptions{Step: r2}, kernel.LeaseDeps{})
+	lease, err := testLease(t, f, kernel.LeaseOptions{Step: r2}, kernel.LeaseDeps{})
 	f.Must(err)
 	artifact := recoveryVerdict(t, f, "R2", 1, old.Subject, "verdict-1-R2.json")
 	head := beadCommit(t, f, "bead/"+f.Items[0])
@@ -63,6 +63,10 @@ func recoverySuperseded(t *testing.T, f *kerneltest.Fixture, id string) {
 }
 
 func TestS134Closes_StaleSlotHasNoRetry(t *testing.T) {
+	if kernel.SerialKernelTest(t) {
+		return
+	}
+
 	for _, mode := range []string{"round", "subject"} {
 		t.Run(mode, func(t *testing.T) {
 			f, gate, slot, _, _, head := recoveryMovedHead(t)
@@ -86,6 +90,10 @@ func TestS134Closes_StaleSlotHasNoRetry(t *testing.T) {
 }
 
 func TestS134Halt_OpenBlockersKeepRecordsOpen(t *testing.T) {
+	if kernel.SerialKernelTest(t) {
+		return
+	}
+
 	for _, field := range []string{"final-only", "id", "depends_on_id"} {
 		t.Run(field, func(t *testing.T) {
 			f, d := haltFixture(t)
@@ -103,7 +111,7 @@ func TestS134Halt_OpenBlockersKeepRecordsOpen(t *testing.T) {
 				r.Dependencies = append(r.Dependencies, dep)
 				f.Fake.Records[r.ID] = r
 			}
-			out, err := kernel.Submit(f.State(), kernel.SubmitOptions{Step: d, Answer: "halt"})
+			out, err := submitActor(t, f, kernel.SubmitOptions{Step: d, Answer: "halt"})
 			f.Must(err)
 			if kernel.OutputExitCode(out) != 4 {
 				t.Fatalf("halt exit: %+v", out)
@@ -126,11 +134,11 @@ func TestS134Halt_OpenBlockersKeepRecordsOpen(t *testing.T) {
 					t.Fatal("halt closed work item")
 				}
 			}
-			if record(t, f, bug.ID).Status != "open" {
+			if f.Fake.Records[bug.ID].Status != "open" {
 				t.Fatal("halt closed foreign blocker")
 			}
 			before := kerneltest.Snapshot(t, f)
-			out, err = kernel.Submit(f.State(), kernel.SubmitOptions{Step: d, Answer: "halt"})
+			out, err = submitActor(t, f, kernel.SubmitOptions{Step: d, Answer: "halt"})
 			f.Must(err)
 			if kernel.OutputExitCode(out) != 4 || before != kerneltest.Snapshot(t, f) {
 				t.Fatal("halt retry wrote or lost halt exit")
@@ -145,6 +153,10 @@ func TestS134Halt_OpenBlockersKeepRecordsOpen(t *testing.T) {
 }
 
 func TestS134Reducer_SweepsOlderSlotsAndRetries(t *testing.T) {
+	if kernel.SerialKernelTest(t) {
+		return
+	}
+
 	f, gate, slot, _, _, head := recoveryMovedHead(t)
 	// Model a store left by an interrupted older controller, two rounds behind.
 	retry := slot + ".a2"

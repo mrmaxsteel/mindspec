@@ -31,11 +31,11 @@ func TestS134SubmitCmd_MovedHeadKeepsRound(t *testing.T) {
 	artifact := e.verdict(a, "APPROVE")
 	item := e.f.Items[0]
 	e.commit(e.tree(item), "moved.txt", "new subject\n")
-	refusal := e.refuse("lease token", "submit", a.Step, "--lease", "invalid", "--artifact", artifact)
+	refusal := e.refuse("submission token", "submit", a.Step, "--token", "invalid", "--artifact", artifact)
 	if strings.Contains(refusal, "Usage:") {
 		t.Fatalf("submit refusal printed usage: %s", refusal)
 	}
-	e.ok("submit", a.Step, "--lease", token, "--artifact", artifact)
+	e.ok("submit", a.Step, "--token", token, "--artifact", artifact)
 	e.apply()
 	gate := item + ".review"
 	for i := 1; i <= 3; i++ {
@@ -66,7 +66,7 @@ func TestS134PanelCreate_IgnoresOlderOpenSlots(t *testing.T) {
 	kernelPanelRequire(t, out, err)
 	old := gate + ".r1.R1"
 	// A foreign child keeps the old slot open even after the cleanup pass.
-	f.Fake.Records["foreign-slot-child"] = kernel.Record{ID: "foreign-slot-child", Parent: f.ID(old), Type: "task", Status: "open"}
+	f.Seed(kernel.Record{ID: "foreign-slot-child", Parent: f.ID(old), Type: "task", Status: "open"})
 	kernelPanelAuthorise(f, gate, head, 2, 2)
 	out, err = kernelPanelCreate(t, f, "1", "--round", "2")
 	kernelPanelRequire(t, out, err)
@@ -91,7 +91,7 @@ func TestS134PanelTally_UsesKernelRecovery(t *testing.T) {
 		v := paneltest.Verdict("REQUEST_CHANGES")
 		v.Slot, v.Round, v.ReviewedSHA, v.Model = slot, 1, head, "test-model"
 		v.ConcreteChangesRequired = []panel.ChangeRequired{{Text: "repair this result", Basis: "traced"}}
-		_, err = panel.Submit(panel.SubmitTarget{Dir: dir, Spec: f.SpecID, Panel: "1", Slot: slot, Round: 1}, paneltest.Bytes(t, v), func(panel.Panel, panel.RosterSlot) (panel.SubmitResolution, error) {
+		_, err = panel.Submit(panel.SubmitTarget{Token: paneltest.Dispatch(t, dir, slot, "", 0), Dir: dir, Spec: f.SpecID, Panel: "1", Slot: slot, Round: 1}, paneltest.Bytes(t, v), func(panel.Panel, panel.RosterSlot) (panel.SubmitResolution, error) {
 			return panel.SubmitResolution{Family: "harness", Model: "test-model", RunnerKind: "harness", RunnerSource: "default"}, nil
 		})
 		f.Must(err)
@@ -114,11 +114,11 @@ func TestS134SubmitCmd_SupersededSlotRecovery(t *testing.T) {
 	f.Must(f.Store.SetStatusIf(id, "in_progress", "closed"))
 	file := filepath.Join(f.SpecDir, "reviews", "1", "old.json")
 	v := paneltest.Verdict("APPROVE")
-	v.Slot, v.Round, v.ReviewedSHA = "R1", 1, head
+	v.Slot, v.Round, v.ReviewedSHA, v.Model = "R1", 1, head, "test-model"
 	f.Must(os.WriteFile(file, paneltest.Bytes(t, v), 0600))
 	actorCmdGit(t, f, "add", ".")
 	actorCmdGit(t, f, "-c", "user.name=Test", "-c", "user.email=test@example.invalid", "commit", "-qm", "old verdict")
-	_, err = kernel.Submit(f.State(), kernel.SubmitOptions{Step: id, Lease: lease.Token, Artifact: file})
+	_, err = kernel.Submit(f.State(), kernel.SubmitOptions{Step: id, Token: lease.SubmissionToken, Artifact: file})
 	if err == nil || !strings.Contains(err.Error(), "superseded") || !strings.Contains(err.Error(), "recovery: mindspec next-action") {
 		t.Fatalf("superseded recovery: %v", err)
 	}

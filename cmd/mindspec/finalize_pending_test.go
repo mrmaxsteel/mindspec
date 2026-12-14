@@ -12,7 +12,7 @@ func TestS134E2E_FinalApprovalPendingSource(t *testing.T) {
 }
 
 func TestS134Final_PendingSourceBeforeMutation(t *testing.T) {
-	testFinalApprovalPendingSource(t, finalKernelFixture(t), "review/evil/x.go", "review/evil/x_test.go", "reviews/evil/x.go", "reviews/evil/x_test.go")
+	testFinalApprovalPendingSource(t, parallelFinalKernelFixture(t), "review/evil/x.go", "review/evil/x_test.go", "reviews/evil/x.go", "reviews/evil/x_test.go")
 }
 
 func testFinalApprovalPendingSource(t *testing.T, e *kernelE2E, extraModes ...string) {

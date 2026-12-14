@@ -49,7 +49,7 @@ func instructVerifiedReject(t *testing.T, fake bool) {
 		v := paneltest.Verdict(panel.VerdictReject)
 		v.Slot, v.ReviewedSHA, v.Model = fmt.Sprintf("R%d", i+1), head, "test-model"
 		data := paneltest.Bytes(t, v)
-		_, err := panel.Submit(panel.SubmitTarget{Dir: dir, Spec: f.SpecID, Panel: "review", Slot: v.Slot, Round: 1}, data, func(panel.Panel, panel.RosterSlot) (panel.SubmitResolution, error) {
+		_, err := panel.Submit(panel.SubmitTarget{Dir: dir, Spec: f.SpecID, Panel: "review", Slot: v.Slot, Round: 1, Token: paneltest.Dispatch(t, dir, v.Slot, "", 0)}, data, func(panel.Panel, panel.RosterSlot) (panel.SubmitResolution, error) {
 			return panel.SubmitResolution{Family: "harness", Model: "test-model", RunnerKind: "harness", RunnerSource: "default"}, nil
 		})
 		f.Must(err)
@@ -73,7 +73,7 @@ func instructVerifiedReject(t *testing.T, fake bool) {
 	f.Must(err)
 	recordPath := filepath.Join(t.TempDir(), "verify.json")
 	f.Must(os.WriteFile(recordPath, data, 0600))
-	_, err = kernel.Submit(f.State(), kernel.SubmitOptions{Step: id, Lease: lease.Token, Record: recordPath})
+	_, err = kernel.Submit(f.State(), kernel.SubmitOptions{Step: id, Token: lease.SubmissionToken, Record: recordPath})
 	f.Must(err)
 	receipt, _, err := kernel.Decode[kernel.Receipt](f.State().Records[gate].Metadata, kernel.KeyClose)
 	f.Must(err)
@@ -246,5 +246,28 @@ func TestS134Instruct_PreKernelBeadPanelRealReader(t *testing.T) {
 	f.Must(err)
 	if state != nil {
 		t.Fatalf("the kernel state reader selected a pre-kernel epic: %+v", state)
+	}
+}
+
+func TestS135SelectedSpecInstructRead(t *testing.T) {
+	f := kerneltest.PreKernelSpec(t, kerneltest.WithFake(true))
+	dir := t.TempDir()
+	data, err := json.Marshal([]kernel.Record{f.Fake.Records[f.Epic]})
+	f.Must(err)
+	rows := filepath.Join(dir, "rows")
+	f.Must(os.WriteFile(rows, data, 0600))
+	log := filepath.Join(dir, "calls")
+	script := fmt.Sprintf("#!/bin/sh\necho \"$*\" >> %q\ncase \"$*\" in 'list --label spec:%s --all --json -n 0'|'list --type epic --all --json -n 0') cat %q;; 'list --parent %s --all --json -n 0') echo '[]';; *) echo refused-list >&2; exit 1;; esac\n", log, f.SpecID, rows, f.Epic)
+	f.Must(os.WriteFile(filepath.Join(dir, "bd"), []byte(script), 0700))
+	t.Setenv("PATH", dir+string(os.PathListSeparator)+os.Getenv("PATH"))
+	t.Setenv("BEADS_DIR", filepath.Join(f.Root, ".beads"))
+	state, err := instructKernelStateFn(f.Root, f.SpecID)
+	if err != nil || state != nil {
+		t.Fatalf("legacy instruct: state=%v err=%v", state, err)
+	}
+	calls, err := os.ReadFile(log)
+	f.Must(err)
+	if string(calls) != "list --label spec:"+f.SpecID+" --all --json -n 0\nlist --type epic --all --json -n 0\nlist --parent "+f.Epic+" --all --json -n 0\n" {
+		t.Fatalf("want scoped, epic and child reads: %s", calls)
 	}
 }

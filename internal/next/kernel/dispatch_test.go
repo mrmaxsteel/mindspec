@@ -18,6 +18,10 @@ func register(t *testing.T, r *kernel.Registry, name string, mode kernel.Mode, f
 	}
 }
 func TestS134Dispatch_EmptyAndHalted(t *testing.T) {
+	if kernel.SerialKernelTest(t) {
+		return
+	}
+
 	f := kerneltest.Enrolled(t, kerneltest.WithFake(false))
 	reg := kernel.NewRegistry()
 	for _, halted := range []bool{false, true} {
@@ -41,6 +45,10 @@ func TestS134Dispatch_EmptyAndHalted(t *testing.T) {
 	}
 }
 func TestS134Dispatch_OrderVisibilityAndParity(t *testing.T) {
+	if kernel.SerialKernelTest(t) {
+		return
+	}
+
 	for _, native := range []bool{false, true} {
 		t.Run(fmt.Sprint(native), func(t *testing.T) {
 			dry := kerneltest.Enrolled(t, kerneltest.WithFake(native))
@@ -116,8 +124,11 @@ func TestS134Dispatch_OrderVisibilityAndParity(t *testing.T) {
 							t.Fatalf("snapshot diff disagrees with projected writes:\nwant %+v\ngot %+v", want, got)
 						}
 					}
-					receiptAt, closeAt := -1, -1
+					receiptAt, closeAt, lastWrite := -1, -1, -1
 					for i, args := range f.Fake.Calls {
+						if kerneltest.IsWrite(args) {
+							lastWrite = i
+						}
 						if args[0] != "update" {
 							continue
 						}
@@ -129,8 +140,8 @@ func TestS134Dispatch_OrderVisibilityAndParity(t *testing.T) {
 							closeAt = i
 						}
 					}
-					if receiptAt < 0 || closeAt <= receiptAt {
-						t.Fatalf("close before receipt: %v", f.Fake.Calls)
+					if receiptAt < 0 || closeAt != receiptAt || receiptAt != lastWrite {
+						t.Fatalf("close and receipt must share the last write: %v", f.Fake.Calls)
 					}
 				}
 				return result
@@ -144,6 +155,10 @@ func TestS134Dispatch_OrderVisibilityAndParity(t *testing.T) {
 	}
 }
 func TestS134Dispatch_Errors(t *testing.T) {
+	if kernel.SerialKernelTest(t) {
+		return
+	}
+
 	f := kerneltest.Enrolled(t, kerneltest.WithFake(false))
 	want := errors.New("rule failed")
 	reg := kernel.NewRegistry("test")
@@ -168,6 +183,10 @@ func TestS134Dispatch_Errors(t *testing.T) {
 	}
 }
 func TestS134Dispatch_HaltModes(t *testing.T) {
+	if kernel.SerialKernelTest(t) {
+		return
+	}
+
 	for _, halted := range []bool{false, true} {
 		for _, apply := range []bool{false, true} {
 			t.Run(fmt.Sprintf("halted=%t/apply=%t", halted, apply), func(t *testing.T) {
@@ -230,6 +249,10 @@ func TestS134Dispatch_HaltModes(t *testing.T) {
 	}
 }
 func TestS134Dispatch_FlagWriteRefusesBeforeWrites(t *testing.T) {
+	if kernel.SerialKernelTest(t) {
+		return
+	}
+
 	f := kerneltest.Enrolled(t, kerneltest.WithFake(false))
 	reg := kernel.NewRegistry("create", "bad-flag")
 	id := f.Items[0] + ".impl.a1"
@@ -252,6 +275,10 @@ func TestS134Dispatch_FlagWriteRefusesBeforeWrites(t *testing.T) {
 }
 
 func TestS134Dispatch_CASCloseRetry(t *testing.T) {
+	if kernel.SerialKernelTest(t) {
+		return
+	}
+
 	for _, mismatches := range []int{1, 2} {
 		t.Run(fmt.Sprint(mismatches), func(t *testing.T) {
 			f := kerneltest.Enrolled(t, kerneltest.WithFake(false))
@@ -279,7 +306,7 @@ func TestS134Dispatch_CASCloseRetry(t *testing.T) {
 				return nil
 			}
 			_, err := kernel.Pass(reg, f.State(), true)
-			if (err == nil) != (mismatches == 1) || calls != 2 || writes != 2 {
+			if (err == nil) != (mismatches == 1) || calls != 1 || writes != 2 {
 				t.Fatalf("retry did not rerun pass: calls=%d writes=%d error=%v", calls, writes, err)
 			}
 			r, e := f.Store.Lookup(id)
@@ -290,7 +317,7 @@ func TestS134Dispatch_CASCloseRetry(t *testing.T) {
 				t.Fatal("wrong durable status after retry")
 			}
 			receipt, ok, e := kernel.Decode[kernel.Receipt](r.Metadata, kernel.KeyClose)
-			if e != nil || !ok || receipt.Kind != "superseded" {
+			if e != nil || ok != (mismatches == 1) || (ok && receipt.Kind != "superseded") {
 				t.Fatal("receipt lost during retry")
 			}
 		})

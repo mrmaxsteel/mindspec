@@ -2,6 +2,8 @@ package executor
 
 import (
 	"errors"
+	"fmt"
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -636,4 +638,53 @@ func TestMindspecExecutor_StatusKeepsRenameSource(t *testing.T) {
 		t.Fatalf("shared status hid rename source from artifact classifier: paths=%v status=%q", userPaths, status)
 	}
 	t.Logf("user_paths=%v status=%q", userPaths, status)
+}
+
+func TestCleanupBead_CheckedOutBranchSurvivesUntilRemoval(t *testing.T) {
+	for _, listed := range []bool{false, true} {
+		t.Run(fmt.Sprint(listed), func(t *testing.T) {
+			g, fake, root := finalizePreflightFixture(t)
+			wt := filepath.Join(root, "résumé's checkout")
+			runGitIn(t, root, "worktree", "move", fake.listEntries[0].Path, wt)
+			fake.listEntries[0].Path = wt
+			fake.listEntries = fake.listEntries[:1]
+			if !listed {
+				fake.listEntries = nil
+			}
+			specWT := filepath.Join(root, ".worktrees/worktree-spec-077-test")
+			runGitIn(t, specWT, "merge", "--no-ff", "-m", "Merge bead/bead-1", "bead/bead-1")
+			r, w, err := os.Pipe()
+			if err != nil {
+				t.Fatal(err)
+			}
+			stderr := os.Stderr
+			os.Stderr = w
+			err = g.CleanupBead("bead-1", "spec/077-test")
+			os.Stderr = stderr
+			_ = w.Close()
+			output, readErr := io.ReadAll(r)
+			_ = r.Close()
+			if err != nil || readErr != nil {
+				t.Fatalf("cleanup: %v; reading recovery: %v", err, readErr)
+			}
+			if !branchExistsIn(t, root, "bead/bead-1") {
+				t.Fatal("cleanup deleted a checked out branch")
+			}
+			// Take the printed recovery step, then retry cleanup.
+			lines := strings.Split(string(output), "\n")
+			if len(lines) < 3 || !strings.HasPrefix(lines[1], "recovery: git ") {
+				t.Fatalf("missing removal command: %s", output)
+			}
+			if out, err := exec.Command("sh", "-c", strings.TrimPrefix(lines[1], "recovery: ")).CombinedOutput(); err != nil {
+				t.Fatalf("printed removal failed: %v: %s", err, out)
+			}
+			fake.listEntries = nil
+			if err := g.CleanupBead("bead-1", "spec/077-test"); err != nil {
+				t.Fatal(err)
+			}
+			if branchExistsIn(t, root, "bead/bead-1") {
+				t.Fatal("retry left the unused branch")
+			}
+		})
+	}
 }

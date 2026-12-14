@@ -5,12 +5,16 @@ import (
 	"errors"
 	"fmt"
 	"reflect"
+	"slices"
 	"strings"
 
 	"github.com/mrmaxsteel/mindspec/internal/bead"
 	"github.com/mrmaxsteel/mindspec/internal/idvalidate"
 	"github.com/mrmaxsteel/mindspec/internal/next/kernel/kernelid"
+	"github.com/mrmaxsteel/mindspec/internal/panel"
+	"github.com/mrmaxsteel/mindspec/internal/phase"
 	"github.com/mrmaxsteel/mindspec/internal/termsafe"
+	"github.com/mrmaxsteel/mindspec/internal/workspace"
 )
 
 type Runner func(...string) ([]byte, error)
@@ -19,11 +23,34 @@ type Dependency struct {
 	Type        string `json:"type"`
 	DependsOnID string `json:"depends_on_id,omitempty"`
 }
+
+// UnmarshalJSON accepts the list and show dependency shapes.
+func (d *Dependency) UnmarshalJSON(data []byte) error {
+	type wire Dependency
+	var value struct {
+		wire
+		DependencyType string `json:"dependency_type"`
+	}
+	if err := json.Unmarshal(data, &value); err != nil {
+		return err
+	}
+	*d = Dependency(value.wire)
+	if d.DependsOnID != "" {
+		d.ID = d.DependsOnID
+	}
+	if value.DependencyType != "" {
+		d.Type = value.DependencyType
+	}
+	d.DependsOnID = ""
+	return nil
+}
+
 type Record struct {
 	ID           string         `json:"id"`
 	Parent       string         `json:"parent,omitempty"`
 	Title        string         `json:"title"`
 	Description  string         `json:"description,omitempty"`
+	Design       string         `json:"design,omitempty"`
 	Type         string         `json:"issue_type"`
 	Status       string         `json:"status"`
 	Labels       []string       `json:"labels,omitempty"`
@@ -40,29 +67,231 @@ func (r Record) Key() string {
 func (r Record) Tuple() (Tuple, bool, error) { return Decode[Tuple](r.Metadata, KeyTuple) }
 
 type Store struct {
-	Root      string
-	Epic      string
-	Run       Runner
-	NativeIDs bool
+	CompletionChecker CompletionCheckRunner
+	Root              string
+	configRoot        string
+	Epic              string
+	Run               Runner
+	NativeIDs         bool
+	Spec              string
+	index             []Record
+	loaded            bool
+	keyed             map[string]*Record
+	stage             *writeStage
+	metadataDir       string
+	submitCheck       func() error
+	submitStore       func() error
+	submitKeys        []string
+	submitView        *panel.PreparedSubmission
 }
 
 func NewStore(root, epic string, run Runner) *Store {
+	// Config may come from a linked checkout. Tracker access and all writers
+	// share the main checkout and its phase lock.
+	configRoot := root
+	root = workspace.MainWorktreeRoot(root)
 	if run == nil {
 		run = func(args ...string) ([]byte, error) { return bead.RunBDAt(root, args...) }
 	}
-	return &Store{Root: root, Epic: epic, Run: run, NativeIDs: NativeIDs}
+	invoke := run
+	run = func(args ...string) ([]byte, error) {
+		event := "bd:" + args[0]
+		if args[0] == "list" && len(args) == 9 && args[3] == "--label" && strings.HasPrefix(args[4], identityLabelPrefix) {
+			event = "bd:key-read"
+		}
+		phase.ObserveOperation(event)
+		return invoke(args...)
+	}
+	return &Store{Root: root, configRoot: configRoot, Epic: epic, Run: run, NativeIDs: NativeIDs}
 }
 
-func (s *Store) All() ([]Record, error) {
-	out, err := s.Run("list", "--all", "--json", "-n", "0")
+func (s *Store) All() ([]Record, error) { return s.all(true, false) }
+
+// ResolvedEpicRecords needs an epic proved unique for this spec.
+func (s *Store) ResolvedEpicRecords() ([]Record, error) { return s.all(true, true) }
+
+// EnrolmentRecords reads the scoped snapshot before initial epic labeling.
+// The enrolment writer resolves its epic first and labels it after its gates.
+func (s *Store) EnrolmentRecords() ([]Record, error) { return s.all(false, false) }
+
+func (s *Store) all(checkMissing, uniqueEpic bool) ([]Record, error) {
+	if s.loaded {
+		if s.stage != nil {
+			for _, r := range s.stage.source.index {
+				before, exists := s.stage.before[r.Key()]
+				if exists && sameRecord(before, r) {
+					continue
+				}
+				for _, w := range s.stage.writes {
+					if w.Key == r.Key() {
+						return nil, ErrCASMismatch
+					}
+				}
+				s.put(r)
+				s.stage.before[r.Key()] = r
+			}
+		}
+		return s.index, nil
+	}
+	if s.Spec == "" && s.Epic != "" {
+		epic, err := s.ReadKey(s.Epic)
+		if err != nil {
+			return nil, err
+		}
+		if epic != nil {
+			s.Spec, _ = epic.Metadata["spec_id"].(string)
+		}
+	}
+	if s.Spec == "" {
+		return nil, termsafe.NewFailure("select a spec before reading the store", "rerun with --spec <id>")
+	}
+	records, err := s.list("list", "--label", "spec:"+s.Spec, "--all", "--json", "-n", "0")
 	if err != nil {
 		return nil, err
 	}
-	var records []Record
-	if err = json.Unmarshal(out, &records); err != nil {
-		return nil, fmt.Errorf("read store: %w", err)
+	if s.keyed == nil {
+		s.keyed = map[string]*Record{}
 	}
-	return records, nil
+	s.index = nil
+	for _, r := range records {
+		if r.Type == "epic" {
+			id, err := phase.ResolveSpec(phase.EpicInfo{ID: r.ID, Title: r.Title, Metadata: r.Metadata})
+			if err != nil || id != s.Spec {
+				continue
+			}
+		}
+		s.Remember(r)
+	}
+	if checkMissing {
+		if err := s.checkMissingEpic(uniqueEpic); err != nil {
+			return nil, err
+		}
+	}
+	s.loaded = true
+	return s.index, nil
+}
+
+// Discover reads closed records only when non-closed witnesses cannot decide enrolment.
+func (s *Store) Discover() ([]Record, error) {
+	statuses := []string{}
+	for _, status := range append(bead.AllStatuses(s.Root), "deferred") {
+		if status != "closed" && !slices.Contains(statuses, status) {
+			statuses = append(statuses, status)
+		}
+	}
+	rows, err := s.list("list", "--status", strings.Join(statuses, ","), "--json", "-n", "0")
+	if err != nil {
+		return nil, err
+	}
+	if needed, err := s.needsClosedWitnesses(rows); err != nil {
+		return nil, err
+	} else if needed {
+		closed, err := s.list("list", "--status", "closed", "--json", "-n", "0")
+		if err != nil {
+			return nil, err
+		}
+		rows = append(rows, closed...)
+	}
+	s.index, s.loaded = nil, true
+	for _, r := range rows {
+		s.Remember(r)
+	}
+	return s.index, nil
+}
+
+func (s *Store) list(args ...string) ([]Record, error) {
+	var rows []Record
+	out, err := s.Run(args...)
+	if err == nil {
+		err = json.Unmarshal(out, &rows)
+	}
+	return rows, err
+}
+
+// ReadKey reads one physical identity and caches it for slug and ancestor lookup.
+func (s *Store) ReadKey(id string) (*Record, error) {
+	if err := validRecordID(id); err != nil {
+		return nil, err
+	}
+	if r, ok := s.keyed[id]; ok {
+		return r, nil
+	}
+	out, err := s.Run("show", id, "--json")
+	if err != nil {
+		return nil, err
+	}
+	var rows []Record
+	if err := json.Unmarshal(out, &rows); err != nil {
+		return nil, err
+	}
+	if len(rows) != 1 || rows[0].ID != id {
+		return nil, fmt.Errorf("keyed read returned no unique record: %s", termsafe.Escape(id))
+	}
+	if s.keyed == nil {
+		s.keyed = map[string]*Record{}
+	}
+	s.keyed[id] = &rows[0]
+	return &rows[0], nil
+}
+
+func validRecordID(id string) error {
+	if err := idvalidate.BeadID(id); err != nil {
+		if _, parseErr := kernelid.Parse(id); parseErr != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// ResetIndex starts a new read pass after external store changes.
+func (s *Store) ResetIndex() { s.loaded = false; s.index = nil; s.keyed = nil }
+
+// Remember adds a record returned by a command-owned write to the index.
+func (s *Store) Remember(r Record) { s.put(r) }
+
+// RefreshWritten imports an external writer's result for a known write target.
+// Call it under the phase lock before preparing the next write pass.
+func (s *Store) RefreshWritten(key string) error {
+	r, err := s.owned(key)
+	if err != nil {
+		return err
+	}
+	out, err := s.Run("show", r.ID, "--json")
+	if err != nil {
+		return err
+	}
+	var rows []Record
+	if err := json.Unmarshal(out, &rows); err != nil {
+		return err
+	}
+	if len(rows) != 1 || rows[0].ID != r.ID {
+		return ErrCASMismatch
+	}
+	s.put(rows[0])
+	return nil
+}
+
+func (s *Store) put(r Record) {
+	// Own writes must have the same value types as a JSON read of the store.
+	// The write paths have already checked that these records can be encoded.
+	if data, err := json.Marshal(r); err == nil {
+		var wire Record
+		if json.Unmarshal(data, &wire) == nil {
+			r = wire
+		}
+	}
+	if s.keyed == nil {
+		s.keyed = map[string]*Record{}
+	}
+	copy := r
+	s.keyed[r.ID] = &copy
+	for i, old := range s.index {
+		if old.ID == r.ID {
+			s.index[i] = r
+			return
+		}
+	}
+	s.index = append(s.index, r)
 }
 
 // Lookup resolves computed keys in either identity mode. Duplicate keys refuse.
@@ -129,14 +358,8 @@ func (s *Store) SetStatusMetadataIf(key, from, to string, updates map[string]any
 		return err
 	}
 	args := []string{"update", r.ID, "--status", to, "--if-status", from}
+	metadata := mergedMetadata(r.Metadata, updates)
 	if updates != nil {
-		metadata := map[string]any{}
-		for k, v := range r.Metadata {
-			metadata[k] = v
-		}
-		for k, v := range updates {
-			metadata[k] = v
-		}
 		// The lease writer grants through this path, so it keeps the claim it replaces.
 		if e := retainRawClaim(r, updates, metadata); e != nil {
 			return e
@@ -148,10 +371,20 @@ func (s *Store) SetStatusMetadataIf(key, from, to string, updates map[string]any
 		defer cleanup()
 		args = append(args, "--metadata", arg)
 	}
+	if s.stage != nil {
+		s.stage.writes = append(s.stage.writes, stagedWrite{Kind: "status", Key: key, From: from, To: to, Metadata: updates, Receipt: updates[KeyClose] != nil})
+		r.Status, r.Metadata = to, metadata
+		s.put(*r)
+		return nil
+	}
 	_, err = s.Run(args...)
 	var code exitCoder
 	if errors.As(err, &code) && code.ExitCode() == 13 {
 		return ErrCASMismatch
+	}
+	if err == nil {
+		r.Status, r.Metadata = to, metadata
+		s.put(*r)
 	}
 	return err
 }
@@ -236,11 +469,20 @@ func (s *Store) WriteMetadata(key string, updates map[string]any) error {
 	for k, v := range r.Metadata {
 		metadata[k] = v
 	}
+	if s.stage != nil && s.stage.identity != "" && key == s.stage.lastReceipt && updates[KeyClose] != nil {
+		updates = mergedMetadata(updates, Metadata(KeyPending, nil))
+	}
 	for k, v := range updates {
 		metadata[k] = v
 	}
 	if err := retainRawClaim(r, updates, metadata); err != nil {
 		return err
+	}
+	if s.stage != nil {
+		s.stage.metadata(key, updates)
+		r.Metadata = metadata
+		s.put(*r)
+		return nil
 	}
 	arg, cleanup, err := s.metadataArg(key, metadata)
 	if err != nil {
@@ -248,6 +490,10 @@ func (s *Store) WriteMetadata(key string, updates map[string]any) error {
 	}
 	defer cleanup()
 	_, err = s.Run("update", r.ID, "--metadata", arg)
+	if err == nil {
+		r.Metadata = metadata
+		s.put(*r)
+	}
 	return err
 }
 func (s *Store) WriteReceipt(key string, receipt Receipt) error {
@@ -264,7 +510,17 @@ func (s *Store) AddLink(downstream, upstream string) error {
 	if err != nil {
 		return err
 	}
+	if s.stage != nil {
+		s.stage.writes = append(s.stage.writes, stagedWrite{Kind: "link", Key: downstream, Upstream: upstream})
+		down.Dependencies = append(down.Dependencies, Dependency{ID: up.ID, Type: "blocks"})
+		s.put(*down)
+		return nil
+	}
 	_, err = s.Run("dep", "add", down.ID, up.ID, "--type", "blocks")
+	if err == nil {
+		down.Dependencies = append(down.Dependencies, Dependency{ID: up.ID, Type: "blocks"})
+		s.put(*down)
+	}
 	return err
 }
 
@@ -286,7 +542,9 @@ func markedTitle(title string) string {
 }
 
 // Create creates or reuses one computed identity and never adopts a collision.
-func (s *Store) Create(c CreateRecord) (*Record, error) {
+func (s *Store) Create(c CreateRecord) (*Record, error) { return s.create(c) }
+
+func (s *Store) create(c CreateRecord) (*Record, error) {
 	t, err := kernelid.Parse(c.ID)
 	if err != nil || t != c.Tuple || t.Epic != s.Epic {
 		return nil, fmt.Errorf("create needs a matching kernel tuple")
@@ -316,12 +574,24 @@ func (s *Store) Create(c CreateRecord) (*Record, error) {
 	if err != nil {
 		return nil, err
 	}
+	if s.stage != nil {
+		s.stage.writes = append(s.stage.writes, stagedWrite{Kind: "create", Create: &c})
+		r := Record{ID: c.ID, Parent: parent.ID, Title: markedTitle(c.Title), Type: c.Type, Status: "open", Labels: []string{"mindspec", "spec:" + s.Spec, identityLabelPrefix + c.ID}, Metadata: metadata}
+		s.put(r)
+		return &r, nil
+	}
+	// A prepared snapshot cannot prove absence at commit time. The caller holds
+	// the phase lock; read only the identity this create will write.
+	if err := s.checkCreateAbsent(c.ID); err != nil {
+		return nil, err
+	}
+
 	arg, cleanup, err := s.metadataArg(c.ID, metadata)
 	if err != nil {
 		return nil, err
 	}
 	defer cleanup()
-	args := []string{"create", markedTitle(c.Title), "--type", c.Type, "--parent", parent.ID, "--labels", "mindspec", "--metadata", arg, "--json"}
+	args := []string{"create", markedTitle(c.Title), "--type", c.Type, "--parent", parent.ID, "--labels", "mindspec,spec:" + s.Spec + "," + identityLabelPrefix + c.ID, "--no-inherit-labels", "--metadata", arg, "--json"}
 	if s.NativeIDs {
 		args = append(args, "--id", c.ID)
 	}
@@ -336,5 +606,23 @@ func (s *Store) Create(c CreateRecord) (*Record, error) {
 	if record.ID == "" {
 		return nil, fmt.Errorf("create returned no identity")
 	}
+	s.put(record)
 	return &record, nil
+}
+
+const identityLabelPrefix = "mindspec-key:"
+
+func (s *Store) checkCreateAbsent(key string) error {
+	out, err := s.Run("list", "--label", "spec:"+s.Spec, "--label", identityLabelPrefix+key, "--all", "--json", "-n", "0")
+	if err != nil {
+		return err
+	}
+	var rows []Record
+	if err := json.Unmarshal(out, &rows); err != nil {
+		return err
+	}
+	if len(rows) != 0 {
+		return fmt.Errorf("create identity changed before the write: %w\nrecovery: rerun the same command", ErrCASMismatch)
+	}
+	return nil
 }

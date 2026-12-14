@@ -10,6 +10,10 @@ import (
 )
 
 func TestS134PassExcept_GateAttempts(t *testing.T) {
+	if kernel.SerialKernelTest(t) {
+		return
+	}
+
 	for _, kind := range []string{"bead", "final"} {
 		t.Run(kind, func(t *testing.T) {
 			f, gate, old := judgeFixture(t)

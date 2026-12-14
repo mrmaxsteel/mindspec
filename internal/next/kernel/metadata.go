@@ -202,9 +202,19 @@ func (s *Store) metadataArg(key string, metadata map[string]any) (string, func()
 	if err != nil {
 		return "", nil, err
 	}
-	dir, err := KernelTempDir(s.Root)
+	dir := s.metadataDir
+	if dir == "" {
+		dir, err = KernelTempDir(s.Root)
+		if err != nil {
+			return "", nil, tempDirFailure(err)
+		}
+	}
+	info, err := os.Lstat(dir)
 	if err != nil {
 		return "", nil, tempDirFailure(err)
+	}
+	if !info.IsDir() || info.Mode()&os.ModeSymlink != 0 || !privateTempDir(info) {
+		return "", nil, tempDirFailure(fmt.Errorf("kernel temporary directory must be a private directory owned by the current user"))
 	}
 	f, err := os.CreateTemp(dir, fmt.Sprintf("metadata-%d-", os.Getpid()))
 	if err != nil {

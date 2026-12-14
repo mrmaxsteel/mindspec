@@ -3,6 +3,7 @@ package executor
 import (
 	"errors"
 	"fmt"
+	"github.com/mrmaxsteel/mindspec/internal/phase"
 	"os"
 	"os/exec"
 	"path"
@@ -517,7 +518,7 @@ func (g *MindspecExecutor) CompleteBead(beadID, specBranch, msg, overrideReason 
 			}
 		}
 	}
-	if g.completeMode == "merge-only" || g.completeMode == "closed-merge" {
+	if g.completeMode == "merge-only" || g.completeMode == "closed-merge" || g.completeMode == "preclose-merge" {
 		return nil
 	}
 
@@ -540,6 +541,16 @@ func (g *MindspecExecutor) CompleteBead(beadID, specBranch, msg, overrideReason 
 			}
 		}
 		if beadBranchPresent || g.completeMode == "" {
+			// A tracker can omit a linked worktree or leave it after removal.
+			// Keep its branch and give a cleanup path that Git can verify.
+			holder, err := gitutil.WorktreeForBranch(g.Root, beadBranch)
+			if err != nil {
+				return err
+			}
+			if holder != "" {
+				fmt.Fprintf(os.Stderr, "warning: branch %s is still checked out at %s; cleanup is pending\nrecovery: git -C %s worktree remove -- %s\nrecovery: mindspec complete %s\n", termsafe.Escape(beadBranch), termsafe.Escape(holder), cleanupShellArg(g.Root), cleanupShellArg(holder), idrender.Bead(beadID))
+				return nil
+			}
 			if err := gitutil.DeleteBranch(beadBranch); err != nil {
 				if g.completeMode != "" {
 					return err
@@ -553,6 +564,10 @@ func (g *MindspecExecutor) CompleteBead(beadID, specBranch, msg, overrideReason 
 	}
 
 	return nil
+}
+
+func cleanupShellArg(value string) string {
+	return termsafe.EscapeRecovery("'" + strings.ReplaceAll(value, "'", "'\"'\"'") + "'")
 }
 
 // finalizeStepHookFn is a Spec 119 Bead 6 (AC-26 i4) TEST-ONLY package-var
@@ -2060,6 +2075,7 @@ func slotGit(workdir string, args ...string) ([]byte, error) {
 // The query removes inherited GIT_* variables except GIT_CONFIG_GLOBAL.
 // It passes the values in order as protected config to the isolated command.
 func slotMainGit(workdir string, args ...string) ([]byte, error) {
+	phase.ObserveOperation("git:slot-main")
 	queryDir, err := os.MkdirTemp("", "mindspec-slot-trust-")
 	if err != nil {
 		return nil, fmt.Errorf("create repository trust query directory: %w", err)
@@ -2855,7 +2871,10 @@ func (g *MindspecExecutor) CompletionState(workdir, base, head string) (Completi
 
 // MergeBead retains every existing merge guard and leaves cleanup to the caller.
 func (g *MindspecExecutor) MergeBead(beadID, specBranch, overrideReason string, resolveMerge bool, opts MergeBeadOptions) error {
-	g.completeMode = "merge-only"
+	g.completeMode = "preclose-merge"
+	if opts.MergeOnly {
+		g.completeMode = "merge-only"
+	}
 	if opts.Closed {
 		g.completeMode = "closed-merge"
 	}
@@ -2875,18 +2894,30 @@ func (g *MindspecExecutor) CleanupBead(beadID, specBranch string) error {
 // path: a repo that ignores the export does not publish it. Empty paths are
 // a no-op, because CommitPaths with no paths would commit the whole index.
 func (g *MindspecExecutor) PublishBeadClose(workdir string, paths []string) error {
-	if len(paths) == 0 {
-		return nil
-	}
+	var publish []string
 	for _, p := range paths {
 		if p == beadsExportPath {
 			if err := execBeadExportFn(workdir); err != nil {
 				return err
 			}
-			break
+			if _, err := os.Stat(filepath.Join(workdir, p)); os.IsNotExist(err) {
+				tracked, err := g.LsFiles(workdir, p)
+				if err != nil {
+					return err
+				}
+				if !tracked {
+					continue
+				}
+			} else if err != nil {
+				return err
+			}
 		}
+		publish = append(publish, p)
 	}
-	return gitutil.CommitPaths(workdir, "chore: publish bead close", paths)
+	if len(publish) == 0 {
+		return nil
+	}
+	return gitutil.CommitPaths(workdir, "chore: publish bead close", publish)
 }
 
 func finalizeCandidatePaths(entries []bead.WorktreeListEntry) []string {

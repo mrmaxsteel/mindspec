@@ -81,11 +81,11 @@ func TestPanelPrompt_Render(t *testing.T) {
 			}
 			argument, _, _ = strings.Cut(argument, "\n")
 			// Let a POSIX shell parse the word without running the command.
-			parsed, err := exec.Command("sh", "-c", "set -- "+argument+"; printf '%s\\n' \"$#\" \"$1\"").CombinedOutput()
+			parsed, err := exec.Command("sh", "-c", "set -- "+argument+"; printf '%s\\n' \"$#\" \"$1\" \"$2\" \"$3\"").CombinedOutput()
 			if err != nil {
 				t.Fatalf("parse submission argument: %v\n%s", err, parsed)
 			}
-			want := "1\n" + filepath.Join(slotDir, "attempt-1", "verdict.json") + "\n"
+			want := "3\n" + filepath.Join(slotDir, "attempt-1", "verdict.json") + "\n--token\n-\n"
 			if string(parsed) != want {
 				t.Fatalf("wrong --file shell argument: got %q, want %q", parsed, want)
 			}
@@ -141,21 +141,12 @@ func TestPanelPrompt_Render(t *testing.T) {
 		}
 		promptReround(t, f)
 		out := promptRun(t, root, "R1")
-		var begin, end string
-		for _, line := range strings.Split(out, "\n") {
-			if strings.HasPrefix(line, "MINDSPEC-VERDICT-BEGIN ") {
-				begin = strings.TrimPrefix(line, "MINDSPEC-VERDICT-BEGIN ")
-			}
-			if strings.HasPrefix(line, "MINDSPEC-VERDICT-END ") {
-				end = strings.TrimPrefix(line, "MINDSPEC-VERDICT-END ")
-			}
+		if !strings.Contains(out, panel.SubmitTool) || !strings.Contains(out, "Family: worker") || strings.Contains(out, "MINDSPEC-VERDICT-BEGIN") {
+			t.Fatalf("missing process tool instruction: %s", out)
 		}
-		if begin == "" || begin != end || !strings.Contains(out, "on stdout") || !strings.Contains(out, "Family: worker") {
-			t.Fatalf("missing matching process nonce markers:\n%s", out)
-		}
-		instruction := panel.RenderProcessOutput("stdout", "known-nonce", "unused")
-		if !strings.Contains(instruction, "MINDSPEC-VERDICT-BEGIN known-nonce\nMINDSPEC-VERDICT-END known-nonce") {
-			t.Fatalf("launcher nonce was not used: %s", instruction)
+		instruction := panel.RenderProcessOutput("stdout", "unused-nonce", "unused")
+		if !strings.Contains(instruction, panel.SubmitTool) {
+			t.Fatal("missing submit tool")
 		}
 	})
 	t.Run("file", func(t *testing.T) {
@@ -167,7 +158,7 @@ func TestPanelPrompt_Render(t *testing.T) {
 		promptReround(t, f)
 		subjectCLIWrite(t, filepath.Join(root, ".mindspec-scratch/test/p/r1/R1/attempt-4"), "scratch", "old")
 		out := promptRun(t, root, "R1")
-		want := filepath.Join(root, ".mindspec-scratch/test/p/r1/R1/attempt-5/verdict.json")
+		want := panel.SubmitTool
 		if !strings.Contains(out, want) || strings.Contains(out, "MINDSPEC-VERDICT-BEGIN") {
 			t.Fatalf("wrong file output instruction:\n%s", out)
 		}
@@ -176,7 +167,7 @@ func TestPanelPrompt_Render(t *testing.T) {
 		root, f := promptFixture(t, 2, processConfig)
 		paneltest.Seed(t, f.Dir, panel.SubstitutionRecord{Record: panel.RecordSubstitution, Spec: "test", Panel: "p", Slot: "R1", Round: 1, FromFamily: "harness", ToFamily: "worker", Model: "substitute-model", CreatedAt: paneltest.CreatedAt})
 		out := promptRun(t, root, "R1")
-		if !strings.Contains(out, "Family: worker") || !strings.Contains(out, "Model (the verdict model value): substitute-model") || !strings.Contains(out, "MINDSPEC-VERDICT-BEGIN") {
+		if !strings.Contains(out, "Family: worker") || !strings.Contains(out, "Model (the verdict model value): substitute-model") || !strings.Contains(out, panel.SubmitTool) {
 			t.Fatalf("substitution was not applied:\n%s", out)
 		}
 	})
@@ -202,8 +193,7 @@ func promptSubmit(t *testing.T, f paneltest.Fixture, slot, status, text string) 
 		v.Model = "other-model"
 	}
 	v.ConcreteChangesRequired = []panel.ChangeRequired{{Text: text, Basis: "traced"}}
-	target := f.Target()
-	target.Slot = slot
+	target := panel.SubmitTarget{Token: paneltest.Dispatch(t, f.Dir, slot, "", 0), Dir: f.Dir, Spec: f.Panel.Spec, Panel: filepath.Base(f.Dir), Slot: slot, Round: f.Panel.Round}
 	if _, err := panel.Submit(target, paneltest.Bytes(t, v), paneltest.Resolve); err != nil {
 		t.Fatal(err)
 	}
@@ -342,7 +332,7 @@ func TestPanelPrompt_UnfilledBriefRecovery(t *testing.T) {
 func TestPanelPrompt_KernelSlotCommands(t *testing.T) {
 	slotDir := filepath.Join(t.TempDir(), "R1")
 	out := panel.RenderSlotPrompt(panel.PromptInput{Kind: "harness", SlotDir: slotDir, Attempt: 2, LeaseStep: "kernel-1.1.review.r1.R1"})
-	want := "Submit the verdict JSON through this command:\nmindspec panel submit --file '" + filepath.Join(slotDir, "attempt-2", "verdict.json") + "' --lease <token>\nReplace <token> with the token that mindspec lease 'kernel-1.1.review.r1.R1' printed.\n"
+	want := "Submit the verdict JSON through this command:\nmindspec panel submit --file '" + filepath.Join(slotDir, "attempt-2", "verdict.json") + "' --token -\nSend the submission token from panel checkout --dispatch on stdin. Or call the mindspec_submit tool with token, target and payload.\n"
 	if !strings.Contains(out, want) {
 		t.Fatalf("leased submit command missing:\n%s\nwant:\n%s", out, want)
 	}

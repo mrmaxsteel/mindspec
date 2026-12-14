@@ -42,10 +42,11 @@ func lensCLIFixture(t *testing.T, bin string) *lensCLI {
 }
 func (c *lensCLI) run(args ...string) (string, error) {
 	c.t.Helper()
-	raw, err := c.f.BinaryCommand(c.bin, args...)
+	raw, err := tokenBinaryIn(c.t, c.f, c.f.Root, c.bin, args...)
 	data, e := os.ReadFile(c.store)
 	c.f.Must(e)
 	c.f.Must(json.Unmarshal(data, &c.f.Fake.Records))
+	c.f.Store.ResetIndex()
 	return string(raw), err
 }
 func (c *lensCLI) ok(args ...string) string {
@@ -60,10 +61,10 @@ func (c *lensCLI) lease(id string, extra ...string) string {
 	c.t.Helper()
 	raw := c.ok(append([]string{"lease", id}, extra...)...)
 	fields := strings.Fields(raw)
-	if len(fields) != 3 || fields[0] != "generation" {
+	if len(fields) != 4 || fields[0] != "generation" {
 		c.t.Fatal("invalid lease response", raw)
 	}
-	return fields[2]
+	return fields[3]
 }
 func (c *lensCLI) record(id, text string) kernel.LensRecord {
 	c.t.Helper()
@@ -369,19 +370,16 @@ func TestS134PanelCreate_LensRepairAndRetry(t *testing.T) {
 			record := kernel.LensRecord{Step: id, Lenses: []kernel.SlotLens{{Slot: "R1", Lens: "repaired R1"}, {Slot: "R2", Lens: "repaired R2"}}}
 			if stored {
 				file := lensRecordFile(t, f, record)
-				_, err = kernel.Submit(f.State(), kernel.SubmitOptions{Step: id, Lease: lease.Token, Record: file, BeforeClose: func(kernel.State, kernel.Receipt) error { return errors.New("crash before receipt") }})
+				kerneltest.FailCloseOnce(f, id, errors.New("crash before receipt"))
+				_, err = kernel.Submit(f.State(), kernel.SubmitOptions{Step: id, Token: lease.SubmissionToken, Record: file})
 				if err == nil {
 					t.Fatal("fault did not fire")
 				}
-				round, _, err := kernel.Decode[kernel.GateRound](f.State().Records[gate].Metadata, kernel.KeyRound)
-				f.Must(err)
-				round.Lenses = []kernel.SlotLens{{Slot: "R1", Lens: "stale interrupted output"}}
-				f.Must(f.Store.WriteMetadata(gate, kernel.Metadata(kernel.KeyRound, round)))
 			}
 			f.Must(f.Store.SetStatusIf(id, "in_progress", "closed"))
 			c := &lensCLI{t: t, f: f, bin: bin, gate: gate, id: id, store: actorCmdStore(t, f)}
 			if stored {
-				c.ok("submit", id, "--repair", "--reason", "recover close")
+				c.ok("submit", id, "--repair", "--reason", "recover close", "--token", lease.SubmissionToken)
 			} else {
 				c.ok("next-action", f.SpecID, "--apply")
 				round, _, err := kernel.Decode[kernel.GateRound](f.State().Records[gate].Metadata, kernel.KeyRound)
@@ -406,7 +404,7 @@ func TestS134PanelCreate_LensCrashTake(t *testing.T) {
 	first, err := kernel.Lease(f.State(), kernel.LeaseOptions{Step: id}, kernel.LeaseDeps{})
 	f.Must(err)
 	l1 := kernel.LensRecord{Step: id, Lenses: []kernel.SlotLens{{Slot: "R1", Lens: "L1 one"}, {Slot: "R2", Lens: "L1 two"}}}
-	_, err = kernel.Submit(f.State(), kernel.SubmitOptions{Step: id, Lease: first.Token, Record: lensRecordFile(t, f, l1), BeforeClose: func(kernel.State, kernel.Receipt) error { return errors.New("crash before receipt") }})
+	_, err = kernel.Submit(f.State(), kernel.SubmitOptions{Step: id, Token: first.SubmissionToken, Record: lensRecordFile(t, f, l1), BeforeClose: func(kernel.State, kernel.Receipt) error { return errors.New("crash before receipt") }})
 	if err == nil {
 		t.Fatal("fault did not fire")
 	}
@@ -420,7 +418,9 @@ func TestS134PanelCreate_LensCrashTake(t *testing.T) {
 	}
 	round, _, err := kernel.Decode[kernel.GateRound](f.State().Records[gate].Metadata, kernel.KeyRound)
 	f.Must(err)
-	if !reflect.DeepEqual(round.Lenses, l2.Lenses) {
+	lenses, err := kernel.RoundLenses(f.State(), round)
+	f.Must(err)
+	if !reflect.DeepEqual(lenses, l2.Lenses) {
 		t.Fatal("refused submission overwrote L2")
 	}
 	c.ok("next-action", f.SpecID, "--apply")
@@ -466,7 +466,7 @@ func lensE2EApprove(t *testing.T, e *kernelE2E, count int) {
 	}
 }
 func TestS134PanelRepanel_DefaultRosterAndComplete(t *testing.T) {
-	e := finalKernelFixture(t, "enforcement:\n  panel_gate: false\nauto_open_finalize_pr: false\npanel: {}\n")
+	e := parallelFinalKernelFixture(t, "enforcement:\n  panel_gate: false\nauto_open_finalize_pr: false\npanel: {}\n")
 	e.apply()
 	e.create(e.implement(0))
 	cfg, err := config.Load(e.f.Root)
@@ -602,7 +602,7 @@ func TestS134PanelCreate_LensPassedThenSubjectMove(t *testing.T) {
 	if err == nil {
 		t.Fatalf("panel create accepted a lens drafted for the old subject: %s", raw)
 	}
-	if !strings.Contains(raw, "lens step "+c.id+" is closed passed, but the authorized subject moved after it") || strings.Contains(raw, "must be closed passed") || !strings.HasSuffix(strings.TrimSpace(raw), "\nrecovery: mindspec next-action") || strings.Count(raw, "recovery:") != 1 {
+	if !strings.Contains(raw, "lens step "+c.id+" is closed passed, but the authorized subject moved after it") || strings.Contains(raw, "must be closed passed") || !strings.HasSuffix(strings.TrimSpace(raw), "\nrecovery: mindspec next-action --apply; complete the current lens step, then run panel create again") || strings.Count(raw, "recovery:") != 1 {
 		t.Fatalf("untrue stale-lens refusal: %q", raw)
 	}
 	if len(c.f.State().Panels) != 0 {
@@ -613,9 +613,10 @@ func TestS134PanelCreate_LensPassedThenSubjectMove(t *testing.T) {
 	}
 }
 func TestS134PanelRepanel_RejudgeCurrentLens(t *testing.T) {
+	parallelFinalKernelTest(t)
 	for _, closed := range []bool{false, true} {
 		t.Run(fmt.Sprint(closed), func(t *testing.T) {
-			e := finalKernelFixture(t)
+			e := parallelFinalKernelFixture(t)
 			e.apply()
 			e.create(e.implement(0))
 			e.review("APPROVE")

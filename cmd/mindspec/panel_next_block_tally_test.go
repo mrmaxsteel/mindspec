@@ -60,7 +60,7 @@ func TestPanelTally_NextBlockArtifactRoute(t *testing.T) {
 					v.Verdict = panel.VerdictRequestChanges
 					v.ConcreteChangesRequired = []panel.ChangeRequired{{Text: "add the benchmark output", Basis: "traced", ArtifactPath: "evidence/bench.json"}}
 				}
-				if _, err := panel.Submit(panel.SubmitTarget{Dir: reg.Dir, Slot: slot.Slot, Round: 1}, paneltest.Bytes(t, v), paneltest.Resolve); err != nil {
+				if _, err := panel.Submit(panel.SubmitTarget{Dir: reg.Dir, Slot: slot.Slot, Round: 1, Token: paneltest.Dispatch(t, reg.Dir, slot.Slot, "", 0)}, paneltest.Bytes(t, v), paneltest.Resolve); err != nil {
 					t.Fatal(err)
 				}
 			}

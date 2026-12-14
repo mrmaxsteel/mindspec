@@ -1250,7 +1250,7 @@ func TestReviewDiscipline_AC1SweepGuardNegativeCategoricalHits(t *testing.T) {
 // "three `Agent` calls", and the only committed fixture was a de-backticked
 // surrogate.
 func TestReviewDiscipline_AC1SweepGuardNegativeBacktickedFanOutRevert(t *testing.T) {
-	const swept = "Dispatch that prompt once with the harness agent tool"
+	const swept = "Dispatch it once with the harness agent tool"
 	const restored = "fan out three `Agent` calls (Claude) and three `codex exec` background processes (Codex)"
 
 	surfaces := acOneSurfaces()

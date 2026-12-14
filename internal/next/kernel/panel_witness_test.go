@@ -11,6 +11,10 @@ import (
 )
 
 func TestS134Witness_BadPanelRefusesStateRead(t *testing.T) {
+	if kernel.SerialKernelTest(t) {
+		return
+	}
+
 	f := kerneltest.PreKernelSpec(t, kerneltest.WithFake(kernel.NativeIDs))
 	path := filepath.Join(f.SpecDir, "reviews", "old", "panel.json")
 	f.Must(os.MkdirAll(filepath.Dir(path), 0755))

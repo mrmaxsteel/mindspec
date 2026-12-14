@@ -62,6 +62,10 @@ func (r BriefRegions) authored() string {
 	b.WriteString("<!-- /mindspec:acceptance -->\n\n")
 	b.WriteString("<!-- mindspec:conduct -->\n## Conduct\n\n")
 	for _, rule := range r.Conduct {
+		if rule.ID == "panel.submit" {
+			b.WriteString("panel.submit: Use mindspec panel submit with --token - or the slot submit tool.\n")
+			continue
+		}
 		fmt.Fprintf(&b, "%s: %s — %s\n", termsafe.Escape(rule.ID), termsafe.Escape(rule.Prohibition), termsafe.Escape(rule.Replacement))
 	}
 	b.WriteString("<!-- /mindspec:conduct -->\n\n")
@@ -74,9 +78,9 @@ const verdictContract = `<!-- mindspec:verdict-contract -->
 
 Review the change at the reviewed commit. Return one JSON object.
 Use mindspec panel schema for the JSON Schema.
-Use mindspec panel submit or the output channel in the slot prompt.
+Use mindspec panel submit with --token - or the slot submit tool, as the slot prompt directs.
 
-- Required: schema (2), slot, round, reviewed_sha (40 lowercase hex digits), status (draft or final), verdict, model, rationale, concrete_changes_required, commands_run.
+- Required: schema (2), slot, round, reviewed_sha (7 to 40 lowercase hex digits; must resolve to one commit; submit stores the full id), status (draft or final), verdict, model, rationale, concrete_changes_required, commands_run.
 - verdict: APPROVE, REQUEST_CHANGES, REJECT or VOID.
 - rationale: non-empty unless verdict is VOID.
 - concrete_changes_required: an array of at most 100 items with non-empty text and basis (executed, traced or hypothesis).

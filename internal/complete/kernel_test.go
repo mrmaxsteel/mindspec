@@ -246,6 +246,10 @@ type s134CompletionExecutor struct {
 	fixture *kerneltest.Fixture
 }
 
+func (e *s134CompletionExecutor) MergeBead(item, branch, reason string, resolve bool, _ executor.MergeBeadOptions) error {
+	return e.CompleteBead(item, branch, "", reason, resolve)
+}
+
 func (e *s134CompletionExecutor) CompleteBead(item, branch, _, _ string, _ bool) error {
 	_, err := e.fixture.Command("git", "switch", branch)
 	if err != nil {
@@ -388,6 +392,10 @@ func TestS134Complete_AncestorWithoutCompletionStillNeedsGate(t *testing.T) {
 
 func installCompleteKernelRun(t *testing.T, f *kerneltest.Fixture) {
 	t.Helper()
+	lookup := func(id string) (*kernel.Record, error) {
+		f.Store.ResetIndex()
+		return f.Store.Lookup(id)
+	}
 	stubPhaseEpic(t, f.SpecID, f.Epic)
 	findEpicForBeadFn = func(string) (string, string, error) { return f.Epic, f.SpecID, nil }
 	runBDFn = f.Fake.Run
@@ -395,22 +403,25 @@ func installCompleteKernelRun(t *testing.T, f *kerneltest.Fixture) {
 		return []bead.WorktreeListEntry{{Name: "worktree-" + f.Items[0], Path: f.Root, Branch: "bead/" + f.Items[0]}}, nil
 	}
 	completeGetMetadataFn = func(id string) (map[string]interface{}, error) {
-		r, err := f.Store.Lookup(id)
+		r, err := lookup(id)
 		if r == nil {
 			return nil, err
 		}
 		return r.Metadata, err
 	}
-	completeMergeMetadataFn = f.Store.WriteMetadata
+	completeMergeMetadataFn = func(id string, updates map[string]any) error {
+		f.Store.ResetIndex()
+		return f.Store.WriteMetadata(id, updates)
+	}
 	closeBeadFn = func(ids ...string) error {
-		r, err := f.Store.Lookup(ids[0])
+		r, err := lookup(ids[0])
 		if err != nil {
 			return err
 		}
 		return f.Store.SetStatusIf(ids[0], r.Status, "closed")
 	}
 	fetchBeadByIDFn = func(id string) (next.BeadInfo, error) {
-		r, err := f.Store.Lookup(id)
+		r, err := lookup(id)
 		return next.BeadInfo{ID: id, Status: r.Status}, err
 	}
 

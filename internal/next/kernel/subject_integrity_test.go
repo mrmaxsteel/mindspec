@@ -48,6 +48,10 @@ func subjectEvidenceCommit(t *testing.T, f *kerneltest.Fixture, branch, artifact
 }
 
 func TestS134Subject_PanelCommitsOnSubjectBranch(t *testing.T) {
+	if kernel.SerialKernelTest(t) {
+		return
+	}
+
 	for _, final := range []bool{false, true} {
 		for _, mode := range []string{"panel-only", "mixed", "panel-merge", "mixed-merge", "empty"} {
 			t.Run(fmt.Sprintf("final=%t/%s", final, mode), func(t *testing.T) {
@@ -63,7 +67,7 @@ func TestS134Subject_PanelCommitsOnSubjectBranch(t *testing.T) {
 				reduce(t, f, true)
 				old := recoveryRound(t, f, gate)
 				slot := gate + ".r1.R2"
-				lease, err := kernel.Lease(f.State(), kernel.LeaseOptions{Step: slot}, kernel.LeaseDeps{})
+				lease, err := testLease(t, f, kernel.LeaseOptions{Step: slot}, kernel.LeaseDeps{})
 				f.Must(err)
 				artifact := recoveryVerdict(t, f, "R2", 1, old.Subject, "verdict-1-R2.json")
 				mixed := mode == "mixed" || mode == "mixed-merge" || mode == "empty"
@@ -84,7 +88,7 @@ func TestS134Subject_PanelCommitsOnSubjectBranch(t *testing.T) {
 				if next.Round != old.Round || next.Subject != old.Subject {
 					t.Fatalf("panel-only commit moved round: old=%+v new=%+v", old, next)
 				}
-				_, err = kernel.Submit(f.State(), kernel.SubmitOptions{Step: slot, Lease: lease.Token, Artifact: artifact})
+				_, err = submitActor(t, f, kernel.SubmitOptions{Step: slot, Token: lease.SubmissionToken, Artifact: artifact})
 				f.Must(err)
 				if record(t, f, slot).Status != "closed" {
 					t.Fatal("panel evidence did not submit")

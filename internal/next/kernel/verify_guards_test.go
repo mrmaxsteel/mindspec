@@ -18,6 +18,10 @@ import (
 )
 
 func TestS134Verify_CloseRows(t *testing.T) {
+	if kernel.SerialKernelTest(t) {
+		return
+	}
+
 	for _, outcome := range []string{"refuted", "deferred"} {
 		t.Run(outcome, func(t *testing.T) {
 			if outcome == "deferred" && runtime.GOOS == "windows" {
@@ -35,7 +39,7 @@ func TestS134Verify_CloseRows(t *testing.T) {
 					v.ConcreteChangesRequired[0].Text = text
 				}
 				data := paneltest.Bytes(t, v)
-				_, err := panel.Submit(panel.SubmitTarget{Dir: dir, Spec: f.SpecID, Panel: "review", Slot: v.Slot, Round: 1}, data, verifyResolution)
+				_, err := panel.Submit(authorisePanelTest(t, panel.SubmitTarget{Dir: dir, Spec: f.SpecID, Panel: "review", Slot: v.Slot, Round: 1}), data, verifyResolution)
 				f.Must(err)
 				closeSlotPass(t, f, gate+".r1."+v.Slot, data)
 			}
@@ -61,7 +65,7 @@ func TestS134Verify_CloseRows(t *testing.T) {
 				f.Must(os.WriteFile(filepath.Join(fake, "bd"), []byte("#!/bin/sh\nif [ \"$1\" != show ] || [ \"$2\" != follow-up ]; then exit 1; fi\ncat \"$S134_VERIFY_FOLLOW_UP\"\n"), 0700))
 				t.Setenv("PATH", fake+string(os.PathListSeparator)+os.Getenv("PATH"))
 			}
-			lease, err := kernel.Lease(f.State(), kernel.LeaseOptions{Step: id}, kernel.LeaseDeps{})
+			lease, err := testLease(t, f, kernel.LeaseOptions{Step: id}, kernel.LeaseDeps{})
 			f.Must(err)
 			_, err = submitVerify(t, f, v, lease, nil)
 			f.Must(err)
@@ -112,12 +116,16 @@ func TestS134Verify_CloseRows(t *testing.T) {
 }
 
 func TestS134Verify_OpenChildHoldsPassingGate(t *testing.T) {
+	if kernel.SerialKernelTest(t) {
+		return
+	}
+
 	f := reducerFixture(t)
 	gate := f.Items[0] + ".review"
 	refusedPanel(t, f, gate, "review", 1, panel.VerdictRequestChanges)
 	reduce(t, f, true)
 	id, v := verifyRecord(t, f, gate, 0)
-	lease, err := kernel.Lease(f.State(), kernel.LeaseOptions{Step: id}, kernel.LeaseDeps{})
+	lease, err := testLease(t, f, kernel.LeaseOptions{Step: id}, kernel.LeaseDeps{})
 	f.Must(err)
 	fix := gate + ".r2.fix"
 	f.Create(fix, gate)
@@ -140,12 +148,16 @@ func TestS134Verify_OpenChildHoldsPassingGate(t *testing.T) {
 }
 
 func TestS134Verify_RetiredSameSubject(t *testing.T) {
+	if kernel.SerialKernelTest(t) {
+		return
+	}
+
 	f := reducerFixture(t)
 	gate := f.Items[0] + ".review"
 	refusedPanel(t, f, gate, "review", 1, panel.VerdictRequestChanges)
 	reduce(t, f, true)
 	id, v := verifyRecord(t, f, gate, 1)
-	lease, err := kernel.Lease(f.State(), kernel.LeaseOptions{Step: id}, kernel.LeaseDeps{})
+	lease, err := testLease(t, f, kernel.LeaseOptions{Step: id}, kernel.LeaseDeps{})
 	f.Must(err)
 	_, err = submitVerify(t, f, v, lease, nil)
 	f.Must(err)
@@ -176,6 +188,10 @@ func TestS134Verify_RetiredSameSubject(t *testing.T) {
 }
 
 func TestS134Verify_UncountedSubmitPrepass(t *testing.T) {
+	if kernel.SerialKernelTest(t) {
+		return
+	}
+
 	f := reducerFixture(t)
 	gate := f.Items[0] + ".review"
 	registerGate(t, f, gate, "review", 1)
@@ -185,7 +201,7 @@ func TestS134Verify_UncountedSubmitPrepass(t *testing.T) {
 		v := paneltest.Verdict(word)
 		v.Slot, v.ReviewedSHA, v.Model = slot, gateHead(t, f, gate), "test-model"
 		data := paneltest.Bytes(t, v)
-		_, err := panel.Submit(panel.SubmitTarget{Dir: dir, Spec: f.SpecID, Panel: "review", Slot: slot, Round: 1}, data, verifyResolution)
+		_, err := panel.Submit(authorisePanelTest(t, panel.SubmitTarget{Dir: dir, Spec: f.SpecID, Panel: "review", Slot: slot, Round: 1}), data, verifyResolution)
 		f.Must(err)
 		return data
 	}
@@ -217,7 +233,10 @@ func TestS134Verify_UncountedSubmitPrepass(t *testing.T) {
 					f.Must(err)
 					var values map[string]json.RawMessage
 					f.Must(json.Unmarshal(data, &values))
-					if _, ok := values[kernel.KeyAnswer]; ok {
+					if _, ok := values[kernel.KeyAnswer]; ok && !sawAnswer {
+						if _, hasReceipt := values[kernel.KeyClose]; hasReceipt {
+							t.Fatal("answer receipt preceded the dependent writes")
+						}
 						sawAnswer = true
 						retry, err := f.Store.Lookup(gate + ".r1.R2.a2")
 						f.Must(err)
@@ -230,7 +249,7 @@ func TestS134Verify_UncountedSubmitPrepass(t *testing.T) {
 		}
 		return run(args...)
 	}
-	_, err := kernel.Submit(f.State(), kernel.SubmitOptions{Step: decision.Key(), Answer: "redispatch"})
+	_, err := submitActor(t, f, kernel.SubmitOptions{Step: decision.Key(), Answer: "redispatch"})
 	f.Must(err)
 	if !sawAnswer {
 		t.Fatal("submit did not write the decision answer")

@@ -61,6 +61,11 @@ func RenderBeadContext(beadID string) (string, error) {
 	}
 
 	e := entries[0]
+	specID, _ := e.Metadata["spec_id"].(string)
+	e.Design, err = ResolveRequirements(".", specID, e.Design)
+	if err != nil {
+		return "", err
+	}
 	var b strings.Builder
 
 	// R4: Title is agent-writable single-line free text (termsafe.Escape);

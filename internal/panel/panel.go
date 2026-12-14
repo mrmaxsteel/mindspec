@@ -112,7 +112,7 @@ type Panel struct {
 }
 
 // Refutation records a dismissal at one round. Finding is ccr[i] or slot;
-// FindingSHA256 pins raw finding text. Legacy entries can omit both. Only a
+// FindingSHA256 pins full redacted finding text. Legacy entries can omit both. Only a
 // REQUEST_CHANGES finding is dischargeable; other vetoes remain consumer checks.
 type Refutation struct {
 	VerifyStep string `json:"verify_step,omitempty"`

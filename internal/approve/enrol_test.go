@@ -38,6 +38,22 @@ func enrolInstall(t *testing.T, fake *kerneltest.FakeBD) {
 	enrolStageHook = nil
 	t.Cleanup(func() { enrolStageHook = hook })
 	t.Cleanup(SetPlanRunBDForTest(fake.Run))
+	t.Cleanup(SetPlanMergeMetadataForTest(func(id string, updates map[string]any) error {
+		r := fake.Records[id]
+		metadata := map[string]any{}
+		for key, value := range r.Metadata {
+			metadata[key] = value
+		}
+		for key, value := range updates {
+			metadata[key] = value
+		}
+		data, err := json.Marshal(metadata)
+		if err != nil {
+			return err
+		}
+		_, err = fake.Run("update", id, "--metadata", string(data))
+		return err
+	}))
 	t.Cleanup(phase.SetRunBDForTest(fake.Run))
 	t.Cleanup(phase.SetListJSONForTest(func(args ...string) ([]byte, error) {
 		out, err := fake.Run(append([]string{"list"}, args...)...)
@@ -85,6 +101,7 @@ func enrolFixture(t *testing.T) *kerneltest.Fixture {
 	// Use the shared repository builder with an entirely local fake store.
 	f := kerneltest.PreKernelSpec(t, kerneltest.WithFake(kernel.NativeIDs))
 	f.SpecID = "001-x"
+	f.Store.Spec = f.SpecID
 	f.SpecDir = filepath.Join(f.Root, ".mindspec", "specs", f.SpecID)
 	f.Items = nil
 	for id, r := range f.Fake.Records {
@@ -105,7 +122,12 @@ func enrolFixture(t *testing.T) *kerneltest.Fixture {
 	return f
 }
 func enrolApprove(f *kerneltest.Fixture) (*PlanResult, error) {
-	return ApprovePlan(f.Root, f.SpecID, "operator", &executor.MockExecutor{})
+	result, err := ApprovePlan(f.Root, f.SpecID, "operator", &executor.MockExecutor{})
+	if f.Store != nil {
+		f.Store.Spec = f.SpecID
+		f.Store.ResetIndex()
+	}
+	return result, err
 }
 func enrolIDs(t *testing.T, f *kerneltest.Fixture) []string {
 	t.Helper()
@@ -184,6 +206,7 @@ func TestS134Enrol_CreatesAndRefusesSecondApproval(t *testing.T) {
 // physical identities differ between fixtures; the producer's work text is separate.
 func enrolShape(t *testing.T, f *kerneltest.Fixture, items []string) string {
 	t.Helper()
+	f.Store.ResetIndex()
 	all, err := f.Store.All()
 	f.Must(err)
 	owned := []kernel.Record{}
@@ -192,6 +215,7 @@ func enrolShape(t *testing.T, f *kerneltest.Fixture, items []string) string {
 			owned = append(owned, r)
 		}
 	}
+	slices.SortFunc(owned, func(a, b kernel.Record) int { return strings.Compare(a.ID, b.ID) })
 	data, err := json.Marshal(owned)
 	f.Must(err)
 	text := string(data)
@@ -623,6 +647,10 @@ func TestS134Enrol_PanelWitnessBeforeRunRefusesCycle(t *testing.T) {
 
 func TestS134Enrol_RawFinalCollisionBeforeWrite(t *testing.T) {
 	f := enrolFixture(t)
+	f.Epic = s135ApproveSpec(t, f, &executor.MockExecutor{})
+	enrolWrite(t, filepath.Join(f.SpecDir, "spec.md"), "---\nstatus: Approved\n---\n# Example\n")
+	f.Store = kernel.NewStore(f.Root, f.Epic, f.Fake.Run)
+	f.Store.Spec = f.SpecID
 	_, err := f.Fake.Run("create", "--title", "foreign", "--type", "task", "--parent", f.Epic, "--id", f.Epic+".final", "--json")
 	f.Must(err)
 	for range 2 {
@@ -712,6 +740,10 @@ func TestS134Enrol_PanelWitnessChainCycleNoLinkWrite(t *testing.T) {
 
 func TestS134Enrol_RawReviewCollisionBeforeWrite(t *testing.T) {
 	f := enrolFixture(t)
+	f.Epic = s135ApproveSpec(t, f, &executor.MockExecutor{})
+	enrolWrite(t, filepath.Join(f.SpecDir, "spec.md"), "---\nstatus: Approved\n---\n# Example\n")
+	f.Store = kernel.NewStore(f.Root, f.Epic, f.Fake.Run)
+	f.Store.Spec = f.SpecID
 	enrolKill(t, f, "creates")
 	ids := enrolIDs(t, f)
 	_, err := f.Fake.Run("create", "--title", "foreign", "--type", "task", "--parent", ids[0], "--id", ids[0]+".review", "--json")
@@ -860,5 +892,44 @@ func TestS134Enrol_FinalCycleAfterKilledCreate(t *testing.T) {
 	}
 	if !found {
 		t.Fatal("missing final link after removal")
+	}
+}
+
+func TestS135SelectedSpecPlanRead(t *testing.T) {
+	f := enrolFixture(t)
+	e, _ := s135ForkGraph(t, f)
+	s135ApproveSpec(t, f, e)
+	enrolWrite(t, filepath.Join(f.Root, ".mindspec", "adr", "ADR-0001-core.md"), "# ADR-0001: Core\n\n- **Status**: Accepted\n- **Domain(s)**: core\n")
+	enrolWrite(t, filepath.Join(f.SpecDir, "plan.md"), strings.Replace(enrolPlan(3), "version:", "adr_citations: [ADR-0001]\nversion:", 1))
+	run := f.Fake.Run
+	t.Cleanup(SetPlanRunBDForTest(func(args ...string) ([]byte, error) {
+		call := strings.Join(args, " ")
+		if args[0] == "list" && !strings.Contains(call, "--label spec:"+f.SpecID) && !strings.Contains(call, "--type=epic") && !strings.Contains(call, "--type epic") {
+			return nil, fmt.Errorf("refused list: %s", call)
+		}
+		return run(args...)
+	}))
+	_, err := ApprovePlan(f.Root, f.SpecID, "operator", e)
+	f.Must(err)
+}
+
+func TestS135PlanPartialLabels(t *testing.T) {
+	f := enrolFixture(t)
+	_, err := enrolApprove(f)
+	f.Must(err)
+	delete(f.Fake.Records[f.Epic].Metadata, kernel.KeyRun)
+	for id, r := range f.Fake.Records {
+		if id != f.Epic {
+			r.Labels = nil
+			f.Fake.Records[id] = r
+		}
+	}
+	before := enrolSnap(t, f)
+	_, err = enrolApprove(f)
+	if err == nil || !strings.Contains(err.Error(), "no epic found for spec "+f.SpecID) || !strings.Contains(err.Error(), "recovery:") {
+		t.Fatalf("partial labels passed as legacy: %v", err)
+	}
+	if enrolSnap(t, f) != before {
+		t.Fatal("refusal changed records")
 	}
 }

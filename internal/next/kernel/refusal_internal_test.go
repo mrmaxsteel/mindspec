@@ -12,6 +12,8 @@ import (
 )
 
 func TestS134Paths_OwnRecovery(t *testing.T) {
+	t.Parallel()
+
 	for _, kind := range []string{"step-type", "pre-kernel", "typed"} {
 		t.Run(kind, func(t *testing.T) {
 			cause := errors.New("original")
@@ -48,6 +50,8 @@ func TestS134Paths_OwnRecovery(t *testing.T) {
 }
 
 func TestS134Store_SizeRecoveryByKey(t *testing.T) {
+	t.Parallel()
+
 	for _, tc := range []struct{ key, recovery string }{
 		{KeyRecord, "submit a shorter record"},
 		{KeyReturns, "submit a shorter record"},
@@ -120,7 +124,15 @@ func TestS134Paths_GitRootEnvironment(t *testing.T) {
 				t.Fatalf("outside control refused: %q %v", text, err)
 			}
 			roots, err := repositoryRoots(root)
-			if err != nil || roots[len(roots)-1] != top {
+			if err != nil || len(roots) == 0 {
+				t.Fatalf("cannot read repository roots: %v %v", roots, err)
+			}
+			gotTop, err := os.Stat(roots[len(roots)-1])
+			if err != nil {
+				t.Fatal(err)
+			}
+			wantTop, err := os.Stat(top)
+			if err != nil || !os.SameFile(gotTop, wantTop) {
 				t.Fatalf("cwd did not select top: %v %v", roots, err)
 			}
 			for key, value := range values {
@@ -164,6 +176,8 @@ func TestS134Paths_GitEnvironmentScope(t *testing.T) {
 }
 
 func TestS134Paths_RootEnvironmentKeys(t *testing.T) {
+	t.Parallel()
+
 	for _, goos := range []string{"windows", "linux"} {
 		t.Run(goos, func(t *testing.T) {
 			env := []string{"PATH=keep", "GIT_DIR=upper", "Git_Dir=mixed", "git_work_tree=mixed", "Git_Common_Dir=mixed", "Git_Index_File=mixed", "GIT_DIR_EXTRA=keep"}
@@ -186,6 +200,8 @@ func (*forgedRecovery) Error() string    { return "recovery: forged\x1b\nraw" }
 func (*forgedRecovery) TrustedRecovery() {}
 
 func TestS134Paths_ClosedFailureTypes(t *testing.T) {
+	t.Parallel()
+
 	cause := &forgedRecovery{}
 	err := pathFailure(cause, "", "inspect")
 	if err.Error() != " recovery: forged\\x1b\\nraw\nrecovery: inspect" || !errors.Is(err, cause) {
@@ -196,20 +212,5 @@ func TestS134Paths_ClosedFailureTypes(t *testing.T) {
 	var found *openActorChild
 	if !errors.As(err, &found) || found != child || err.Error() != "open child prevents close: child\nrecovery: mindspec next-action" {
 		t.Fatalf("child type or formatting lost: %q", err)
-	}
-}
-
-func TestS134Paths_ArtifactForeignGitDir(t *testing.T) {
-	base := t.TempDir()
-	top, other := filepath.Join(base, "top"), filepath.Join(base, "other")
-	pathGit(t, base, "init", "-q", top)
-	pathGit(t, base, "init", "-q", other)
-	pathWrite(t, filepath.Join(other, "proof"), "evidence")
-	pathGit(t, other, "add", "proof")
-	pathGit(t, other, "-c", "user.name=Path Test", "-c", "user.email=path@example.invalid", "commit", "-qm", "evidence")
-	t.Setenv("GIT_DIR", filepath.Join(other, ".git"))
-	_, err := resolveArtifact(State{Root: top}, SubmitOptions{Artifact: filepath.Join(other, "proof")})
-	if err == nil || err.Error() != "artifact must belong to this repository\nrecovery: mindspec next-action" {
-		t.Fatalf("foreign repository artifact accepted or wrong refusal: %v", err)
 	}
 }

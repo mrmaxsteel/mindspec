@@ -130,6 +130,9 @@ func TestBrief_Regions(t *testing.T) {
 			for _, rule := range selected {
 				want[rule.ID] = true
 				line := rule.ID + ": " + rule.Prohibition + " — " + rule.Replacement
+				if rule.ID == "panel.submit" {
+					line = "panel.submit: Use mindspec panel submit with --token - or the slot submit tool."
+				}
 				if !strings.Contains(conduct, line) {
 					t.Errorf("missing conduct line %q", line)
 				}

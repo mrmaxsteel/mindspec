@@ -27,7 +27,7 @@ func TestPanelDispositionUsesSubmittedModel(t *testing.T) {
 			resolve := func(panel.Panel, panel.RosterSlot) (panel.SubmitResolution, error) {
 				return panel.SubmitResolution{Family: "replacement", Model: "actual-model", RunnerKind: "harness", RunnerSource: "default"}, nil
 			}
-			if _, err := panel.Submit(panel.SubmitTarget{Dir: dir, Slot: "R1", Round: 1}, paneltest.Bytes(t, v), resolve); err != nil {
+			if _, err := panel.Submit(panel.SubmitTarget{Dir: dir, Slot: "R1", Round: 1, Token: paneltest.Dispatch(t, dir, "R1", "", 0)}, paneltest.Bytes(t, v), resolve); err != nil {
 				t.Fatal(err)
 			}
 			var args []string
@@ -82,7 +82,7 @@ func TestPanelDispositionAppendUsesSubmittedModel(t *testing.T) {
 			resolve := func(panel.Panel, panel.RosterSlot) (panel.SubmitResolution, error) {
 				return panel.SubmitResolution{Family: "replacement", Model: "actual-model", RunnerKind: "harness", RunnerSource: "default"}, nil
 			}
-			if _, err := panel.Submit(panel.SubmitTarget{Dir: dir, Slot: "R1", Round: 1}, paneltest.Bytes(t, v), resolve); err != nil {
+			if _, err := panel.Submit(panel.SubmitTarget{Dir: dir, Slot: "R1", Round: 1, Token: paneltest.Dispatch(t, dir, "R1", "", 0)}, paneltest.Bytes(t, v), resolve); err != nil {
 				t.Fatal(err)
 			}
 			row := map[string]any{"reviewer": "R1", "severity": "minor", "summary": "test finding", "disposition": "confirmed-fixed"}

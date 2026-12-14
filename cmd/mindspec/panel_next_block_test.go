@@ -135,9 +135,8 @@ func TestPanelTally_NextBlockRoutes(t *testing.T) {
 					}
 				}
 				if tc.fix {
-					checkStep := "mindspec complete " + beadID + " --check"
-					if strings.Contains(text, checkStep) != (gate == "bead") {
-						t.Errorf("complete --check on gate %s:\n%s", gate, text)
+					if strings.Contains(text, "fix: mindspec complete") || !strings.Contains(text, "fix: run the verification commands in the approved plan") {
+						t.Errorf("wrong fix verification on gate %s:\n%s", gate, text)
 					}
 				}
 				// Disposition append needs a spec: none on adhoc, --spec on every other gate.

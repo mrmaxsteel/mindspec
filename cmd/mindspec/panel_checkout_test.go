@@ -152,6 +152,12 @@ func checkoutOK(t *testing.T, args ...string) string {
 	if err != nil {
 		t.Fatalf("checkout %v: %v\n%s", args, err, out)
 	}
+	for _, arg := range args {
+		if arg == "--dispatch" {
+			rememberDispatch(t, out)
+			break
+		}
+	}
 	return out
 }
 func checkoutRefused(t *testing.T, want string, args ...string) string {
@@ -166,7 +172,7 @@ func seedSlotFinal(t *testing.T, f slotFixture, verdict string) {
 	t.Helper()
 	v := paneltest.Verdict(verdict)
 	v.ReviewedSHA = f.p.ReviewedHeadSHA
-	_, err := panel.Submit(panel.SubmitTarget{Dir: f.dir, Panel: "p", Slot: "R1", Round: 1}, paneltest.Bytes(t, v), paneltest.Resolve)
+	_, err := panel.Submit(panel.SubmitTarget{Token: paneltest.Dispatch(t, f.dir, "R1", "", 0), Dir: f.dir, Panel: "p", Slot: "R1", Round: 1}, paneltest.Bytes(t, v), paneltest.Resolve)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -264,14 +270,14 @@ func TestPanelCheckout_Refusals(t *testing.T) {
 	t.Run("not ignored", func(t *testing.T) {
 		f := newCheckoutFixture(t, ".mindspec-scratch")
 		slotWrite(t, filepath.Join(f.root, ".gitignore"), "")
-		checkoutRefused(t, "mindspec init", "--slot", "R1")
+		checkoutRefused(t, "/.mindspec-scratch/", "--slot", "R1")
 	})
 	t.Run("symlink root component", func(t *testing.T) {
 		f := newCheckoutFixture(t, "outer/scratch")
 		if err := os.Symlink(t.TempDir(), filepath.Join(f.root, "outer")); err != nil {
 			t.Fatal(err)
 		}
-		checkoutRefused(t, "mindspec init", "--slot", "R1")
+		checkoutRefused(t, "use a real directory", "--slot", "R1")
 	})
 	t.Run("abandoned", func(t *testing.T) {
 		f := newCheckoutFixture(t, ".mindspec-scratch")
@@ -529,7 +535,7 @@ func TestPanelCheckout_HarnessDispatched(t *testing.T) {
 		}
 		checkoutOK(t, "--slot", "R1", "--dispatch")
 		events, err := panel.SlotAttempts(f.dir, 1)
-		if err != nil || len(events["R1"]) != 1 || events["R1"][0].Status != "dispatched" {
+		if err != nil || len(events["R1"]) != 3 || events["R1"][2].Status != "dispatched" || events["R1"][2].Attempt != 2 {
 			t.Fatalf("dispatch after final VOID: %+v %v", events, err)
 		}
 	})
@@ -883,8 +889,13 @@ func TestPanelCleanup_UnignoredRootNoCheckout(t *testing.T) {
 			if strings.Contains(status, f.isolation+"/") {
 				t.Errorf("cleanup left untracked isolation files:\n%s", status)
 			}
-			if _, err := os.Lstat(scratch); !os.IsNotExist(err) {
-				t.Errorf("cleanup created the isolation root: %v", err)
+			if verb == "create" {
+				entries, err := os.ReadDir(scratch)
+				if err != nil || len(entries) != 0 {
+					t.Errorf("create must leave only an empty isolation root: entries=%v err=%v", entries, err)
+				}
+			} else if _, err := os.Lstat(scratch); !os.IsNotExist(err) {
+				t.Errorf("abandon created the isolation root: %v", err)
 			}
 		})
 	}
@@ -963,8 +974,13 @@ func TestPanelCleanup_IgnoreFailureNoLockFile(t *testing.T) {
 			if verb == "create" && got.Round != 2 || verb == "abandon" && !got.Abandoned {
 				t.Errorf("%s did not update the panel: round=%d abandoned=%t", verb, got.Round, got.Abandoned)
 			}
-			if _, err := os.Lstat(scratch); !os.IsNotExist(err) {
-				t.Errorf("cleanup created files under the isolation root: %v", err)
+			if verb == "create" {
+				entries, err := os.ReadDir(scratch)
+				if err != nil || len(entries) != 0 {
+					t.Errorf("create must leave only an empty isolation root: entries=%v err=%v", entries, err)
+				}
+			} else if _, err := os.Lstat(scratch); !os.IsNotExist(err) {
+				t.Errorf("abandon created the isolation root: %v", err)
 			}
 		})
 	}
@@ -1031,7 +1047,7 @@ func TestPanelCleanup_UnignoredSlotNoLockFile(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	release, err := cleanupPanelCheckouts(f.root, reg, f.isolation, 0, "")
+	release, err := cleanupPanelCheckouts(f.root, reg, f.isolation, 0, "", newExecutor(f.root).CheckSlotIgnore(f.root, f.isolation) == nil)
 	if err != nil {
 		t.Fatal(err)
 	}

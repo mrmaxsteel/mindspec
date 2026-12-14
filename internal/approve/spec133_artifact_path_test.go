@@ -20,7 +20,7 @@ func TestS133ArtifactPath_LifecycleRefusal(t *testing.T) {
 				v := paneltest.Verdict(panel.VerdictRequestChanges)
 				v.ReviewedSHA = r.Panel.ReviewedHeadSHA
 				v.ConcreteChangesRequired[0].ArtifactPath = "evidence/result.txt"
-				if _, err := panel.Submit(panel.SubmitTarget{Dir: dir, Slot: "R1", Round: 1}, paneltest.Bytes(t, v), paneltest.Resolve); err != nil {
+				if _, err := panel.Submit(panel.SubmitTarget{Dir: dir, Slot: "R1", Round: 1, Token: paneltest.Dispatch(t, dir, "R1", "", 0)}, paneltest.Bytes(t, v), paneltest.Resolve); err != nil {
 					t.Fatal(err)
 				}
 				o, err := runLifecycleGate(root, "900-example", gate, root, nil)

@@ -26,6 +26,20 @@ func passExcept(reg *Registry, state State, apply bool, step string) (PassResult
 		// Cleanup is best effort. Each metadata write checks its directory again.
 		_ = SweepMetadata(state.Root)
 	}
+	var staged *Store
+	if apply && state.Store.stage == nil {
+		var err error
+		staged, err = state.Store.Stage()
+		if err != nil {
+			return result, err
+		}
+		state.Store = staged
+	}
+	if apply {
+		if err := syncLeaseClock(&state); err != nil {
+			return result, err
+		}
+	}
 	err := WithCASRetry(func() error {
 		var err error
 		result, err = reduce(reg, state, apply, step)
@@ -49,6 +63,9 @@ func passExcept(reg *Registry, state State, apply bool, step string) (PassResult
 		}
 		return nil
 	})
+	if err == nil && staged != nil {
+		err = staged.Commit()
+	}
 	return result, err
 }
 func reduce(reg *Registry, state State, apply bool, step string) (PassResult, error) {
@@ -135,7 +152,7 @@ func overlay(state *State, w Write) error {
 		}
 		metadata[KeyID] = w.ID
 		metadata[KeyTuple] = w.Create.Tuple
-		state.Records[w.ID] = Record{ID: w.ID, Parent: w.Create.Parent, Type: w.Create.Type, Title: markedTitle(w.Create.Title), Labels: []string{"mindspec"}, Status: "open", Metadata: metadata}
+		state.Records[w.ID] = Record{ID: w.ID, Parent: w.Create.Parent, Type: w.Create.Type, Title: markedTitle(w.Create.Title), Labels: []string{"mindspec", "spec:" + state.SpecID, identityLabelPrefix + w.ID}, Status: "open", Metadata: metadata}
 	case "metadata", "close", "link":
 		r, ok := state.Records[w.ID]
 		if !ok {
@@ -186,7 +203,11 @@ func applyWrite(s *Store, w Write) error {
 	switch w.Kind {
 	case "panel":
 		if w.Panel == nil {
-			return actorFailure("panel close write is absent")
+			return actorFailure("panel close write is absent", pendingRecovery)
+		}
+		if s.stage != nil {
+			s.stage.writes = append(s.stage.writes, stagedWrite{Kind: "panel", Panel: w.Panel})
+			return nil
 		}
 		if err := panel.AppendRecords(w.Panel.Dir, w.Panel.Records...); err != nil {
 			return pathFailure(err, "cannot append verify dispositions: ", "restore the panel ledger, then retry submit")
@@ -204,13 +225,10 @@ func applyWrite(s *Store, w Write) error {
 		if err != nil {
 			return err
 		}
-		if err = s.WriteReceipt(w.ID, *w.Receipt); err != nil {
-			return err
+		if r.Status != "closed" {
+			return s.SetStatusMetadataIf(w.ID, r.Status, "closed", Metadata(KeyClose, *w.Receipt))
 		}
-		if r.Status == "closed" {
-			return nil
-		}
-		return s.SetStatusIf(w.ID, r.Status, "closed")
+		return s.WriteReceipt(w.ID, *w.Receipt)
 	}
 	return fmt.Errorf("unknown write kind")
 }

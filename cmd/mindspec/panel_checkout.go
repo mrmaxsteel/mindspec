@@ -78,16 +78,29 @@ func checkCheckoutPath(root, path string) error {
 	return nil
 }
 
+func createIsolationRoot(root, isolation string) error {
+	path := filepath.Join(root, isolation)
+	if err := checkCheckoutPath(root, path); err != nil {
+		return checkoutFailure(err.Error(), "use a real directory within the main checkout for panel.isolation_root")
+	}
+	return os.MkdirAll(path, 0o700)
+}
+
+func isolationIgnoreRecovery(root, isolation string) string {
+	entry := "/" + strings.Trim(filepath.ToSlash(isolation), "/") + "/"
+	return fmt.Sprintf("add %q to %s", entry, shellQuoteTarget(filepath.Join(root, ".gitignore")))
+}
+
 func checkoutIsolation(root string) (string, error) {
 	isolation, err := config.IsolationRootFor(root)
 	if err != nil {
 		return "", err
 	}
-	if err := checkCheckoutPath(root, filepath.Join(root, isolation)); err != nil {
-		return "", checkoutFailure(err.Error(), "use a real, ignored directory for panel.isolation_root, then run mindspec init")
+	if err := createIsolationRoot(root, isolation); err != nil {
+		return "", err
 	}
 	if err := newExecutor(root).CheckSlotIgnore(root, isolation); err != nil {
-		return "", checkoutFailure("panel isolation root is not ignored or cannot be checked", "mindspec init")
+		return "", checkoutFailure("panel isolation root is not ignored or cannot be checked", isolationIgnoreRecovery(root, isolation))
 	}
 	return isolation, nil
 }
@@ -214,8 +227,16 @@ func checkoutDispatchResolution(root string, reg panel.Registration, slot panel.
 	return runner, model, cfg.RunnerSource(family), nil
 }
 
-func dispatchSlot(root string, reg panel.Registration, layout panel.SlotLayout, slot panel.RosterSlot, replace bool) error {
+func dispatchSlot(root string, reg panel.Registration, layout panel.SlotLayout, slot panel.RosterSlot, replace bool, output ...func(string)) error {
 	runner, model, source, err := checkoutDispatchResolution(root, reg, slot, replace)
+	if err != nil {
+		return err
+	}
+	step, generation, locked, err := slotDispatchLease(root, reg, slot.Slot)
+	if err != nil {
+		return err
+	}
+	token, hash, err := panel.MintToken()
 	if err != nil {
 		return err
 	}
@@ -252,33 +273,39 @@ func dispatchSlot(root string, reg panel.Registration, layout panel.SlotLayout, 
 		}
 		records = append(records, raw)
 	}
-	event := panel.LaunchRecord{Record: panel.RecordLaunch, Spec: panelRecordSpec(reg.Panel), Panel: reg.Slug(), Slot: slot.Slot, Round: reg.Panel.Round, Attempt: k, Family: runner.Family, Model: model, Status: "dispatched", RunnerKind: runner.Kind, RunnerSource: source, CreatedAt: time.Now().UTC().Format(time.RFC3339Nano)}
+	event := panel.LaunchRecord{Step: step, Generation: generation, TokenSHA256: hash, Record: panel.RecordLaunch, Spec: panelRecordSpec(reg.Panel), Panel: reg.Slug(), Slot: slot.Slot, Round: reg.Panel.Round, Attempt: k, Family: runner.Family, Model: model, Status: "dispatched", RunnerKind: runner.Kind, RunnerSource: source, CreatedAt: time.Now().UTC().Format(time.RFC3339Nano)}
 	raw, err := json.Marshal(event)
 	if err != nil {
 		return err
 	}
 	records = append(records, raw)
-	return panel.AppendRecordsWithCheck(reg.Dir, func() error {
-		current, err := checkoutRegistration(reg.Dir)
-		if err != nil {
-			return err
-		}
-		if current.Panel.Round != reg.Panel.Round {
-			return checkoutFailure("panel round changed during checkout", "repeat panel checkout for the current round")
-		}
-		if _, _, _, err := checkoutDispatchResolution(root, current, slot, replace); err != nil {
-			return err
-		}
-		after, err := panel.ReadLedger(reg.Dir)
-		if err != nil {
-			return err
-		}
-		if !bytes.Equal(bytes.Join(before, []byte{'\n'}), bytes.Join(after, []byte{'\n'})) {
-			return checkoutFailure("panel changed during dispatch", "repeat panel checkout --dispatch")
-		}
-		// Exclusive mkdir also reserves attempts left by an interrupted dispatch.
-		return os.Mkdir(layout.AttemptDir(k), 0o700)
-	}, records...)
+	returnErr := locked(func() error {
+		return panel.AppendRecordsWithCheck(reg.Dir, func() error {
+			current, err := checkoutRegistration(reg.Dir)
+			if err != nil {
+				return err
+			}
+			if current.Panel.Round != reg.Panel.Round {
+				return checkoutFailure("panel round changed during checkout", "repeat panel checkout for the current round")
+			}
+			if _, _, _, err := checkoutDispatchResolution(root, current, slot, replace); err != nil {
+				return err
+			}
+			after, err := panel.ReadLedger(reg.Dir)
+			if err != nil {
+				return err
+			}
+			if !bytes.Equal(bytes.Join(before, []byte{'\n'}), bytes.Join(after, []byte{'\n'})) {
+				return checkoutFailure("panel changed during dispatch", "repeat panel checkout --dispatch")
+			}
+			// Exclusive mkdir also reserves attempts left by an interrupted dispatch.
+			return os.Mkdir(layout.AttemptDir(k), 0o700)
+		}, records...)
+	})
+	if returnErr == nil && len(output) > 0 {
+		output[0](token)
+	}
+	return returnErr
 }
 
 var panelCheckoutCmd = &cobra.Command{
@@ -326,7 +353,7 @@ var panelCheckoutCmd = &cobra.Command{
 			return err
 		}
 		if prune {
-			release, err := cleanupPanelCheckouts(root, reg, isolation, 0, slotName)
+			release, err := cleanupPanelCheckouts(root, reg, isolation, 0, slotName, newExecutor(root).CheckSlotIgnore(root, isolation) == nil)
 			if release != nil {
 				defer release()
 			}
@@ -361,6 +388,7 @@ var panelCheckoutCmd = &cobra.Command{
 			if err != nil {
 				return err
 			}
+			var dispatchToken string
 			err = func() error {
 				defer lock.Release()
 				current, err := checkoutRegistration(reg.Dir)
@@ -385,7 +413,7 @@ var panelCheckoutCmd = &cobra.Command{
 					return err
 				}
 				if dispatch {
-					return dispatchSlot(root, reg, layout, slot, replace)
+					return dispatchSlot(root, reg, layout, slot, replace, func(token string) { dispatchToken = token })
 				}
 				return nil
 			}()
@@ -393,6 +421,9 @@ var panelCheckoutCmd = &cobra.Command{
 				return err
 			}
 			fmt.Fprintln(cmd.OutOrStdout(), layout.Dir)
+			if dispatchToken != "" {
+				fmt.Fprintln(cmd.OutOrStdout(), dispatchToken)
+			}
 		}
 		return nil
 	},
@@ -401,8 +432,7 @@ var panelCheckoutCmd = &cobra.Command{
 // cleanupPanelCheckouts takes every slot lock before any removal. It retains
 // them until the calling verb completes its ledger and snapshot writes.
 // beforeRound == 0 selects every round. Lock files live outside these trees.
-func cleanupPanelCheckouts(root string, reg panel.Registration, isolation string, beforeRound int, onlySlot string) (func(), error) {
-	ignored := newExecutor(root).CheckSlotIgnore(root, isolation) == nil
+func cleanupPanelCheckouts(root string, reg panel.Registration, isolation string, beforeRound int, onlySlot string, ignored bool) (func(), error) {
 	layout, err := checkoutLayout(root, isolation, reg, checkoutFixerSlot)
 	if err != nil {
 		return nil, err
@@ -529,7 +559,7 @@ func cleanupPanelCheckouts(root string, reg panel.Registration, isolation string
 			release()
 			return nil, err
 		}
-		if err := os.RemoveAll(entry.Dir); err != nil {
+		if err := pruneSlotCheckout(entry); err != nil {
 			release()
 			return nil, err
 		}
@@ -537,7 +567,35 @@ func cleanupPanelCheckouts(root string, reg panel.Registration, isolation string
 	return release, nil
 }
 
-func cleanupPriorRound(root, dir string, round int) (func(), error) {
+// pruneSlotCheckout retains attempt records, verdicts and other slot evidence.
+func pruneSlotCheckout(entry panel.SlotLayout) error {
+	info, err := os.Lstat(entry.Dir)
+	if os.IsNotExist(err) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	if info.Mode()&os.ModeSymlink != 0 {
+		return os.Remove(entry.Dir)
+	}
+	if err := os.RemoveAll(entry.Tree); err != nil {
+		return err
+	}
+	if err := os.Remove(entry.Metadata); err != nil && !os.IsNotExist(err) {
+		return err
+	}
+	files, err := os.ReadDir(entry.Dir)
+	if err != nil {
+		return err
+	}
+	if len(files) == 0 {
+		return os.Remove(entry.Dir)
+	}
+	return nil
+}
+
+func cleanupPriorRound(root, dir string, round int, ignored bool) (func(), error) {
 	data, err := os.ReadFile(filepath.Join(dir, panel.FileName))
 	if os.IsNotExist(err) {
 		return func() {}, nil
@@ -556,7 +614,7 @@ func cleanupPriorRound(root, dir string, round int) (func(), error) {
 	if err != nil {
 		return nil, err
 	}
-	return cleanupPanelCheckouts(root, reg, isolation, round, "")
+	return cleanupPanelCheckouts(root, reg, isolation, round, "", ignored)
 }
 
 func init() {

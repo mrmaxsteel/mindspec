@@ -34,49 +34,66 @@ The binary selects the work, checks each gate and writes each brief.
 1. Inspect with `mindspec next-action <spec> --json`. This command writes nothing.
 2. Run `mindspec next-action --apply <spec> --json` to create authorised steps.
 3. Read `actions`, `run`, `waiting`, `decisions`, `flags` and `status`.
-4. Run each action's `claim` argv. `mindspec lease <step>` prints a token once.
-5. Run each action's `brief` argv. Give its output to a fresh agent as the prompt.
-   Use a new agent for each actor step.
-6. Submit the evidence with the action's `submit` argv and the token.
-7. Run each `run` entry's `argv` in order.
-8. Read the next action again after each submission or command.
+4. Run each action's `claim` argv. For an implement, fix or record step,
+   `mindspec lease <step>` prints the generation, then the lease token, then the
+   submission token (the last line). Keep both tokens. Use the lease token on
+   stdin for `--renew` and `--release`. Give the submission token to the agent.
+5. If the action has a `launch` argv, run it next. A review-slot claim prints
+   the generation, then the lease token. It prints no submission token. A harness slot gets that token from `launch`. A process
+   launch runs its agent and has no `brief` or `submit` argv.
+6. Run the `brief` argv when present. Give its output and the submission token
+   only to that fresh agent in its prompt. The agent submits its own result.
+7. After the agent returns, read `mindspec next-action` again. A closed step needs
+   no loop submission. For an open implement, fix or record step, send the agent
+   back with the same submission token while the lease is current. After the
+   lease ends, run `claim` again for a new token. For an open review slot, run
+   `claim` if the lease ended, then `launch` for a new attempt.
+8. Run each `run` entry's `argv` as printed, then read the next action again.
 
-Renew a long lease with `mindspec lease <step> --renew <token>`. Release a lease
-that you do not use with `mindspec lease <step> --release <token>`.
+A decision has no lease or token. Run its printed `submit --answer` argv.
 
-The brief of an implementation step points to `mindspec next <work-item> --emit-only`.
-That output contains the readiness review. The agent returns `NOT READY: <id>` with
-numbered reasons when the work item is not ready. The brief of a review slot points to
-`mindspec panel prompt`. The brief of a fix step lists the reproduced findings and the
-`mindspec complete <work-item> --check` command.
+Renew a long lease with `mindspec lease <step> --renew --lease -`. Release a lease
+that you do not use with `mindspec lease <step> --release --lease -`.
+Send the lease token on stdin. You can also use `--lease-file <path>`.
 
-For an implementation or fix, submit its commit:
+The implementation and fix briefs name the work, context and verification commands.
+The agent returns `NOT READY: <id>` with numbered reasons when the work item is
+not ready. After the agent submits, the kernel runs the completion check before
+it opens the bead panel. A failed check opens a fix step. The agent runs the
+verification commands before it commits.
+
+For a harness implementation or fix, the agent submits its commit:
 
 ```bash
-mindspec submit <step> --lease <token> --commit <oid>
+mindspec submit <step> --token - --commit <oid>
 ```
 
-For a review slot, submit its committed artifact:
+For a harness review slot, the agent submits its verdict:
 
 ```bash
-mindspec submit <step> --lease <token> --artifact <path>
+mindspec submit <step> --token - --artifact <path>
 ```
 
-For a lens, verify or change-judge step, submit its record:
+For a harness lens, verify or change-judge step, the agent submits its record:
 
 ```bash
-mindspec submit <step> --lease <token> --record <path>
+mindspec submit <step> --token - --record <path>
 ```
+
+The agent sends its submission token on stdin. It can instead call its submit
+tool with token, target and payload. A process agent uses its attached submit
+tool; the server gets the token from its launch environment. Keep token bytes
+out of command arguments and files. A lease token cannot submit an agent result.
 
 The brief names the record path. That path is outside every worktree of the
 repository. Do not commit the record. The binary stores it with the step.
 
-Keep commits and artifacts in git. The receipt binds the artifact path, holding commit and blob.
-A separate evidence worktree can keep review files together. Evidence can also be
-committed on the subject branch. A commit that changes only directories registered
-to the gate does not move its subject. A commit that changes another path does.
-The same receipt can be submitted again after an interruption.
-A different result for an already closed step is refused.
+Keep implementation and fix commits in git. The binary stores review verdicts
+and records with their steps. A harness review-slot verdict comes from the
+file that the agent names with `--artifact` or `panel submit --file <path> --token -`.
+If a write fails, the agent sends the same payload again to complete the missing
+writes. An identical retry returns the first result. A different result for an
+already closed step is refused.
 
 The `run` entries include panel creation, work-item completion and final approval.
 Use those commands as returned. Only `panel create` opens a panel round.
@@ -98,7 +115,7 @@ no resume command. Read commands remain available. Implementation approval
 prints the policy and audit counts before final publication.
 
 For `wait`, report blockers and `retry_at`. Wait for the missing input or lease
-expiry. Renew a live lease with `mindspec lease <step> --renew <token>`.
+expiry. Renew a live lease with `mindspec lease <step> --renew --lease -` and the lease token on stdin.
 For `indeterminate`, surface the diagnostic. Follow each refusal's recovery line.
 Return a failed merge or dependency mismatch to the user before more dispatches.
 A missing artifact, stale subject or invalid token leaves the step open.

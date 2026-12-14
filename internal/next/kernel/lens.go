@@ -34,7 +34,7 @@ func RoundReviewerSlots(cfg *config.Config, gate string, round GateRound) ([]con
 		return roster, pathFailure(err, "cannot resolve round roster: ", "correct the panel reviewer configuration and retry")
 	}
 	if n < 2 || n > len(configured) {
-		return nil, actorFailure("scoped round slot count exceeds its configured roster or is less than two")
+		return nil, actorFailure("scoped round slot count exceeds its configured roster or is less than two", "set slot_count from 2 through the configured roster size, then run the command again")
 	}
 	selected := make([]bool, len(configured))
 	remaining := n
@@ -186,7 +186,7 @@ func lensCreate(s State) (Changes, error) {
 		if scope.Judge != "" {
 			w.Create.Metadata[KeyRePanel] = scope
 		}
-		round.Lens, round.Lenses = id, nil
+		round.Lens = id
 		// Publish the pointer first. A crash before create reconstructs this attempt.
 		c.Writes = append(c.Writes, Write{Kind: "metadata", ID: gate, Metadata: Metadata(KeyRound, round)}, w)
 	}
@@ -228,7 +228,7 @@ func lensRetryBasis(s State, r Record) Record {
 }
 
 func lensCloseWrites(s State, r Record, _ Receipt) ([]Write, error) {
-	round, err := activeActorRound(s, r)
+	_, err := activeActorRound(s, r)
 	if err != nil {
 		return nil, err
 	}
@@ -236,13 +236,32 @@ func lensCloseWrites(s State, r Record, _ Receipt) ([]Write, error) {
 	if err != nil {
 		return nil, err
 	}
-	lens, err := strictRecord[LensRecord](data)
+	_, err = strictRecord[LensRecord](data)
 	if err != nil {
 		return nil, err
 	}
-	t, _, _ := r.Tuple()
-	round.Lenses = lens.Lenses
-	return []Write{{Kind: "metadata", ID: activeGate(s, t.Gate), Metadata: Metadata(KeyRound, round)}}, nil
+	return nil, nil
+}
+
+// RoundLenses reads the single lens record named by round. It never selects
+// another attempt or substitutes lens text from the round metadata.
+func RoundLenses(s State, round GateRound) ([]SlotLens, error) {
+	r, exists := s.Records[round.Lens]
+	if round.Lens == "" || !exists {
+		return nil, actorFailure("the round's lens record is missing", "restore the lens step and the round lens link from a valid backup, then run mindspec next-action")
+	}
+	data, err := recordBytes(r)
+	if err != nil {
+		return nil, err
+	}
+	record, err := strictRecord[LensRecord](data)
+	if err != nil {
+		return nil, err
+	}
+	if record.Step != round.Lens || record.Lenses == nil {
+		return nil, actorFailure("lens record does not match the round's lens step", "restore the lens record from a valid backup, then run mindspec next-action")
+	}
+	return record.Lenses, nil
 }
 
 // CheckRoundLens checks only the lens attempt explicitly named by the round.
@@ -254,7 +273,7 @@ func CheckRoundLens(s State, round GateRound) error {
 	r := s.Records[round.Lens]
 	t, has, err := r.Tuple()
 	if round.Lens == "" || !owned(s, round.Lens) || err != nil || !has || t.Kind != "lens" || t.Round != round.Round || !passed(s, r) {
-		return termsafe.NewFailure("lens step "+id+" must be closed passed before panel create", "mindspec next-action")
+		return termsafe.NewFailure("lens step "+id+" must be closed passed before panel create", "mindspec next-action --apply; complete the current lens step, then run panel create again")
 	}
 	subject, _, err := Decode[Subject](r.Metadata, KeySubject)
 	if err != nil {
@@ -265,10 +284,10 @@ func CheckRoundLens(s State, round GateRound) error {
 		return pathFailure(err, "cannot read authorized subject: ", "mindspec next-action")
 	}
 	if subject.Commit != round.Subject || newest != round.Subject {
-		return termsafe.NewFailure("lens step "+id+" is closed passed, but the authorized subject moved after it", "mindspec next-action")
+		return termsafe.NewFailure("lens step "+id+" is closed passed, but the authorized subject moved after it", "mindspec next-action --apply; complete the current lens step, then run panel create again")
 	}
 	if openGateJudge(s, t.Gate) {
-		return termsafe.NewFailure("lens step "+id+" is closed passed, but a change judge of its gate is open", "mindspec next-action")
+		return termsafe.NewFailure("lens step "+id+" is closed passed, but a change judge of its gate is open", "mindspec next-action --apply; complete any open change judge, then run panel create again")
 	}
 	return nil
 }

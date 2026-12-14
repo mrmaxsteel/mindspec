@@ -7,7 +7,7 @@ package complete
 //
 // Each test here wraps a REAL executor.MindspecExecutor over a real temp
 // git repo with a decorator that lets the REAL git mutation land (a real
-// `git commit`, or the REAL merge+cleanup inside CompleteBead) and THEN
+// `git commit`, or the REAL cleanup after merge and close) and THEN
 // forces a terminal error — never a mock that only pretends to mutate.
 // This is the spec's own "minimum three" (after tracker auto-commit /
 // after `bd close` / after the merge) for c2/c3 and c5 respectively.
@@ -61,12 +61,13 @@ type killAfterExecutor struct {
 	executor.Executor
 	t *testing.T
 
-	killCompleteBead bool
+	killCleanup bool
 
 	killAdvanceAfterCall int
 	advanceCalls         int
 
-	completeBeadCalls int
+	cleanupCalls int
+	mergeCalls   int
 }
 
 func (e *killAfterExecutor) AdvanceBranchExpectedOld(branch, newSHA, expectedOld string) error {
@@ -80,13 +81,18 @@ func (e *killAfterExecutor) AdvanceBranchExpectedOld(branch, newSHA, expectedOld
 	return nil
 }
 
-func (e *killAfterExecutor) CompleteBead(beadID, specBranch, msg, overrideReason string, resolveMerge bool) error {
-	e.completeBeadCalls++
-	if err := e.Executor.CompleteBead(beadID, specBranch, msg, overrideReason, resolveMerge); err != nil {
+func (e *killAfterExecutor) MergeBead(beadID, specBranch, overrideReason string, resolveMerge bool, opts executor.MergeBeadOptions) error {
+	e.mergeCalls++
+	return e.Executor.MergeBead(beadID, specBranch, overrideReason, resolveMerge, opts)
+}
+
+func (e *killAfterExecutor) CleanupBead(beadID, specBranch string) error {
+	e.cleanupCalls++
+	if err := e.Executor.CleanupBead(beadID, specBranch); err != nil {
 		return err
 	}
-	if e.killCompleteBead {
-		return fakeErr("fault-injection: kill after CompleteBead's real merge+cleanup landed")
+	if e.killCleanup {
+		return fakeErr("fault-injection: kill after the real cleanup landed")
 	}
 	return nil
 }
@@ -293,8 +299,8 @@ func TestFaultInjection_Complete_C2_MStageAdvance_KillThenConverge(t *testing.T)
 	if !strings.Contains(err.Error(), "materialization") {
 		t.Errorf("expected a materialization-race error, got: %v", err)
 	}
-	if ex.completeBeadCalls != 0 {
-		t.Errorf("expected ZERO CompleteBead calls before the c2 kill, got %d", ex.completeBeadCalls)
+	if ex.mergeCalls != 0 {
+		t.Errorf("expected ZERO MergeBead calls before the c2 kill, got %d", ex.mergeCalls)
 	}
 	// The real ref move landed for real: the branch tip advanced past
 	// its pre-kill value, and the new tip's tree carries the work.
@@ -317,8 +323,8 @@ func TestFaultInjection_Complete_C2_MStageAdvance_KillThenConverge(t *testing.T)
 	if res == nil || !res.BeadClosed {
 		t.Fatalf("expected BeadClosed after convergence, got %+v", res)
 	}
-	if ex.completeBeadCalls != 1 {
-		t.Errorf("expected exactly 1 CompleteBead call on convergence, got %d", ex.completeBeadCalls)
+	if ex.mergeCalls != 1 {
+		t.Errorf("expected exactly 1 MergeBead call on convergence, got %d", ex.mergeCalls)
 	}
 
 	// The real merge landed on the spec branch (via the real CompleteBead).
@@ -375,8 +381,8 @@ func TestFaultInjection_Complete_C3_SStageAdvance_KillThenConverge(t *testing.T)
 	if !strings.Contains(err.Error(), "materialization") {
 		t.Errorf("expected a materialization-race error, got: %v", err)
 	}
-	if ex.completeBeadCalls != 0 {
-		t.Errorf("expected ZERO CompleteBead calls before the c3 kill, got %d", ex.completeBeadCalls)
+	if ex.mergeCalls != 0 {
+		t.Errorf("expected ZERO MergeBead calls before the c3 kill, got %d", ex.mergeCalls)
 	}
 	postKillTip := gateRevParse(t, root, beadBranch)
 	if postKillTip == preKillTip {
@@ -400,8 +406,8 @@ func TestFaultInjection_Complete_C3_SStageAdvance_KillThenConverge(t *testing.T)
 	if res == nil || !res.BeadClosed {
 		t.Fatalf("expected BeadClosed after convergence, got %+v", res)
 	}
-	if ex.completeBeadCalls != 1 {
-		t.Errorf("expected exactly 1 CompleteBead call on convergence, got %d", ex.completeBeadCalls)
+	if ex.mergeCalls != 1 {
+		t.Errorf("expected exactly 1 MergeBead call on convergence, got %d", ex.mergeCalls)
 	}
 	if !isAncestorIn(t, root, beadBranch, specBranch) {
 		t.Error("expected the bead branch to be a real ancestor of the spec branch after convergence")
@@ -410,14 +416,9 @@ func TestFaultInjection_Complete_C3_SStageAdvance_KillThenConverge(t *testing.T)
 
 // --- c5: bead→spec merge ---------------------------------------------------
 //
-// exec.CompleteBead (complete.go step 5, the terminal bead→spec merge) is a
-// hard failure per spec 092 — its error propagates as the "CLOSED in Dolt
-// but completion did NOT finish" recoverable refusal. Mechanism A: the
-// decorator lets the REAL embedded CompleteBead run to completion (the
-// real --no-ff merge, the real branch deletion) and then overrides its nil
-// return with a terminal error, faithfully modeling "the process died right
-// after the merge+cleanup landed". Re-invocation converges through Bead 1's
-// merged-unclosed reconcile — this is also AC-5's end-to-end kill proof.
+// The decorator lets CleanupBead remove the real branch after merge and
+// close, then returns an error. A retry must find the landed merge and
+// converge without a second merge.
 //
 // Spec 121 R5(a)/(b): this fixture's real merge-time landed-binding write
 // never actually fires (gitutil.BranchExists — the safety check gating it
@@ -450,23 +451,24 @@ func TestFaultInjection_Complete_C5_BeadToSpecMerge_KillThenConverge(t *testing.
 	worktreeListFn = func() ([]bead.WorktreeListEntry, error) { return nil, nil }
 
 	base := &executor.MindspecExecutor{Root: root, WorktreeOps: noopWorktreeOps{}}
-	ex := &killAfterExecutor{Executor: base, t: t, killCompleteBead: true}
+	ex := &killAfterExecutor{Executor: base, t: t, killCleanup: true}
 
-	// KILL: the real --no-ff merge + branch/worktree cleanup lands inside
-	// the embedded CompleteBead, then the decorator overrides its nil
-	// return with a terminal error.
+	// Fail after real cleanup, after the merge and close have landed.
 	_, err := Run(root, beadID, specID, "", ex, CompleteOpts{})
 	if err == nil {
 		t.Fatal("expected c5 kill: the post-merge failure must fail Run")
 	}
-	if !strings.Contains(err.Error(), "CLOSED in Dolt") {
-		t.Errorf("expected the closed-but-unmerged recoverable message, got: %v", err)
+	if !strings.Contains(err.Error(), "closing step 6 failed") {
+		t.Errorf("expected the post-cleanup recovery message, got: %v", err)
 	}
 	if !guard.HasFinalRecoveryLine(err.Error()) {
 		t.Errorf("expected a final recovery line, got: %v", err)
 	}
-	if ex.completeBeadCalls != 1 {
-		t.Fatalf("expected exactly 1 CompleteBead call, got %d", ex.completeBeadCalls)
+	if ex.cleanupCalls != 1 {
+		t.Fatalf("expected exactly 1 CleanupBead call, got %d", ex.cleanupCalls)
+	}
+	if ex.mergeCalls != 1 {
+		t.Fatalf("expected exactly 1 MergeBead call, got %d", ex.mergeCalls)
 	}
 	// The real merge landed for real: the spec branch now contains the
 	// bead's file, and the bead branch is genuinely gone.
@@ -496,8 +498,11 @@ func TestFaultInjection_Complete_C5_BeadToSpecMerge_KillThenConverge(t *testing.
 	if res == nil || !res.BeadClosed {
 		t.Fatalf("expected BeadClosed after convergence, got %+v", res)
 	}
-	if ex.completeBeadCalls != 1 {
-		t.Errorf("expected NO additional CompleteBead call on the reconcile path, got %d total", ex.completeBeadCalls)
+	if ex.cleanupCalls != 1 {
+		t.Errorf("expected NO additional CleanupBead call on the reconcile path, got %d total", ex.cleanupCalls)
+	}
+	if ex.mergeCalls != 1 {
+		t.Errorf("expected no further merge on retry, got %d calls", ex.mergeCalls)
 	}
 	if reconcileSHA == "" {
 		t.Error("expected the reconcile evidence to name the landed merge commit SHA")

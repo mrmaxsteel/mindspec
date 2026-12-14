@@ -185,6 +185,11 @@ func BuildBead(beadID string, maxTokens int, tok tokenize.Tokenizer) ([]byte, er
 		return nil, fmt.Errorf("bead %s carries an invalid spec_id %s: %w", beadID, idrender.Spec(specID), err)
 	}
 
+	e.Design, err = ResolveRequirements(".", specID, e.Design)
+	if err != nil {
+		return nil, err
+	}
+
 	// 3. Resolve spec dir + read spec.md, plan.md. The spec dir is resolved
 	// tier-aware (spec 106 Req 3) via the Bead-1 specs enumeration-root
 	// accessor (flat .mindspec/specs → canonical .mindspec/docs/specs → legacy

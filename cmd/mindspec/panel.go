@@ -36,6 +36,13 @@ import (
 var panelCmd = &cobra.Command{
 	Use:   "panel",
 	Short: "Manage review panels (create, verify, tally, refute, defer, rebind, abandon)",
+	Args:  cobra.ArbitraryArgs,
+	RunE: func(cmd *cobra.Command, args []string) error {
+		if len(args) == 0 {
+			return cmd.Help()
+		}
+		return termsafe.NewFailure(fmt.Sprintf("unknown command %q for panel", args[0]), "run mindspec panel --help")
+	},
 }
 
 // revParseForPanelFn resolves ref's commit SHA in root — the seam `panel
@@ -176,6 +183,9 @@ Ad-hoc panels are never scanned by mindspec complete.`,
 		if handled, err := tryKernelPanelCreate(cmd, slug, specID, gate); handled || err != nil {
 			return err
 		}
+		if reuse, _ := cmd.Flags().GetBool("reuse-orphan-slots"); reuse {
+			return panelVerbFailure(fmt.Errorf("--reuse-orphan-slots requires an authorized kernel round"))
+		}
 		if gate != "adhoc" && strings.TrimSpace(specID) == "" {
 			return fmt.Errorf("--spec is required")
 		}
@@ -284,7 +294,15 @@ Ad-hoc panels are never scanned by mindspec complete.`,
 		if err := panel.CheckCreate(dir, in); err != nil {
 			return panelCreateFailure(err, slug, in)
 		}
-		releaseCheckouts, err := cleanupPriorRound(root, dir, round)
+		isolation, err := config.IsolationRootFor(root)
+		if err != nil {
+			return err
+		}
+		if err := createIsolationRoot(root, isolation); err != nil {
+			return err
+		}
+		ignored := newExecutor(root).CheckSlotIgnore(root, isolation) == nil
+		releaseCheckouts, err := cleanupPriorRound(root, dir, round, ignored)
 		if err != nil {
 			return checkoutError(err, "check the panel scratch paths, then repeat panel create")
 		}
@@ -496,6 +514,7 @@ func init() {
 	panelVerifyCmd.Flags().Bool("json", false, "Print the slot roster and statuses as JSON")
 	panelVerifyCmd.Flags().String("spec", "", "Select the owning spec when the slug is ambiguous")
 	panelTallyCmd.Flags().String("spec", "", "Select the owning spec when the slug is ambiguous")
+	panelCreateCmd.Flags().Bool("reuse-orphan-slots", false, "Reuse unpublished slots of the authorized kernel round")
 	panelCreateCmd.Flags().String("brief-file", "", "Absolute path to a filled authored body; preserves the managed header on every round")
 	panelCreateCmd.Flags().String("spec", "", "Owning spec ID")
 	panelCreateCmd.Flags().String("target", "", "Reviewed ref (e.g. bead/<id>)")
@@ -1054,7 +1073,7 @@ func collectSlotChanges(reg panel.Registration, res *panel.Result, records map[s
 		}
 		var items []string
 		if res.VerdictSchema == 2 {
-			v2, err := panel.ParseVerdictV2(data)
+			v2, err := panel.ParseStoredVerdictV2(data)
 			if err != nil {
 				sc.DecodeErr = err.Error()
 			} else {

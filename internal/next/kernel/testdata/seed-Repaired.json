@@ -5,9 +5,12 @@
   "issue_type": "step",
   "status": "open",
   "labels": [
-    "mindspec"
+    "mindspec",
+    "spec:001-x",
+    "mindspec-key:test-1.1.impl.a1"
   ],
   "metadata": {
+    "mindspec_pending_submit": null,
     "mindspec_key": "test-1.1.impl.a1",
     "mindspec_tuple": {
       "epic": "test-1",

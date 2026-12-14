@@ -282,12 +282,12 @@ func receiptedSlots(s State, round GateRound) bool {
 func SlotLineageRoot(s State, id string) (string, error) {
 	for {
 		if !owned(s, id) {
-			return "", actorFailure("slot lineage contains a foreign step")
+			return "", actorFailure("slot lineage contains a foreign step", "mindspec next-action; select a registered review slot and rerun the command")
 		}
 		r := s.Records[id]
 		tuple, _, _ := r.Tuple()
 		if tuple.Kind != "review-slot" {
-			return "", actorFailure("slot lineage contains a different kind")
+			return "", actorFailure("slot lineage contains a different kind", "mindspec next-action; select a registered review slot and rerun the command")
 		}
 		from, has, err := Decode[From](r.Metadata, KeyFrom)
 		if err != nil {
@@ -295,19 +295,19 @@ func SlotLineageRoot(s State, id string) (string, error) {
 		}
 		if tuple.Attempt == 1 {
 			if has {
-				return "", actorFailure("root slot has a retry predecessor")
+				return "", actorFailure("root slot has a retry predecessor", "restore the slot lineage from a valid backup, then run mindspec next-action")
 			}
 			return id, nil
 		}
 		predecessor := string(from)
 		next, err := nextAttempt(predecessor)
 		if !has || err != nil || next != id || !owned(s, predecessor) {
-			return "", actorFailure("slot retry has no valid predecessor")
+			return "", actorFailure("slot retry has no valid predecessor", "restore the slot lineage from a valid backup, then run mindspec next-action")
 		}
 		prior := s.Records[predecessor]
 		uncounted, _, _ := Decode[bool](r.Metadata, KeyUncounted)
 		if prior.Status != "closed" || (validClose(s, prior) && !(uncounted && passed(s, prior))) {
-			return "", actorFailure("slot retry would duplicate a valid vote")
+			return "", actorFailure("slot retry would duplicate a valid vote", "mindspec next-action")
 		}
 		id = predecessor
 	}
@@ -317,7 +317,7 @@ func SlotLineageRoot(s State, id string) (string, error) {
 func SlotLineageHead(s State, root string) (Record, error) {
 	r, exists := s.Records[root]
 	if !exists {
-		return Record{}, actorFailure("registered slot is absent")
+		return Record{}, actorFailure("registered slot is absent", "mindspec next-action; select a registered review slot and rerun the command")
 	}
 	var current Record
 	for {
@@ -335,13 +335,13 @@ func SlotLineageHead(s State, root string) (Record, error) {
 		candidate, exists := s.Records[next]
 		if !exists {
 			if current.Key() == "" {
-				return Record{}, actorFailure("slot has no current attempt")
+				return Record{}, actorFailure("slot has no current attempt", "restore the missing slot attempt from a valid backup, then run mindspec next-action")
 			}
 			return current, nil
 		}
 		verified, err := SlotLineageRoot(s, next)
 		if err != nil || verified != root {
-			return Record{}, actorFailure("slot retry lineage is invalid")
+			return Record{}, actorFailure("slot retry lineage is invalid", "restore the slot lineage from a valid backup, then run mindspec next-action")
 		}
 		r = candidate
 	}

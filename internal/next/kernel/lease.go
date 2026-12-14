@@ -9,8 +9,10 @@ import (
 	"strings"
 	"time"
 
+	"github.com/mrmaxsteel/mindspec/internal/config"
 	"github.com/mrmaxsteel/mindspec/internal/idvalidate/idrender"
 	"github.com/mrmaxsteel/mindspec/internal/next/kernel/kernelid"
+	"github.com/mrmaxsteel/mindspec/internal/panel"
 	"github.com/mrmaxsteel/mindspec/internal/phase"
 	"github.com/mrmaxsteel/mindspec/internal/termsafe"
 	"github.com/mrmaxsteel/mindspec/internal/workspace"
@@ -21,17 +23,19 @@ type LeaseDeps struct {
 	EnsureWorktree func(root, workItem, specID string) (string, error)
 }
 type LeaseOptions struct {
-	Step    string
-	Renew   string
-	Release string
-	Take    bool
-	Reason  string
+	ToolBinding string
+	Step        string
+	Renew       string
+	Release     string
+	Take        bool
+	Reason      string
 }
 type LeaseResult struct {
-	Token    string
-	Lease    LeaseRecord
-	Worktree string
-	Warnings []string
+	SubmissionToken string
+	Token           string
+	Lease           LeaseRecord
+	Worktree        string
+	Warnings        []string
 }
 
 func Lease(state State, options LeaseOptions, deps LeaseDeps) (LeaseResult, error) {
@@ -43,28 +47,51 @@ func Lease(state State, options LeaseOptions, deps LeaseDeps) (LeaseResult, erro
 		return result, actorFailure("operation needs a store")
 	}
 	advancePhase := false
-	err := phase.WithPhaseWriteLock(state.Root, state.Epic, func(epic string, updates map[string]any) error {
-		// The actor claim is durable. A cache failure must not discard its token.
-		if err := state.Store.WriteMetadata(epic, updates); err != nil {
-			result.Warnings = append(result.Warnings, fmt.Sprintf("warning: could not update phase: %s\nrecovery: mindspec repair phase %s", termsafe.Escape(err.Error()), idrender.Spec(state.SpecID)))
+	cachePhase := false
+	staged, err := state.Store.Stage()
+	if err != nil {
+		return result, err
+	}
+	state.Store = staged
+	err = func() error {
+		epic, err := staged.Lookup(state.Epic)
+		if err != nil {
+			return err
 		}
-		return nil
-	}, func(stored string, present bool) (map[string]any, error) {
+		if epic == nil {
+			return actorFailure("epic is missing")
+		}
 		s := state
-		err := WithCASRetry(func() error {
+		err = WithCASRetry(func() error {
 			s, err := refreshActorState(s)
 			if err != nil {
+				return err
+			}
+			if err = syncLeaseClock(&s); err != nil {
 				return err
 			}
 			r, t, err := actorRecord(s, options.Step, false)
 			if err != nil {
 				return err
 			}
+			if options.ToolBinding != "" {
+				if t.Kind == "review-slot" || options.Renew != "" || options.Release != "" {
+					return actorFailure("tool binding requires a new lease of an agent step other than a review slot", "mindspec lease "+briefQuote(r.Key()))
+				}
+				cfg, err := config.Load(s.configRoot())
+				if err != nil {
+					return err
+				}
+				runner, ok := cfg.RunnerFor(options.ToolBinding)
+				if !ok || runner.ToolAttach == "" {
+					return termsafe.NewFailure("runner has no tool attachment", "add tool_attach: codex to the runner, or run mindspec lease "+briefQuote(r.Key())+" without --tool-binding")
+				}
+			}
 			if err = refuseHalt(s); err != nil {
 				return err
 			}
 			if r.Status == "closed" {
-				return actorFailure("step is closed: " + r.Key())
+				return actorFailure("step is closed: "+r.Key(), actorSelectionRecovery)
 			}
 			if err = actorBlockers(s, r); err != nil {
 				return err
@@ -76,13 +103,13 @@ func Lease(state State, options LeaseOptions, deps LeaseDeps) (LeaseResult, erro
 				}
 			}
 			if modes > 1 || (options.Take && strings.TrimSpace(options.Reason) == "") || (!options.Take && options.Reason != "") {
-				return actorFailure("use one lease operation; lease --take requires --reason")
+				return actorFailure("use one lease operation; lease --take requires --reason", "mindspec lease "+briefQuote(r.Key())+" --take --reason <text>")
 			}
 			ttl, err := time.ParseDuration(s.Policy.LeaseTTL)
 			if err != nil || ttl <= 0 {
-				return actorFailure("pinned lease duration is invalid")
+				return actorFailure("pinned lease duration is invalid", "restore the pinned lease duration from a valid backup, then run mindspec lease "+briefQuote(r.Key()))
 			}
-			lease, _, err := Decode[LeaseRecord](r.Metadata, KeyLease)
+			lease, _, err := CurrentLease(s, r)
 			if err != nil {
 				return err
 			}
@@ -94,10 +121,12 @@ func Lease(state State, options LeaseOptions, deps LeaseDeps) (LeaseResult, erro
 					token = options.Release
 				}
 				if !matchesToken(lease, token) {
-					return actorFailure("lease token is not current")
+					return actorFailure("lease token is not current", "mindspec lease "+briefQuote(r.Key())+" --take --reason <text>")
 				}
 				if options.Release != "" {
 					lease.TokenHash = ""
+					lease.SubmissionSHA256 = ""
+					lease.ToolBinding = ""
 					lease.Expires = s.At
 					status = "open"
 				} else {
@@ -124,11 +153,19 @@ func Lease(state State, options LeaseOptions, deps LeaseDeps) (LeaseResult, erro
 				result.Token = fmt.Sprintf("%d.%s", lease.Generation+1, hex.EncodeToString(secret[:]))
 				lease.Generation++
 				lease.Ended = ""
+				lease.SubmissionSHA256, lease.ToolBinding = "", ""
+				if t.Kind != "review-slot" {
+					result.SubmissionToken, lease.SubmissionSHA256, err = panel.MintToken()
+					if err != nil {
+						return err
+					}
+					lease.ToolBinding = options.ToolBinding
+				}
 				lease.TokenHash = tokenHash(result.Token)
 				lease.Expires = s.At.Add(ttl)
 				if t.Kind == "implement" {
 					if deps.EnsureWorktree == nil {
-						return actorFailure("implementation lease needs a worktree adapter")
+						return actorFailure("implementation lease needs a worktree adapter", "mindspec lease "+briefQuote(r.Key()))
 					}
 					result.Worktree, err = deps.EnsureWorktree(s.Root, t.WorkItem, s.SpecID)
 					if err != nil {
@@ -176,26 +213,40 @@ func Lease(state State, options LeaseOptions, deps LeaseDeps) (LeaseResult, erro
 			return nil
 		})
 		if err != nil {
-			return nil, err
+			return err
 		}
-		if advancePhase && (stored == "plan" || (stored == "" && !present)) {
-			return map[string]any{"mindspec_phase": "implement", phase.PhaseSemanticsV2MarkerKey: phase.PhaseSemanticsV2Value}, nil
-		}
-		return nil, nil
-	}, func() (string, bool, error) {
-		epic, err := state.Store.Lookup(state.Epic)
-		if err != nil {
-			return "", false, err
-		}
-		if epic == nil {
-			return "", false, actorFailure("epic is missing")
-		}
-		raw, present := epic.Metadata["mindspec_phase"]
-		stored, _ := raw.(string)
-		return stored, present, nil
-	})
+		cachePhase = advancePhase
+		return nil
+	}()
+	if err == nil {
+		err = staged.Commit()
+	}
 	if err != nil {
 		return LeaseResult{}, err
+	}
+	if cachePhase {
+		// The claim is durable. A cache failure must preserve its token.
+		source := staged.stage.source
+		cacheErr := phase.WithPhaseWriteLock(state.Root, state.Epic, source.WriteMetadata, func(stored string, present bool) (map[string]any, error) {
+			if stored == "plan" || (stored == "" && !present) {
+				return map[string]any{"mindspec_phase": "implement", "mindspec_phase_semantics": "v2"}, nil
+			}
+			return nil, nil
+		}, func() (string, bool, error) {
+			if err := source.CheckUnchanged(state.Epic); err != nil {
+				return "", false, err
+			}
+			epic, err := source.Lookup(state.Epic)
+			if err != nil || epic == nil {
+				return "", false, actorFailure("epic is missing")
+			}
+			raw, present := epic.Metadata["mindspec_phase"]
+			stored, _ := raw.(string)
+			return stored, present, nil
+		})
+		if cacheErr != nil {
+			result.Warnings = append(result.Warnings, fmt.Sprintf("phase cache update failed: %s\nrecovery: mindspec repair phase %s", termsafe.Escape(cacheErr.Error()), idrender.Spec(state.SpecID)))
+		}
 	}
 	return result, nil
 }
@@ -205,10 +256,17 @@ func tokenHash(token string) string {
 	return "sha256:" + hex.EncodeToString(sum[:])
 }
 func matchesToken(lease LeaseRecord, token string) bool {
-	return token != "" && lease.Generation > 0 && lease.TokenHash != "" && tokenHash(token) == lease.TokenHash
+	return token != "" && lease.Generation > 0 && lease.TokenHash != "" && panel.TokenMatches(token, strings.TrimPrefix(lease.TokenHash, "sha256:"))
 }
-func actorFailure(message string) error {
-	return termsafe.NewFailure(message, "mindspec next-action")
+
+const actorSelectionRecovery = "mindspec next-action --apply; select an open actor step from the actions and rerun the command"
+
+func actorFailure(message string, recovery ...string) error {
+	command := "mindspec next-action"
+	if len(recovery) != 0 {
+		command = recovery[0]
+	}
+	return termsafe.NewFailure(message, command)
 }
 func refuseHalt(s State) error {
 	ids := []string{}
@@ -227,15 +285,27 @@ func withActorLock(s State, fn func(State) error) error {
 	if s.Store == nil {
 		return actorFailure("operation needs a store")
 	}
-	return phase.WithPhaseLock(s.Root, func() error {
-		fresh, err := refreshActorState(s)
-		if err != nil {
-			return err
-		}
-		return fn(fresh)
-	})
+	staged, err := s.Store.Stage()
+	if err != nil {
+		return err
+	}
+	s.Store = staged
+	fresh, err := refreshActorState(s)
+	if err != nil {
+		return err
+	}
+	if err = syncLeaseClock(&fresh); err != nil {
+		return err
+	}
+	if err = fn(fresh); err != nil {
+		return err
+	}
+	return staged.Commit()
 }
-func refreshActorState(s State) (State, error) { return ReadState(s.Store, s.SpecID, s.SpecDir) }
+
+// WithWritePlan validates work before a short, keyed compare-and-write lock.
+func WithWritePlan(s State, fn func(State) error) error { return withActorLock(s, fn) }
+func refreshActorState(s State) (State, error)          { return ReadState(s.Store, s.SpecID, s.SpecDir) }
 func actorRecord(s State, id string, decision bool) (Record, Tuple, error) {
 	r, ok := s.Records[id]
 	if !ok {
@@ -249,7 +319,7 @@ func actorRecord(s State, id string, decision bool) (Record, Tuple, error) {
 	t, err := kernelid.Parse(r.Key())
 	have, present, e := r.Tuple()
 	if !ok || err != nil || e != nil || !present || t != have || t.Epic != s.Epic {
-		return Record{}, Tuple{}, actorFailure("foreign step: " + id)
+		return Record{}, Tuple{}, actorFailure("foreign step: "+id, actorSelectionRecovery)
 	}
 	if t.WorkItem != "" {
 		recorded := false
@@ -257,7 +327,7 @@ func actorRecord(s State, id string, decision bool) (Record, Tuple, error) {
 			recorded = recorded || item == t.WorkItem
 		}
 		if !recorded {
-			return Record{}, Tuple{}, actorFailure("work item is not in the approved plan: " + t.WorkItem)
+			return Record{}, Tuple{}, actorFailure("work item is not in the approved plan: "+t.WorkItem, actorSelectionRecovery)
 		}
 	}
 	valid := t.Kind == "implement" || t.Kind == "review-slot" || t.Kind == "fix" || recordKind(t.Kind)
@@ -265,7 +335,7 @@ func actorRecord(s State, id string, decision bool) (Record, Tuple, error) {
 		valid = t.Kind == "decision"
 	}
 	if !valid {
-		return Record{}, Tuple{}, actorFailure("identity is not an actor step: " + id)
+		return Record{}, Tuple{}, actorFailure("identity is not an actor step: "+id, actorSelectionRecovery)
 	}
 	return r, t, nil
 }
@@ -285,7 +355,7 @@ func actorBlockers(s State, target Record) error {
 	var visit func(Record, bool) error
 	visit = func(r Record, upstream bool) error {
 		held := r.Status == "blocked" || r.Status == "deferred" || r.Status == "on_hold"
-		lease, _, e := Decode[LeaseRecord](r.Metadata, KeyLease)
+		lease, _, e := CurrentLease(s, r)
 		if e != nil {
 			return e
 		}
@@ -293,7 +363,7 @@ func actorBlockers(s State, target Record) error {
 			held = true
 		}
 		if held || (upstream && r.Status != "closed") {
-			return actorFailure("step is held or blocked by " + r.Key())
+			return actorFailure("step is held or blocked by "+r.Key(), "clear the hold or finish the named blocker, then run mindspec next-action")
 		}
 		if seen[r.ID] {
 			return nil
@@ -311,7 +381,12 @@ func actorBlockers(s State, target Record) error {
 			if d.Type == "blocks" {
 				up, ok := records[id]
 				if !ok {
-					return actorFailure("cannot read blocker " + id)
+					found, err := s.Store.ReadKey(id)
+					if err != nil || found == nil {
+						return actorFailure("cannot read blocker "+id, "correct the missing blocker link or restore the blocker from a valid backup, then run mindspec next-action")
+					}
+					up = *found
+					records[id] = up
 				}
 				if e = visit(up, true); e != nil {
 					return e
@@ -321,7 +396,12 @@ func actorBlockers(s State, target Record) error {
 		if parent != "" {
 			p, ok := records[parent]
 			if !ok {
-				return actorFailure("cannot read ancestor " + parent)
+				found, err := s.Store.ReadKey(parent)
+				if err != nil || found == nil {
+					return actorFailure("cannot read ancestor "+parent, "correct the missing parent link or restore the parent from a valid backup, then run mindspec next-action")
+				}
+				p = *found
+				records[parent] = p
 			}
 			if e = visit(p, false); e != nil {
 				return e
@@ -336,7 +416,7 @@ func actorBlockers(s State, target Record) error {
 	for _, decision := range s.OpenDecisions() {
 		dt, _, _ := decision.Tuple()
 		if dt.Gate == tuple.Gate && (dt.Cause != "limit" || tuple.Kind == "fix") {
-			return actorFailure("answer the decision first: " + decision.Key())
+			return actorFailure("answer the decision first: "+decision.Key(), "mindspec submit "+briefQuote(decision.Key())+" --answer <option>")
 		}
 	}
 	return nil
@@ -365,7 +445,7 @@ func actorChildren(s State, target Record) error {
 			}
 		}
 		if parent == target.ID || parent == target.Key() {
-			return &openActorChild{termsafe.NewFailure("open child prevents close: "+child.Key(), "mindspec next-action")}
+			return &openActorChild{termsafe.NewFailure("open child prevents close: "+child.Key(), "finish or close the named child, then run mindspec next-action")}
 		}
 	}
 	return nil

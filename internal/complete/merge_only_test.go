@@ -862,8 +862,8 @@ func TestComplete_PlainConflictResolveFinishes(t *testing.T) {
 	f := sourceConflictWindow(t)
 	_, err := f.run(CompleteOpts{})
 	requireWindowRefusal(t, err, "--resolve-merge")
-	if !f.closed || !gitutil.MergeInProgress(f.specWT) {
-		t.Fatal("plain conflict changed close-before-merge semantics")
+	if f.closed || !gitutil.MergeInProgress(f.specWT) {
+		t.Fatal("plain conflict closed the bead or lost merge state")
 	}
 	writeFile(t, f.specWT, "README.md", "resolved\n")
 	gitRun(t, f.specWT, "add", "README.md")

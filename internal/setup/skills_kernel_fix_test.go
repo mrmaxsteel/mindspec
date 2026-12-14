@@ -13,7 +13,7 @@ import (
 
 func s134SkillCopies(t *testing.T, name string) map[string]string {
 	t.Helper()
-	tracked, err := os.ReadFile(filepath.Join(repoRoot(t), ".claude", "skills", name, "SKILL.md"))
+	tracked, err := os.ReadFile(filepath.Join(s135InstalledSkills(t), name, "SKILL.md"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -29,7 +29,7 @@ func s134SkillCopies(t *testing.T, name string) map[string]string {
 // the old skill text held.
 func s134FreshAgentProblems(adapter, instructOut string) []string {
 	var problems []string
-	for _, want := range []string{"Start a fresh agent with that output as its prompt.", "Follow the orchestrator rules that `mindspec instruct` prints."} {
+	for _, want := range []string{"Start a fresh agent with its output and the submission token only in its prompt.", "Follow the orchestrator rules that `mindspec instruct` prints."} {
 		if !strings.Contains(adapter, want) {
 			problems = append(problems, "adapter lacks: "+want)
 		}

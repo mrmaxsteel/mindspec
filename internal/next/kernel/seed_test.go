@@ -12,6 +12,10 @@ import (
 )
 
 func TestS134Seed_Goldens(t *testing.T) {
+	if kernel.SerialKernelTest(t) {
+		return
+	}
+
 	for _, name := range []string{"enrolled", "PassGate", "Authorise", "OpenDecision", "Answer", "Register", "Repaired", "Judge"} {
 		t.Run(name, func(t *testing.T) {
 			kerneltest.SetClock(t, fixedTime)

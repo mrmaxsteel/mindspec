@@ -318,6 +318,12 @@ func ApprovePlan(root, specID, approvedBy string, exec executor.Executor) (*Plan
 		return nil, planValidationFailure(specID, vr)
 	}
 
+	for _, issue := range vr.Issues {
+		if issue.Name == "plan-path-unowned" && issue.Severity == validate.SevWarning {
+			result.Warnings = append(result.Warnings, issue.Message)
+		}
+	}
+
 	content := readFileOrEmpty(filepath.Join(specDir, "plan.md"))
 	sections := validate.ParseBeadSections(content)
 	fm, err := validate.ParsePlanFrontmatter(content)
@@ -328,7 +334,8 @@ func ApprovePlan(root, specID, approvedBy string, exec executor.Executor) (*Plan
 		return nil, fmt.Errorf("misaligned plan: %w", err)
 	}
 	var metadata map[string]interface{}
-	if _, err := resolveTargetEpic(specID, &metadata); err != nil {
+	_, err = resolveTargetEpic(specID, &metadata)
+	if err != nil {
 		return nil, err
 	}
 	if err := checkPlanResolutions(worktree, specID, content, metadata, exec); err != nil {
@@ -513,6 +520,7 @@ func createBeadsFromParsed(specDir, specID, parentID, planContent string, sectio
 			"--title", title,
 			"--type", "task",
 			"--parent", parentID,
+			"--labels", "mindspec,spec:" + specID,
 			"--description", workChunk,
 			"--acceptance", beadAC,
 			"--design", design,
@@ -592,7 +600,11 @@ func planValidationFailure(specID string, vr *validate.Result) error {
 	var b strings.Builder
 	fmt.Fprintf(&b, "plan validation failed: %d issue(s) — fix ALL of them, then re-run plan approve:\n", len(bullets))
 	b.WriteString(strings.Join(bullets, "\n"))
-	return guard.NewFailure(b.String(), fmt.Sprintf("mindspec plan approve %s", specID))
+	recovery := fmt.Sprintf("mindspec plan approve %s", specID)
+	if vr.Recovery != "" {
+		recovery = strings.TrimSuffix(vr.Recovery, ", then repeat plan validation") + ", then run " + recovery
+	}
+	return guard.NewFailure(b.String(), recovery)
 }
 
 // beadCreateFailure is the spec 092 Req 13b mid-batch containment
@@ -992,6 +1004,7 @@ func evaluateChildProvenance(root, specBranch, beadID string) childProvenanceEvi
 // treats every non-in_progress/non-closed status as safe-to-supersede,
 // same as it always has.)
 func queryExistingChildren(parentID, specID string) ([]existingChildBead, error) {
+	// Supersede checks must include children created before spec labels existed.
 	out, err := planListJSONFn("--parent", parentID, "--all", "-n", "0")
 	if err != nil {
 		return nil, guard.NewFailure(
@@ -1260,7 +1273,7 @@ func buildDesignField(specDir, requirements string, adrCitationIDs []string) str
 	var parts []string
 
 	if requirements != "" {
-		parts = append(parts, "## Requirements\n\n"+requirements)
+		parts = append(parts, contextpack.RequirementsDesign(specDir, requirements))
 	}
 
 	if len(adrCitationIDs) > 0 {

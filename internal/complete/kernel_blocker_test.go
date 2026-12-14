@@ -7,11 +7,11 @@ import (
 
 	"github.com/mrmaxsteel/mindspec/internal/executor"
 	"github.com/mrmaxsteel/mindspec/internal/next/kernel"
+	"github.com/mrmaxsteel/mindspec/internal/next/kernel/kerneltest"
 )
 
-func completionReleased(t *testing.T, f interface {
-	Must(error)
-}, lookup func(string) (*kernel.Record, error), items []string) bool {
+func completionReleased(t *testing.T, f *kerneltest.Fixture, lookup func(string) (*kernel.Record, error), items []string) bool {
+	f.Store.ResetIndex()
 	any := false
 	for _, d := range items {
 		row, err := lookup(d + ".impl.a1")

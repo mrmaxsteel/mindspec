@@ -23,12 +23,12 @@ import (
 
 var completeCmd = &cobra.Command{
 	Use:   "complete <bead-id> [commit message...]",
-	Short: "Close a bead, remove its worktree, and advance state",
+	Short: "Merge and close a bead, remove its worktree, and advance state",
 	Long: `Orchestrates the full bead close-out:
   1. Auto-commits changes if a commit message is provided
   2. Validates all changes are committed (clean worktree)
-  3. Closes the bead via bd close
-  4. Removes the worktree via bd worktree remove
+  3. Merges the bead branch into the spec branch
+  4. Closes the bead and removes its worktree
   5. Advances state (next bead, plan, or idle)
 
 Usage:
@@ -275,7 +275,7 @@ func validateCompleteCheckFlags(cmd *cobra.Command) error {
 	if !check {
 		return nil
 	}
-	for _, name := range []string{"merge-only", "resolve-merge", "override-adr", "supersede-adr", "allow-net-deletion"} {
+	for _, name := range []string{"merge-only", "resolve-merge", "supersede-adr", "allow-net-deletion"} {
 		if cmd.Flags().Changed(name) {
 			return fmt.Errorf("--check cannot be used with --%s\nrecovery: remove --%s and run complete --check again", name, name)
 		}

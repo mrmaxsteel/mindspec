@@ -8,6 +8,10 @@ import (
 )
 
 func TestS134Reducer_FinalApprovalEntry(t *testing.T) {
+	if kernel.SerialKernelTest(t) {
+		return
+	}
+
 	for _, hold := range []string{"none", "foreign-child", "foreign-blocker", "judge", "item-incomplete", "item-link-missing", "raw-close", "decision", "halted", "final-open", "epic-closed"} {
 		t.Run(hold, func(t *testing.T) {
 			f := reducerFixture(t)
@@ -23,7 +27,7 @@ func TestS134Reducer_FinalApprovalEntry(t *testing.T) {
 			}
 			switch hold {
 			case "foreign-child":
-				f.Fake.Records["foreign-note"] = kernel.Record{ID: "foreign-note", Parent: f.Epic, Type: "task", Status: "open"}
+				f.Seed(kernel.Record{ID: "foreign-note", Parent: f.Epic, Type: "task", Status: "open"})
 			case "foreign-blocker":
 				f.Fake.Records["foreign-bug"] = kernel.Record{ID: "foreign-bug", Type: "bug", Status: "open"}
 				r := f.Fake.Records[f.ID(final)]

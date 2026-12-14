@@ -68,6 +68,12 @@ precondition + PR review.
 
 ## Invariants
 
+A merge for normal completion leaves binding, close publication, and cleanup to the caller.
+Completion checks the exact gated tree before it resumes a preserved merge.
+Resolution checks examine only paths changed by the resolution commit.
+An ignored, absent tracker export adds no file to close publication.
+A worktree that still holds the bead branch delays branch cleanup.
+
 1. Workflow packages never import `internal/gitutil/` — all git operations go through `Executor`.
 2. `withWorkingDir` wraps all worktree remove + branch delete operations.
 3. `Executor` implementations are stateless — all state comes from the caller or the git repo.

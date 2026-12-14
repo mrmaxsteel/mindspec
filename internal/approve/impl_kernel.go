@@ -27,7 +27,9 @@ func readImplKernelState(root, specID string) (*kernel.State, error) {
 	if err != nil {
 		return nil, err
 	}
-	return implKernelState(kernel.NewStore(root, epic, nil), specID, dir)
+	store := kernel.NewStore(root, epic, nil)
+	store.Spec = specID
+	return implKernelState(store, specID, dir)
 }
 
 func implKernelState(store *kernel.Store, specID, dir string) (*kernel.State, error) {
@@ -64,12 +66,16 @@ func implKernelEnrolled(store *kernel.Store, dir string) (bool, error) {
 		}
 	}
 	orchestrated, err := kernelid.PanelOrchestrated(dir)
-	if err != nil || orchestrated {
-		return orchestrated, err
-	}
-	all, err := store.All()
 	if err != nil {
 		return false, err
+	}
+	// FindEpicBySpecID has proved that this is the only epic for the spec.
+	all, err := store.ResolvedEpicRecords()
+	if err != nil {
+		return false, err
+	}
+	if orchestrated {
+		return true, nil
 	}
 	subtree := kernel.Subtree(all, store.Epic)
 	for _, r := range all {

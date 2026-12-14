@@ -372,15 +372,15 @@ func TestPanelVerify_ReplacementInFlight(t *testing.T) {
 	completeOtherV2(t, f)
 	v := f.verdict()
 	f.submit(t, v)
-	f.launch(t, "dispatched", 1)
+	f.launch(t, "dispatched", 2)
 	verifySlotV2(t, f, "running", 1)
 	res, err := panel.Tally(f.dir)
 	if err != nil || res.PassRule(true) {
 		t.Fatalf("replacement counted: %+v %v", res, err)
 	}
-	f.launch(t, "launch_failed", 1)
+	f.launch(t, "launch_failed", 2)
 	verifySlotV2(t, f, "launch_failed", 2)
-	f.launch(t, "dispatched", 2)
+	f.launch(t, "dispatched", 3)
 	f.submit(t, v)
 	verifySlotV2(t, f, "final", 0)
 	res, err = panel.Tally(f.dir)

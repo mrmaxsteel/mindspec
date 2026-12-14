@@ -15,6 +15,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/mrmaxsteel/mindspec/internal/panel"
 	"github.com/mrmaxsteel/mindspec/internal/termsafe"
 )
 
@@ -78,6 +79,9 @@ func Run(in Request) error {
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 	cmd.ExtraFiles = []*os.File{lock, reader}
 	cmd.Env = ChildEnv(os.Environ())
+	if in.ToolToken != "" {
+		cmd.Env = append(cmd.Env, panel.ToolTokenVariable+"="+in.ToolToken)
+	}
 	startSupervisor := func() (int, error) {
 		if err := cmd.Start(); err != nil {
 			return 0, err
@@ -161,6 +165,9 @@ func supervise(dir string, lock, start *os.File, beforePgid func()) int {
 	defer stderr.Close()
 	cmd := exec.Command(in.Argv[0], in.Argv[1:]...)
 	cmd.Dir, cmd.Env, cmd.Stdin, cmd.Stdout, cmd.Stderr = in.SlotDir, ChildEnv(os.Environ()), f, out, stderr
+	if token := os.Getenv(panel.ToolTokenVariable); token != "" {
+		cmd.Env = append(cmd.Env, panel.ToolTokenVariable+"="+token)
+	}
 	exit := Exit{Code: 1}
 	if err := cmd.Start(); err == nil {
 		done := make(chan error, 1)

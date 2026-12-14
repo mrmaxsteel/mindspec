@@ -31,6 +31,9 @@ func resetV2Flags(t *testing.T) {
 }
 
 type cliV2Fixture struct {
+	t         *testing.T
+	tokens    map[string]string
+	starts    map[int]string
 	root, dir string
 	p         panel.Panel
 	layout    panel.SlotLayout
@@ -62,15 +65,38 @@ func newCLIV2(t *testing.T) cliV2Fixture {
 	if err != nil {
 		t.Fatal(err)
 	}
-	return cliV2Fixture{root, dir, *r.Panel, layout}
+	return cliV2Fixture{t: t, tokens: map[string]string{}, starts: map[int]string{}, root: root, dir: dir, p: *r.Panel, layout: layout}
+}
+
+// credential is retained by the fixture host, never written to a file.
+func (f cliV2Fixture) credential(slot string) string {
+	if f.tokens[slot] == "" {
+		f.tokens[slot] = paneltest.Dispatch(f.t, f.dir, slot, "", 0)
+	}
+	return f.tokens[slot]
 }
 func (f cliV2Fixture) verdict() panel.VerdictV2 { return paneltest.Verdict("APPROVE") }
 func (f cliV2Fixture) target(slot string) panel.SubmitTarget {
-	return panel.SubmitTarget{Dir: f.dir, Panel: "p", Spec: "900-test", Slot: slot, Round: 1, SlotDir: f.layout.Dir}
+	return panel.SubmitTarget{Token: f.credential(slot), Dir: f.dir, Panel: "p", Spec: "900-test", Slot: slot, Round: 1, SlotDir: f.layout.Dir}
 }
 func (f cliV2Fixture) submit(t *testing.T, v panel.VerdictV2) panel.SubmissionRecord {
 	t.Helper()
-	r, err := panel.Submit(f.target(v.Slot), paneltest.Bytes(t, v), paneltest.Resolve)
+	raw := paneltest.Bytes(t, v)
+	latest, err := panel.LatestSubmissions(f.dir, 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if prior := latest[v.Slot]; prior.Seq > 0 {
+		normal, _, err := panel.NormaliseVerdict(raw, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		sum := sha256.Sum256(normal)
+		if prior.FileSHA256 != hex.EncodeToString(sum[:]) {
+			f.tokens[v.Slot] = paneltest.Dispatch(t, f.dir, v.Slot, "", 0)
+		}
+	}
+	r, err := panel.Submit(f.target(v.Slot), raw, paneltest.Resolve)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -86,12 +112,27 @@ func (f cliV2Fixture) file(t *testing.T, v panel.VerdictV2) string {
 }
 func (f cliV2Fixture) launch(t *testing.T, status string, k int) panel.LaunchRecord {
 	t.Helper()
-	r := panel.LaunchRecord{Record: panel.RecordLaunch, Spec: "900-test", Panel: "p", Slot: "R1", Round: 1, Attempt: k, Family: "harness", Model: "m", Status: status, RunnerKind: "harness", RunnerSource: "default", CreatedAt: time.Now().UTC().Format(time.RFC3339Nano)}
+	if status == "started" || status == "dispatched" {
+		token, _, err := panel.MintToken()
+		if err != nil {
+			t.Fatal(err)
+		}
+		f.tokens["R1"], f.starts[k] = token, token
+	}
+	_, hash, err := panel.MintToken()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if token := f.starts[k]; token != "" {
+		sum := sha256.Sum256([]byte(token))
+		hash = hex.EncodeToString(sum[:])
+	}
+	r := panel.LaunchRecord{TokenSHA256: hash, Record: panel.RecordLaunch, Spec: "900-test", Panel: "p", Slot: "R1", Round: 1, Attempt: k, Family: "harness", Model: "m", Status: status, RunnerKind: "harness", RunnerSource: "default", CreatedAt: time.Now().UTC().Format(time.RFC3339Nano)}
 	paneltest.Seed(t, f.dir, r)
 	return r
 }
 func (f cliV2Fixture) args(file string) []string {
-	return []string{"submit", "p", "--slot", "R1", "--round", "1", "--spec", "900-test", "--file", file}
+	return []string{"submit", "p", "--slot", "R1", "--round", "1", "--spec", "900-test", "--token", f.credential("R1"), "--file", file}
 }
 func (f cliV2Fixture) shortSetup(t *testing.T, k int) string {
 	t.Helper()
@@ -154,6 +195,7 @@ func TestPanelSubmit_Refusals(t *testing.T) {
 			case "unsafe_model":
 				v.Model = "-m"
 			case "process":
+				args = append(args[:8], args[10:]...)
 				if err := os.WriteFile(filepath.Join(f.root, ".mindspec", "config.local.yaml"), []byte("panel:\n  runners:\n    - {family: harness, kind: process, argv: [fake], prompt: stdin, output: stdout}\n"), 0600); err != nil {
 					t.Fatal(err)
 				}
@@ -177,7 +219,7 @@ func TestPanelSubmit_SlotDirectoryRefusals(t *testing.T) {
 			f := newCLIV2(t)
 			file := f.shortSetup(t, 1)
 			f.launch(t, "dispatched", 1)
-			args := []string{"submit", "--file", file}
+			args := []string{"submit", "--token", f.credential("R1"), "--file", file}
 			want := "explicit target differs from the slot directory"
 			if state == "explicit_round" {
 				args = append(args, "--round", "2")
@@ -232,6 +274,7 @@ func TestPanelSubmit_ABA(t *testing.T) {
 	b := a
 	b.Verdict = "REJECT"
 	for _, v := range []panel.VerdictV2{a, b, a} {
+		f.tokens["R1"] = paneltest.Dispatch(t, f.dir, "R1", "", 0)
 		file := f.file(t, v)
 		if out, err := runPanelVerbCmd(f.args(file)...); err != nil || !strings.Contains(out, "R1 final") || !strings.Contains(out, "rule:") {
 			t.Fatalf("submit: %v %s", err, out)
@@ -277,7 +320,7 @@ func TestPanelSubmit_SupersededAttemptRefused(t *testing.T) {
 	file := f.shortSetup(t, 1)
 	f.launch(t, "dispatched", 1)
 	f.launch(t, "dispatched", 2)
-	cliV2Refusal(t, f, "attempt 1 was superseded by 2", "submit", "--file", file)
+	cliV2Refusal(t, f, "attempt 1 was superseded by 2", "submit", "--token", f.credential("R1"), "--file", file)
 }
 func TestPanelSubmit_LongFormSuperseded(t *testing.T) {
 	f := newCLIV2(t)
@@ -291,17 +334,22 @@ func TestPanelSubmit_EndedAttemptRefused(t *testing.T) {
 		t.Run(state, func(t *testing.T) {
 			f := newCLIV2(t)
 			file := f.shortSetup(t, 1)
-			want := "was not dispatched"
+			want := "submission token"
 			if state == "ended" {
 				f.launch(t, "dispatched", 1)
 				f.launch(t, "launch_failed", 1)
-				want = "attempt 1 ended with launch_failed"
+				want = "attempt has ended"
 			}
 			if state == "future" {
 				file = f.shortSetup(t, 2)
 				f.launch(t, "dispatched", 1)
 			}
-			cliV2Refusal(t, f, want, "submit", "--file", file)
+			cliV2Refusal(t, f, want, "submit", "--token", func() string {
+				if f.tokens["R1"] != "" {
+					return f.tokens["R1"]
+				}
+				return strings.Repeat("e", 64)
+			}(), "--file", file)
 		})
 	}
 }
@@ -315,7 +363,7 @@ func TestPanelSubmit_SameAttemptDraftThenFinal(t *testing.T) {
 		if err := os.WriteFile(file, paneltest.Bytes(t, v), 0600); err != nil {
 			t.Fatal(err)
 		}
-		if out, err := runPanelVerbCmd("submit", "--file", file); err != nil || !strings.Contains(out, "R1 "+state) {
+		if out, err := runPanelVerbCmd("submit", "--token", f.credential("R1"), "--file", file); err != nil || !strings.Contains(out, "R1 "+state) {
 			t.Fatalf("%s: %v %s", state, err, out)
 		}
 	}
@@ -328,7 +376,7 @@ func TestPanelSubmit_SameAttemptRerunRepairs(t *testing.T) {
 	f := newCLIV2(t)
 	file := f.shortSetup(t, 1)
 	f.launch(t, "dispatched", 1)
-	if out, err := runPanelVerbCmd("submit", "--file", file); err != nil {
+	if out, err := runPanelVerbCmd("submit", "--token", f.credential("R1"), "--file", file); err != nil {
 		t.Fatalf("seed: %v %s", err, out)
 	}
 	before, err := panel.ReadLedger(f.dir)
@@ -339,7 +387,7 @@ func TestPanelSubmit_SameAttemptRerunRepairs(t *testing.T) {
 	if err := os.WriteFile(dest, []byte("damaged"), 0600); err != nil {
 		t.Fatal(err)
 	}
-	if out, err := runPanelVerbCmd("submit", "--file", file); err != nil {
+	if out, err := runPanelVerbCmd("submit", "--token", f.credential("R1"), "--file", file); err != nil {
 		t.Fatalf("repair: %v %s", err, out)
 	}
 	after, err := panel.ReadLedger(f.dir)
@@ -419,7 +467,7 @@ func TestSlotRoot_SubmitFromClone(t *testing.T) {
 			if err := os.WriteFile(file, paneltest.Bytes(t, f.verdict()), 0600); err != nil {
 				t.Fatal(err)
 			}
-			args := []string{"submit", "--file", file}
+			args := []string{"submit", "--token", f.credential("R1"), "--file", file}
 			if long {
 				args = f.args(file)
 			}
@@ -447,7 +495,7 @@ func TestSlotRoot_SubmitFromFilePath(t *testing.T) {
 	if err := os.WriteFile(file, paneltest.Bytes(t, f.verdict()), 0600); err != nil {
 		t.Fatal(err)
 	}
-	if out, err := runPanelVerbCmd("submit", "--file", file); err != nil {
+	if out, err := runPanelVerbCmd("submit", "--token", f.credential("R1"), "--file", file); err != nil {
 		t.Fatalf("absolute file: %v %s", err, out)
 	}
 	rel, err := filepath.Rel(f.root, file)
@@ -457,7 +505,7 @@ func TestSlotRoot_SubmitFromFilePath(t *testing.T) {
 	cliV2Refusal(t, f, "needs a slug", "submit", "--file", rel)
 	withTestChdir(t, filepath.Join(b.Tree, "sub"))
 	before := panelTreeBytes(t, f.dir)
-	out, err := runPanelVerbCmd("submit", "--file", file)
+	out, err := runPanelVerbCmd("submit", "--token", f.credential("R1"), "--file", file)
 	if err == nil || !strings.Contains(err.Error(), a.Dir) || !strings.Contains(err.Error(), b.Dir) {
 		t.Fatalf("conflict: %v %s", err, out)
 	}
@@ -589,7 +637,11 @@ func TestPanelSubmit_TerminalSafeFileErrors(t *testing.T) {
 				rootCmd.SetIn(panelSubmitErrorReader{&os.PathError{Op: "read", Path: path, Err: fmt.Errorf("read failed")}})
 				t.Cleanup(func() { rootCmd.SetIn(nil) })
 			}
-			out, err := runPanelVerbCmd(f.args(file)...)
+			args := f.args(file)
+			if source == "read" {
+				args = append(args[:8], args[10:]...)
+			}
+			out, err := runPanelVerbCmd(args...)
 			if err == nil || !strings.Contains(out, "INJECTED") || !strings.Contains(out, "recovery: select a readable") {
 				t.Fatalf("file error did not reach Cobra output: %q %v", out, err)
 			}

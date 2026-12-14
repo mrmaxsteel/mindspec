@@ -13,6 +13,10 @@ import (
 )
 
 func TestS134Submit_RecordContainment(t *testing.T) {
+	if kernel.SerialKernelTest(t) {
+		return
+	}
+
 	for _, mode := range []string{"moved", "locked-absent", "not-directory", "loop-error", "link-in-tree", "link-parent-target", "link-parent-hardlink", "link-parent-spelling", "relative-link-parent", "case-alias", "data-volume", "separate-git-dir", "name-prefix", "absolute-up", "relative-up"} {
 		t.Run(mode, func(t *testing.T) {
 			f, id, lease, data := recordFixture(t, "lens")
@@ -109,7 +113,7 @@ func TestS134Submit_RecordContainment(t *testing.T) {
 				f.Must(os.WriteFile(path, []byte(data), 0600))
 			}
 			before := actorRecord(t, f, id)
-			_, err := kernel.Submit(f.State(), kernel.SubmitOptions{Step: id, Lease: lease.Token, Record: path})
+			_, err := submitActor(t, f, kernel.SubmitOptions{Step: id, Token: lease.SubmissionToken, Record: path})
 			after := actorRecord(t, f, id)
 			if refuse {
 				if err == nil || after.Status == "closed" || !jsonEqual(before, after) {
@@ -137,6 +141,10 @@ func TestS134Submit_RecordContainment(t *testing.T) {
 }
 
 func TestS134Submit_RecordReadBound(t *testing.T) {
+	if kernel.SerialKernelTest(t) {
+		return
+	}
+
 	f, id, lease, _ := recordFixture(t, "verify")
 	path := filepath.Join(t.TempDir(), "large.json")
 	file, err := os.Create(path)
@@ -147,7 +155,7 @@ func TestS134Submit_RecordReadBound(t *testing.T) {
 	before, err := json.Marshal(actorRecord(t, f, id))
 	f.Must(err)
 	for _, step := range []string{id, f.ID(id)} {
-		_, err = kernel.Submit(f.State(), kernel.SubmitOptions{Step: step, Lease: lease.Token, Record: path})
+		_, err = submitActor(t, f, kernel.SubmitOptions{Step: step, Token: lease.SubmissionToken, Record: path})
 		for _, text := range []string{"metadata-too-large", f.Items[0] + ".review", id, kernel.KeyRecord, fmt.Sprintf("record size %d bytes", size)} {
 			if err == nil || !strings.Contains(err.Error(), text) {
 				t.Fatalf("record size refusal for %s missing %q: %v", step, text, err)

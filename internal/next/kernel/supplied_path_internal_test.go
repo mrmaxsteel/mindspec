@@ -144,14 +144,12 @@ func TestS134Paths_EscapedFailures(t *testing.T) {
 	root := t.TempDir()
 	pathGit(t, root, "init", "-q")
 	bad := filepath.Join(t.TempDir(), "missing\x1b[31m\nrecovery: injected")
-	for _, mode := range []string{"record", "artifact", "TMPDIR", "root", "inside", "size"} {
+	for _, mode := range []string{"record", "TMPDIR", "root", "inside", "size"} {
 		t.Run(mode, func(t *testing.T) {
 			var err error
 			switch mode {
 			case "record":
 				_, err = readRecordFile(State{Root: root}, "test-1.1.review.r1.lens", bad)
-			case "artifact":
-				_, err = resolveArtifact(State{Root: root}, SubmitOptions{Artifact: bad})
 			case "TMPDIR":
 				t.Setenv("TMPDIR", bad)
 				_, err = KernelTempDir(root)
@@ -174,6 +172,10 @@ func TestS134Paths_EscapedFailures(t *testing.T) {
 }
 
 func TestS134Paths_ListedWorktreeEscaped(t *testing.T) {
+	if SerialKernelTest(t) {
+		return
+	}
+
 	root := t.TempDir()
 	pathGit(t, root, "init", "-q")
 	pathGit(t, root, "-c", "user.name=Path Test", "-c", "user.email=path@example.invalid", "commit", "--allow-empty", "-qm", "seed")

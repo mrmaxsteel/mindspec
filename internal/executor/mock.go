@@ -17,6 +17,8 @@ func (m *MockExecutor) LsFiles(workdir, path string) (bool, error) {
 // MockExecutor implements Executor for testing. It records all method calls
 // and returns configurable results. Safe for concurrent use.
 type MockExecutor struct {
+	ResolutionPathsFn   func(workdir, commit string) ([]string, error)
+	TreeSHAFn           func(workdir, ref string) (string, error)
 	MergeBeadFn         func(beadID, specBranch, overrideReason string, resolveMerge bool, opts MergeBeadOptions) error
 	CleanupBeadFn       func(beadID, specBranch string) error
 	FirstParentMergesFn func(ref string) ([]MergeIdentity, error)
@@ -577,4 +579,19 @@ func (m *MockExecutor) PublishBeadClose(workdir string, paths []string) error {
 		return m.PublishBeadCloseFn(workdir, paths)
 	}
 	return nil
+}
+
+func (m *MockExecutor) ResolutionPaths(workdir, commit string) ([]string, error) {
+	m.record("ResolutionPaths", workdir, commit)
+	if m.ResolutionPathsFn != nil {
+		return m.ResolutionPathsFn(workdir, commit)
+	}
+	return nil, nil
+}
+func (m *MockExecutor) TreeSHA(workdir, ref string) (string, error) {
+	m.record("TreeSHA", workdir, ref)
+	if m.TreeSHAFn != nil {
+		return m.TreeSHAFn(workdir, ref)
+	}
+	return "mock-tree", nil
 }

@@ -21,6 +21,10 @@ import (
 )
 
 func TestS134Verify_Schema1SlotRedaction(t *testing.T) {
+	if kernel.SerialKernelTest(t) {
+		return
+	}
+
 	f := reducerFixture(t)
 	item := f.Items[0]
 	gate := item + ".review"
@@ -69,16 +73,16 @@ func TestS134Verify_Schema1SlotRedaction(t *testing.T) {
 	if !has || len(findings) != 1 || findings[0].Finding != "slot" || findings[0].Slot != "R1" || findings[0].Text != want || strings.Contains(findings[0].Text, "/Users/") || strings.Contains(findings[0].Text, "/tmp/") {
 		t.Fatalf("schema-1 slot text is not redacted: %+v", findings)
 	}
-	if findings[0].FindingSHA256 != fmt.Sprintf("%x", sha256.Sum256([]byte(raw))) {
-		t.Fatal("schema-1 slot digest must pin the raw rationale")
+	if findings[0].FindingSHA256 != fmt.Sprintf("%x", sha256.Sum256([]byte(want))) {
+		t.Fatal("schema-1 slot digest must pin the redacted rationale")
 	}
-	lease, err := kernel.Lease(f.State(), kernel.LeaseOptions{Step: id}, kernel.LeaseDeps{})
+	lease, err := testLease(t, f, kernel.LeaseOptions{Step: id}, kernel.LeaseDeps{})
 	f.Must(err)
 	_, err = submitVerify(t, f, v, lease, nil)
 	f.Must(err)
 	res, err = panel.Tally(dir)
 	f.Must(err)
-	if len(res.Panel.Refutations) != 1 || res.Panel.Refutations[0].Finding != "slot" || res.Panel.Refutations[0].FindingText != want {
+	if !res.PassRule(true) || len(res.Panel.Refutations) != 1 || res.Panel.Refutations[0].Finding != "slot" || res.Panel.Refutations[0].FindingText != want {
 		t.Fatalf("schema-1 close lost redacted finding text: %+v", res.Panel.Refutations)
 	}
 	lines, err := panel.ReadLedger(dir)
@@ -100,6 +104,10 @@ func TestS134Verify_Schema1SlotRedaction(t *testing.T) {
 }
 
 func TestS134Verify_AbsoluteEvidenceStoredRelative(t *testing.T) {
+	if kernel.SerialKernelTest(t) {
+		return
+	}
+
 	f := reducerFixture(t)
 	gate := f.Items[0] + ".review"
 	refusedPanel(t, f, gate, "review", 1, panel.VerdictRequestChanges)
@@ -112,7 +120,7 @@ func TestS134Verify_AbsoluteEvidenceStoredRelative(t *testing.T) {
 	for i := range v.Returns {
 		v.Returns[i].Evidence = abs
 	}
-	lease, err := kernel.Lease(f.State(), kernel.LeaseOptions{Step: id}, kernel.LeaseDeps{})
+	lease, err := testLease(t, f, kernel.LeaseOptions{Step: id}, kernel.LeaseDeps{})
 	f.Must(err)
 	_, err = submitVerify(t, f, v, lease, nil)
 	f.Must(err)
@@ -146,6 +154,10 @@ func TestS134Verify_AbsoluteEvidenceStoredRelative(t *testing.T) {
 }
 
 func TestS134Verify_DeferralAttemptHistory(t *testing.T) {
+	if kernel.SerialKernelTest(t) {
+		return
+	}
+
 	if runtime.GOOS == "windows" {
 		t.Skip("follow-up fixture uses a POSIX shell script")
 	}
@@ -166,10 +178,11 @@ func TestS134Verify_DeferralAttemptHistory(t *testing.T) {
 	t.Setenv("S134_VERIFY_FOLLOW_UP", path)
 	f.Must(os.WriteFile(filepath.Join(fake, "bd"), []byte("#!/bin/sh\nif [ \"$1\" != show ] || [ \"$2\" != follow-up ]; then exit 1; fi\ncat \"$S134_VERIFY_FOLLOW_UP\"\n"), 0700))
 	t.Setenv("PATH", fake+string(os.PathListSeparator)+os.Getenv("PATH"))
-	lease, err := kernel.Lease(f.State(), kernel.LeaseOptions{Step: id}, kernel.LeaseDeps{})
+	lease, err := testLease(t, f, kernel.LeaseOptions{Step: id}, kernel.LeaseDeps{})
 	f.Must(err)
 	killed := errors.New("stopped after deferral close writes")
-	_, err = submitVerify(t, f, v, lease, func(kernel.State, kernel.Receipt) error { return killed })
+	kerneltest.FailCloseOnce(f, id, killed)
+	_, err = submitVerify(t, f, v, lease, nil)
 	if !errors.Is(err, killed) {
 		t.Fatalf("crash seam did not run: %v", err)
 	}
@@ -179,10 +192,14 @@ func TestS134Verify_DeferralAttemptHistory(t *testing.T) {
 		t.Fatalf("crashed attempt lost its deferral: %+v", before)
 	}
 	kerneltest.SetClock(t, fixedTime.Add(time.Second))
-	lease, err = kernel.Lease(f.State(), kernel.LeaseOptions{Step: id, Take: true, Reason: "retry after crash"}, kernel.LeaseDeps{})
+	lease, err = testLease(t, f, kernel.LeaseOptions{Step: id, Take: true, Reason: "retry after crash"}, kernel.LeaseDeps{})
 	f.Must(err)
+	beforeRetry := kerneltest.Snapshot(t, f)
 	_, err = submitVerify(t, f, v, lease, nil)
-	assertSubmitRefusal(t, err, "mindspec_closing differs from this submission", "mindspec next-action")
+	assertSubmitRefusal(t, err, "mindspec_closing differs from this submission", "mindspec next-action --apply")
+	if kerneltest.Snapshot(t, f) != beforeRetry {
+		t.Fatal("conflicting submission changed the store")
+	}
 	reduce(t, f, true)
 	receipt, _, err := kernel.Decode[kernel.Receipt](record(t, f, id).Metadata, kernel.KeyClose)
 	f.Must(err)
@@ -194,7 +211,7 @@ func TestS134Verify_DeferralAttemptHistory(t *testing.T) {
 		t.Fatalf("want second attempt, got %s", next)
 	}
 	again.Returns[2] = v.Returns[2]
-	lease, err = kernel.Lease(f.State(), kernel.LeaseOptions{Step: next}, kernel.LeaseDeps{})
+	lease, err = testLease(t, f, kernel.LeaseOptions{Step: next}, kernel.LeaseDeps{})
 	f.Must(err)
 	_, err = submitVerify(t, f, again, lease, nil)
 	f.Must(err)

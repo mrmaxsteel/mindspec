@@ -4,6 +4,14 @@
 
 ### Workspace Resolution
 
+Config selection keeps the spec worktree separate from the main checkout.
+Local config overrides and isolation checks still use the main checkout.
+A config difference emits one warning with both file paths.
+Kernel writes use a short phase lock for keyed comparisons and writes.
+Git reads, brief rendering, and verdict validation run before that lock.
+The receipt is the last write. A retry finishes an interrupted close with no receipt.
+Spec approval records the fork commit on the epic. Plan approval fills an absent fork.
+
 The `Workspace` package finds the project root by walking up from the current directory looking for `.mindspec/` or `.git`. All path resolution is relative to this root.
 
 #### Per-artifact three-tier resolvers (spec 106)

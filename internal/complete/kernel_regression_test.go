@@ -71,6 +71,7 @@ func TestS134Complete_MergedSubject(t *testing.T) {
 			if mode != "missing-gate" && (!strings.Contains(err.Error(), head) || !strings.Contains(err.Error(), accepted)) {
 				t.Fatalf("missing head and accepted subject: %v", err)
 			}
+			f.Store.ResetIndex()
 			for _, dependent := range f.Items[1:] {
 				row, err := f.Store.Lookup(dependent + ".impl.a1")
 				f.Must(err)
@@ -93,6 +94,7 @@ func TestS134Complete_RawMergeDoesNotReleaseDependents(t *testing.T) {
 	f.Must(err)
 	_, err = kernel.NextAction(f.State(), true)
 	f.Must(err)
+	f.Store.ResetIndex()
 	for _, dependent := range f.Items[1:] {
 		row, err := f.Store.Lookup(dependent + ".impl.a1")
 		f.Must(err)
@@ -106,6 +108,7 @@ func TestS134Complete_RawMergeDoesNotReleaseDependents(t *testing.T) {
 	if result == nil || !result.AlreadyMerged {
 		t.Fatalf("replay did not report landed work: %+v", result)
 	}
+	f.Store.ResetIndex()
 	for _, dependent := range f.Items[1:] {
 		row, err := f.Store.Lookup(dependent + ".impl.a1")
 		f.Must(err)

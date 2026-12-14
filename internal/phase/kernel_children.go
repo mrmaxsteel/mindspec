@@ -74,11 +74,35 @@ func lifecycleChildrenWithCache(c *Cache, epicID string, children []ChildInfo) (
 	addWitnesses(children)
 	enrolled, _ := kernelid.Enrolled(w)
 	if !enrolled {
-		// Find closed or retyped nested identities in one read, without a
-		// child query for each work item of an older approval.
-		records, err := c.allRecords()
+		// A labeled epic has a complete scoped view. Older epics need
+		// bounded child reads to find closed or retyped nested witnesses.
+		slug, err := ResolveSpec(*epic)
+		if err != nil {
+			return children, nil
+		}
+		records, err := c.allRecords(slug)
 		if err != nil {
 			return nil, err
+		}
+		labeled := false
+		for _, r := range records {
+			labeled = labeled || r.ID == epicID
+		}
+		if !labeled {
+			pending, seen := append([]ChildInfo{}, children...), map[string]bool{epicID: true}
+			for i := 0; i < len(pending); i++ {
+				id := pending[i].ID
+				if seen[id] || pending[i].Parent == "" {
+					continue
+				}
+				seen[id] = true
+				nested, err := c.GetChildren(id)
+				if err != nil {
+					return nil, err
+				}
+				pending = append(pending, nested...)
+			}
+			records = pending
 		}
 		addWitnesses(records)
 		enrolled, _ = kernelid.Enrolled(w)

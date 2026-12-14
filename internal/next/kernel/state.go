@@ -2,6 +2,7 @@ package kernel
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os/exec"
 	"path/filepath"
@@ -43,8 +44,18 @@ type State struct {
 	Verdicts      map[string]json.RawMessage
 }
 
+// configRoot keeps a host-bound server's selected config separate from the
+// main checkout used for the store, phase lock and tracker markers.
+func (s State) configRoot() string {
+	if s.Store != nil && s.Store.configRoot != "" {
+		return s.Store.configRoot
+	}
+	return s.Root
+}
+
 func ReadState(store *Store, specID, specDir string) (State, error) {
 	s := State{Store: store, Root: store.Root, SpecID: specID, SpecDir: specDir, Epic: store.Epic, At: Now().UTC(), Policy: DefaultPolicy, Records: map[string]Record{}, Refs: map[string]string{}, Ledgers: map[string][][]byte{}, Verdicts: map[string]json.RawMessage{}}
+	store.Spec = specID
 	all, err := store.All()
 	if err != nil {
 		return s, err
@@ -57,7 +68,7 @@ func ReadState(store *Store, specID, specDir string) (State, error) {
 		}
 	}
 	if epic == nil {
-		return s, fmt.Errorf("epic not found")
+		return s, NoEpicFailure(store)
 	}
 	links, _, err := Decode[Links](epic.Metadata, KeyLinks)
 	if err != nil {
@@ -67,6 +78,32 @@ func ReadState(store *Store, specID, specDir string) (State, error) {
 	s.Merged = map[string]bool{}
 	for _, r := range all {
 		s.Graph[r.ID] = r
+	}
+	// Follow known edges outside the label scope without scanning other specs.
+	pending := append([]Record{}, all...)
+	for len(pending) > 0 {
+		r := pending[0]
+		pending = pending[1:]
+		ids := []string{recordParent(r)}
+		for _, d := range r.Dependencies {
+			ids = append(ids, d.ID)
+		}
+		for _, id := range ids {
+			if _, seen := s.Graph[id]; id == "" || seen {
+				continue
+			}
+			// Own records must be in the labeled index. Leave absent or
+			// malformed references for the consuming rule's specific refusal.
+			if id == s.Epic || strings.HasPrefix(id, s.Epic+".") || validRecordID(id) != nil {
+				continue
+			}
+			linked, err := store.ReadKey(id)
+			if err != nil {
+				return s, err
+			}
+			s.Graph[id] = *linked
+			pending = append(pending, *linked)
+		}
 	}
 	s.Links = links
 	for _, link := range links {
@@ -140,8 +177,14 @@ func ReadState(store *Store, specID, specDir string) (State, error) {
 		}
 		for _, path := range paths {
 			data, err := panel.ReadVerdictFile(path, p.Panel.VerdictSchema)
+			if errors.Is(err, panel.ErrVerdictFileSize) {
+				// Leave invalid files uncounted so slot submission can replace them,
+				// including a publication interrupted after its ledger append.
+				s.Verdicts[path] = nil
+				continue
+			}
 			if err != nil {
-				return s, termsafe.NewWrappedFailure(err, fmt.Sprintf("read verdict in %s: %s", p.Dir, err), fmt.Sprintf("in %s, repair %s, then rerun the command", p.Dir, filepath.Base(path)))
+				return s, pathFailure(err, fmt.Sprintf("read verdict in %s: ", p.Dir), fmt.Sprintf("in %s, repair %s, then rerun the command", p.Dir, filepath.Base(path)))
 			}
 			s.Verdicts[path] = data
 		}
@@ -151,6 +194,14 @@ func ReadState(store *Store, specID, specDir string) (State, error) {
 			}
 			if _, ok := s.Verdicts[filepath.Join(p.Dir, name)]; !ok {
 				s.Verdicts[filepath.Join(p.Dir, name)] = data
+			}
+		}
+	}
+	if view := store.submitView; view != nil {
+		for _, p := range s.Panels {
+			if preparedPanelView(s, p) != nil {
+				s.Ledgers[p.Dir] = view.Ledger
+				s.Verdicts[filepath.Join(p.Dir, fmt.Sprintf("%s-round-%d.json", view.Slot, view.Round))] = view.Data
 			}
 		}
 	}
@@ -166,9 +217,7 @@ func ReadState(store *Store, specID, specDir string) (State, error) {
 		}
 		names = append(names, "refs/heads/"+branch)
 	}
-	cmd := exec.Command("git", append([]string{"for-each-ref", "--format=%(refname) %(objectname)"}, names...)...)
-	cmd.Dir = s.Root
-	out, err := cmd.Output()
+	out, err := kernelGit(s.Root, append([]string{"for-each-ref", "--format=%(refname) %(objectname)"}, names...)...)
 	if err != nil {
 		return s, fmt.Errorf("read git refs: %w", err)
 	}
@@ -178,6 +227,8 @@ func ReadState(store *Store, specID, specDir string) (State, error) {
 			s.Refs[parts[0]] = parts[1]
 		}
 	}
+	// Items can share a tip. Check each commit pair once in this state read.
+	mergedTips := map[[2]string]bool{}
 	for i, id := range s.Items {
 		tip := s.Refs[names[i+1]]
 		if tip == "" {
@@ -185,9 +236,7 @@ func ReadState(store *Store, specID, specDir string) (State, error) {
 			recorded, _ := s.Records[id].Metadata["mindspec_landed_second_parent"].(string)
 			merge, _ := s.Records[id].Metadata["mindspec_landed_merge_sha"].(string)
 			if objectID(recorded) && objectID(merge) {
-				cmd := exec.Command("git", "rev-list", "--parents", "-n", "1", merge, "--")
-				cmd.Dir = s.Root
-				out, err := cmd.Output()
+				out, err := kernelGit(s.Root, "rev-list", "--parents", "-n", "1", merge, "--")
 				if err != nil {
 					return s, fmt.Errorf("read landed merge: %w", err)
 				}
@@ -208,13 +257,19 @@ func ReadState(store *Store, specID, specDir string) (State, error) {
 		if tip == "" || target == "" {
 			continue
 		}
-		cmd := exec.Command("git", "merge-base", "--is-ancestor", tip, target)
-		cmd.Dir = s.Root
-		if err := cmd.Run(); err == nil {
+		pair := [2]string{tip, target}
+		if merged, checked := mergedTips[pair]; checked {
+			if merged {
+				s.Merged[id] = true
+			}
+			continue
+		}
+		if _, err := kernelGit(s.Root, "merge-base", "--is-ancestor", tip, target); err == nil {
 			s.Merged[id] = true
 		} else if e, ok := err.(*exec.ExitError); !ok || e.ExitCode() != 1 {
 			return s, fmt.Errorf("read merge state: %w", err)
 		}
+		mergedTips[pair] = s.Merged[id]
 	}
 	return s, nil
 }

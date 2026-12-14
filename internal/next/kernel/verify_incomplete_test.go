@@ -13,6 +13,10 @@ import (
 )
 
 func TestS134Verify_UncountedCap(t *testing.T) {
+	if kernel.SerialKernelTest(t) {
+		return
+	}
+
 	for _, mode := range []string{"edit-unlisted", "subject-move"} {
 		t.Run(mode, func(t *testing.T) { verifyUncountedCap(t, mode) })
 	}
@@ -36,7 +40,7 @@ func verifyUncountedCap(t *testing.T, mode string) {
 		v := paneltest.Verdict(word)
 		v.Slot, v.ReviewedSHA, v.Model = slot, head, "test-model"
 		data := paneltest.Bytes(t, v)
-		_, err := panel.Submit(panel.SubmitTarget{Dir: dir, Spec: f.SpecID, Panel: "review", Slot: slot, Round: 1}, data, verifyResolution)
+		_, err := panel.Submit(authorisePanelTest(t, panel.SubmitTarget{Dir: dir, Spec: f.SpecID, Panel: "review", Slot: slot, Round: 1}), data, verifyResolution)
 		f.Must(err)
 		id := gate + ".r1." + slot
 		if attempt > 1 {
@@ -89,7 +93,7 @@ func verifyUncountedCap(t *testing.T, mode string) {
 	if action(out, gate+".r1.R3.a2") || action(out, gate+".judge.a1") {
 		t.Fatal("open uncounted decision redispatched R3 or created a judge")
 	}
-	_, err := kernel.Submit(f.State(), kernel.SubmitOptions{Step: gate + ".decide.uncounted.r1", Answer: "redispatch"})
+	_, err := submitActor(t, f, kernel.SubmitOptions{Step: gate + ".decide.uncounted.r1", Answer: "redispatch"})
 	f.Must(err)
 	out = reduce(t, f, true)
 	if !action(out, gate+".r1.R2.a4") || !action(out, gate+".r1.R5.a4") || action(out, gate+".r1.R3.a2") {
@@ -118,6 +122,10 @@ func verifyUncountedCap(t *testing.T, mode string) {
 // before each slot close, as the submit verb does. Two uncounted slots must
 // retry together, and the cap must list both slots.
 func TestS134Verify_UncountedCapInterleavedSubmits(t *testing.T) {
+	if kernel.SerialKernelTest(t) {
+		return
+	}
+
 	f := reducerFixture(t)
 	put(t, filepath.Join(f.Root, ".mindspec", "config.yaml"), "panel:\n  reviewers:\n    - family: harness\n      count: 5\n")
 	gate := f.Items[0] + ".review"
@@ -144,7 +152,7 @@ func TestS134Verify_UncountedCapInterleavedSubmits(t *testing.T) {
 		v := paneltest.Verdict(word)
 		v.Slot, v.ReviewedSHA, v.Model = slot, head, "test-model"
 		data := paneltest.Bytes(t, v)
-		_, err := panel.Submit(panel.SubmitTarget{Dir: dir, Spec: f.SpecID, Panel: "review", Slot: slot, Round: 1}, data, verifyResolution)
+		_, err := panel.Submit(authorisePanelTest(t, panel.SubmitTarget{Dir: dir, Spec: f.SpecID, Panel: "review", Slot: slot, Round: 1}), data, verifyResolution)
 		f.Must(err)
 		id := slotID(slot, attempt)
 		if r, err := f.Store.Lookup(id); err != nil || r == nil {
@@ -189,12 +197,12 @@ func TestS134Verify_UncountedCapInterleavedSubmits(t *testing.T) {
 			t.Fatalf("cap did not list both slots at attempt 3: %+v", d)
 		}
 		for _, a := range out.Actions {
-			if _, err := kernel.Lease(f.State(), kernel.LeaseOptions{Step: a.Step}, kernel.LeaseDeps{}); err == nil {
+			if _, err := testLease(t, f, kernel.LeaseOptions{Step: a.Step}, kernel.LeaseDeps{}); err == nil {
 				t.Fatalf("open decision printed a claimable step %s: %+v", a.Step, out)
 			}
 		}
 	}
-	_, err := kernel.Submit(f.State(), kernel.SubmitOptions{Step: decision, Answer: "redispatch"})
+	_, err := submitActor(t, f, kernel.SubmitOptions{Step: decision, Answer: "redispatch"})
 	f.Must(err)
 	out := reduce(t, f, true)
 	if !action(out, slotID("R2", 4)) || !action(out, slotID("R5", 4)) {

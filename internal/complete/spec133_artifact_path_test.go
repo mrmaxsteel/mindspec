@@ -46,7 +46,7 @@ func TestS133ArtifactPath_Complete(t *testing.T) {
 							v.ConcreteChangesRequired[0].ArtifactPath = artifact
 						}
 					}
-					if _, err := panel.Submit(panel.SubmitTarget{Dir: dir, Slot: slot, Round: round}, paneltest.Bytes(t, v), paneltest.Resolve); err != nil {
+					if _, err := panel.Submit(panel.SubmitTarget{Dir: dir, Slot: slot, Round: round, Token: paneltest.Dispatch(t, dir, slot, "", 0)}, paneltest.Bytes(t, v), paneltest.Resolve); err != nil {
 						t.Fatal(err)
 					}
 				}

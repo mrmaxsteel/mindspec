@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"reflect"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -17,14 +18,26 @@ import (
 	"github.com/mrmaxsteel/mindspec/internal/panel/paneltest"
 )
 
+var reducerTemplate struct {
+	sync.Once
+	image *kerneltest.Template
+}
+
 func reducerFixture(t *testing.T) *kerneltest.Fixture {
+	t.Helper()
+	kerneltest.SetClock(t, fixedTime)
+	reducerTemplate.Do(func() { reducerTemplate.image = kerneltest.Capture(buildReducerFixture(t)) })
+	return reducerTemplate.image.New(t)
+}
+
+func buildReducerFixture(t *testing.T) *kerneltest.Fixture {
 	t.Helper()
 	kerneltest.SetClock(t, fixedTime)
 	f := kerneltest.Enrolled(t, kerneltest.WithFake(false))
 	put(t, filepath.Join(f.Root, ".beads", "config.yaml"), "types.custom: gate,step\n")
 	put(t, filepath.Join(f.Root, ".gitignore"), ".mindspec/phase.lock\n")
 	// Pin three review slots explicitly. The product's default roster remains configurable.
-	put(t, filepath.Join(f.Root, ".mindspec", "config.yaml"), "panel:\n  reviewers:\n    - family: harness\n      count: 3\n")
+	put(t, filepath.Join(f.Root, ".mindspec", "config.yaml"), "panel:\n  reviewers:\n    - family: harness\n      model: test-model\n      count: 3\n")
 	tree := reducerGit(t, f, "rev-parse", "HEAD^{tree}")
 	commitPath := filepath.Join(f.Root, "initial-commit")
 	put(t, commitPath, "tree "+tree+"\nauthor Kernel Test <kernel@example.invalid> 1760000000 +0000\ncommitter Kernel Test <kernel@example.invalid> 1760000000 +0000\n\ninitial\n")
@@ -108,8 +121,18 @@ func seedSlotClosed(t *testing.T, f *kerneltest.Fixture, id string, receipt kern
 // verdict and a receipt that names its hash.
 func closeSlotPass(t *testing.T, f *kerneltest.Fixture, id string, data []byte) {
 	t.Helper()
+	var payload struct {
+		Schema int `json:"schema"`
+	}
+	f.Must(json.Unmarshal(data, &payload))
+	stored := data
+	if payload.Schema != 0 && payload.Schema != 1 {
+		var err error
+		stored, _, err = panel.NormaliseVerdict(data, nil)
+		f.Must(err)
+	}
 	seedClosed(t, f, id, nil)
-	kerneltest.SlotReceipt(f, id, data)
+	kerneltest.SlotReceipt(f, id, stored)
 }
 func closePass(t *testing.T, f *kerneltest.Fixture, id string) {
 	t.Helper()
@@ -146,6 +169,10 @@ func newCommit(t *testing.T, f *kerneltest.Fixture, ref string) string {
 	return oid
 }
 func TestS134Reducer_ReadOnlyAndApply(t *testing.T) {
+	if kernel.SerialKernelTest(t) {
+		return
+	}
+
 	f := reducerFixture(t)
 	before := kerneltest.Snapshot(t, f)
 	a, b := reduce(t, f, false), reduce(t, f, false)
@@ -177,6 +204,10 @@ func TestS134Reducer_ReadOnlyAndApply(t *testing.T) {
 	}
 }
 func TestS134Reducer_DeletedStepsAndFinal(t *testing.T) {
+	if kernel.SerialKernelTest(t) {
+		return
+	}
+
 	f := reducerFixture(t)
 	reduce(t, f, true)
 	impl := f.Items[0] + ".impl.a1"
@@ -200,6 +231,10 @@ func TestS134Reducer_DeletedStepsAndFinal(t *testing.T) {
 	}
 }
 func TestS134Reducer_CorePositive(t *testing.T) {
+	if kernel.SerialKernelTest(t) {
+		return
+	}
+
 	f := reducerFixture(t)
 	item := f.Items[0]
 	gate := item + ".review"
@@ -239,6 +274,10 @@ func TestS134Reducer_CorePositive(t *testing.T) {
 	}
 }
 func TestS134Reducer_RoundNeedsPassedReceiptAndOpenGate(t *testing.T) {
+	if kernel.SerialKernelTest(t) {
+		return
+	}
+
 	for _, kind := range []string{"implement", "fix"} {
 		for _, state := range []string{"raw", "superseded", "halted", "bad-receipt", "gate-passed", "authorised-gate-passed"} {
 			t.Run(kind+"/"+state, func(t *testing.T) {
@@ -282,6 +321,10 @@ func TestS134Reducer_RoundNeedsPassedReceiptAndOpenGate(t *testing.T) {
 	}
 }
 func TestS134Reducer_OpenJudgeBlocksComplete(t *testing.T) {
+	if kernel.SerialKernelTest(t) {
+		return
+	}
+
 	f := reducerFixture(t)
 	item := f.Items[0]
 	gate := item + ".review"
@@ -298,6 +341,10 @@ func TestS134Reducer_OpenJudgeBlocksComplete(t *testing.T) {
 	}
 }
 func TestS134Reducer_DoneNeedsMerge(t *testing.T) {
+	if kernel.SerialKernelTest(t) {
+		return
+	}
+
 	f := reducerFixture(t)
 	item := f.Items[0]
 	head := newCommit(t, f, "bead/"+item)
@@ -330,6 +377,10 @@ func TestS134Reducer_DoneNeedsMerge(t *testing.T) {
 	}
 }
 func TestS134Reducer_AuthorisedSlotsAndSubjectMove(t *testing.T) {
+	if kernel.SerialKernelTest(t) {
+		return
+	}
+
 	t.Run("unauthorised", func(t *testing.T) {
 		f := reducerFixture(t)
 		authorise(t, f, 1)
@@ -361,6 +412,10 @@ func TestS134Reducer_AuthorisedSlotsAndSubjectMove(t *testing.T) {
 	})
 }
 func TestS134Reducer_LeaseExpiryAndRefusals(t *testing.T) {
+	if kernel.SerialKernelTest(t) {
+		return
+	}
+
 	f := reducerFixture(t)
 	reduce(t, f, true)
 	id := f.Items[0] + ".impl.a1"
@@ -424,7 +479,7 @@ func passingPanel(t *testing.T, f *kerneltest.Fixture) {
 		v.ReviewedSHA = head
 		v.Model = "test-model"
 		data := paneltest.Bytes(t, v)
-		_, err := panel.Submit(panel.SubmitTarget{Dir: dir, Spec: f.SpecID, Panel: "panel", Slot: slot, Round: 1}, data, func(panel.Panel, panel.RosterSlot) (panel.SubmitResolution, error) {
+		_, err := panel.Submit(authorisePanelTest(t, panel.SubmitTarget{Dir: dir, Spec: f.SpecID, Panel: "panel", Slot: slot, Round: 1}), data, func(panel.Panel, panel.RosterSlot) (panel.SubmitResolution, error) {
 			return panel.SubmitResolution{Family: "harness", Model: "test-model", RunnerKind: "harness", RunnerSource: "default"}, nil
 		})
 		f.Must(err)
@@ -439,12 +494,16 @@ func passingPanel(t *testing.T, f *kerneltest.Fixture) {
 	}
 }
 func TestS134Reducer_TallyForeignChildAndCAS(t *testing.T) {
+	if kernel.SerialKernelTest(t) {
+		return
+	}
+
 	t.Run("foreign-child", func(t *testing.T) {
 		f := reducerFixture(t)
 		passingPanel(t, f)
 		gate := f.Items[0] + ".review"
 		foreign := gate + ".1"
-		f.Fake.Records[foreign] = kernel.Record{ID: foreign, Parent: f.ID(gate), Type: "task", Status: "open"}
+		f.Seed(kernel.Record{ID: foreign, Parent: f.ID(gate), Type: "task", Status: "open"})
 		out := reduce(t, f, true)
 		if f.State().Records[gate].Status == "closed" || !hasFlag(out, "foreign-child-open") || kernel.OutputExitCode(out) != 3 {
 			t.Fatalf("foreign child did not hold gate: %+v", out)
@@ -479,6 +538,10 @@ func TestS134Reducer_TallyForeignChildAndCAS(t *testing.T) {
 	})
 }
 func TestS134SeedMatch_PassGate(t *testing.T) {
+	if kernel.SerialKernelTest(t) {
+		return
+	}
+
 	real := reducerFixture(t)
 	seed := reducerFixture(t)
 	passingPanel(t, real)
@@ -492,6 +555,10 @@ func TestS134SeedMatch_PassGate(t *testing.T) {
 	}
 }
 func TestS134SeedMatch_Authorise(t *testing.T) {
+	if kernel.SerialKernelTest(t) {
+		return
+	}
+
 	for _, n := range []int{1, 5} {
 		t.Run(fmt.Sprint(n), func(t *testing.T) {
 			real := reducerFixture(t)
@@ -517,6 +584,10 @@ func TestS134SeedMatch_Authorise(t *testing.T) {
 }
 
 func TestS134Reducer_FrozenSupersededFix(t *testing.T) {
+	if kernel.SerialKernelTest(t) {
+		return
+	}
+
 	f := reducerFixture(t)
 	gate := f.Items[0] + ".review"
 	seedClosed(t, f, gate+".r2.fix", &kernel.Receipt{Kind: "superseded", Retally: "passing-tally"})
@@ -528,6 +599,10 @@ func TestS134Reducer_FrozenSupersededFix(t *testing.T) {
 	}
 }
 func TestS134Reducer_BranchRemovalKeepsMerge(t *testing.T) {
+	if kernel.SerialKernelTest(t) {
+		return
+	}
+
 	f := reducerFixture(t)
 	item := f.Items[0]
 	base := reducerGit(t, f, "rev-parse", "spec/"+f.SpecID)
@@ -545,6 +620,10 @@ func TestS134Reducer_BranchRemovalKeepsMerge(t *testing.T) {
 }
 
 func TestS134Reducer_PassedGateRejectsUnregisteredAuthorization(t *testing.T) {
+	if kernel.SerialKernelTest(t) {
+		return
+	}
+
 	f := reducerFixture(t)
 	item := f.Items[0]
 	gate := item + ".review"
@@ -561,6 +640,10 @@ func TestS134Reducer_PassedGateRejectsUnregisteredAuthorization(t *testing.T) {
 }
 
 func TestS134Reducer_UnapprovedReadOnlyWritesNothing(t *testing.T) {
+	if kernel.SerialKernelTest(t) {
+		return
+	}
+
 	f := reducerFixture(t)
 	r := f.Fake.Records[f.Epic]
 	delete(r.Metadata, kernel.KeyPlanApproval)
@@ -573,6 +656,10 @@ func TestS134Reducer_UnapprovedReadOnlyWritesNothing(t *testing.T) {
 }
 
 func TestS134Reducer_TallyFreshSubjectAndRound(t *testing.T) {
+	if kernel.SerialKernelTest(t) {
+		return
+	}
+
 	for _, mismatch := range []string{"subject", "round"} {
 		t.Run(mismatch, func(t *testing.T) {
 			f := reducerFixture(t)
@@ -602,6 +689,10 @@ func TestS134Reducer_TallyFreshSubjectAndRound(t *testing.T) {
 }
 
 func TestS134Reducer_SlotsNeedRegisteredSubject(t *testing.T) {
+	if kernel.SerialKernelTest(t) {
+		return
+	}
+
 	f := reducerFixture(t)
 	authorise(t, f, 1)
 	registerRound(t, f, 1)
@@ -621,6 +712,10 @@ func TestS134Reducer_SlotsNeedRegisteredSubject(t *testing.T) {
 }
 
 func TestS134Reducer_BranchRemovalRejectsWrongParent(t *testing.T) {
+	if kernel.SerialKernelTest(t) {
+		return
+	}
+
 	f := reducerFixture(t)
 	item := f.Items[0]
 	base := reducerGit(t, f, "rev-parse", "spec/"+f.SpecID)
@@ -642,6 +737,10 @@ func TestS134Reducer_BranchRemovalRejectsWrongParent(t *testing.T) {
 }
 
 func TestS134Reducer_FrozenGateScopesLedgerRound(t *testing.T) {
+	if kernel.SerialKernelTest(t) {
+		return
+	}
+
 	f := reducerFixture(t)
 	passingPanel(t, f)
 	reduce(t, f, true)

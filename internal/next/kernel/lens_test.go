@@ -28,11 +28,11 @@ func lensFixture(t *testing.T) (*kerneltest.Fixture, string, string) {
 }
 func lensRecordFor(t *testing.T, f *kerneltest.Fixture, gate, id, text string) kernel.LensRecord {
 	t.Helper()
-	round, _, err := kernel.Decode[kernel.GateRound](f.State().Records[gate].Metadata, kernel.KeyRound)
+	round, _, err := kernel.Decode[kernel.GateRound](f.Record(gate).Metadata, kernel.KeyRound)
 	f.Must(err)
 	cfg, err := config.Load(f.Root)
 	f.Must(err)
-	tuple, _, err := f.State().Records[gate].Tuple()
+	tuple, _, err := f.Record(gate).Tuple()
 	f.Must(err)
 	kind := "bead"
 	if tuple.WorkItem == "" {
@@ -52,13 +52,13 @@ func submitLens(t *testing.T, f *kerneltest.Fixture, id string, lease kernel.Lea
 	t.Helper()
 	data, err := json.Marshal(record)
 	f.Must(err)
-	return kernel.Submit(f.State(), kernel.SubmitOptions{Step: id, Lease: lease.Token, Record: recordFile(t, string(data)), BeforeClose: before})
+	return submitActor(t, f, kernel.SubmitOptions{Step: id, Token: lease.SubmissionToken, Record: recordFile(t, string(data)), BeforeClose: before})
 }
 func closeDraftLens(t *testing.T, f *kerneltest.Fixture, gate string) {
 	t.Helper()
-	round, _, err := kernel.Decode[kernel.GateRound](f.State().Records[gate].Metadata, kernel.KeyRound)
+	round, _, err := kernel.Decode[kernel.GateRound](f.Record(gate).Metadata, kernel.KeyRound)
 	f.Must(err)
-	if f.State().Records[round.Lens].Status == "closed" {
+	if f.Record(round.Lens).Status == "closed" {
 		return
 	}
 	lease := leaseActor(t, f, round.Lens, kernel.LeaseDeps{})
@@ -66,7 +66,7 @@ func closeDraftLens(t *testing.T, f *kerneltest.Fixture, gate string) {
 	// Use the same default record as the Authorise seeder.
 	cfg, err := config.Load(f.Root)
 	f.Must(err)
-	tuple, _, err := f.State().Records[gate].Tuple()
+	tuple, _, err := f.Record(gate).Tuple()
 	f.Must(err)
 	kind := "bead"
 	if tuple.WorkItem == "" {
@@ -84,6 +84,10 @@ func closeDraftLens(t *testing.T, f *kerneltest.Fixture, gate string) {
 	f.Must(err)
 }
 func TestS134Lens_PassedThenSubjectMove(t *testing.T) {
+	if kernel.SerialKernelTest(t) {
+		return
+	}
+
 	f, gate, id := lensFixture(t)
 	closeDraftLens(t, f, gate)
 	f.Must(kernel.CheckRoundLens(f.State(), tallyRound(t, f, gate)))
@@ -94,11 +98,15 @@ func TestS134Lens_PassedThenSubjectMove(t *testing.T) {
 		t.Fatal("passed lens accepted after its authorized subject moved")
 	}
 	text := err.Error()
-	if !strings.Contains(text, "lens step "+id+" is closed passed, but the authorized subject moved after it") || strings.Contains(text, "must be closed passed") || !strings.HasSuffix(text, "\nrecovery: mindspec next-action") {
+	if !strings.Contains(text, "lens step "+id+" is closed passed, but the authorized subject moved after it") || strings.Contains(text, "must be closed passed") || !strings.HasSuffix(text, "\nrecovery: mindspec next-action --apply; complete the current lens step, then run panel create again") {
 		t.Fatalf("untrue stale-lens refusal: %q", text)
 	}
 }
 func TestS134Lens_RoundRebindWithoutLens(t *testing.T) {
+	if kernel.SerialKernelTest(t) {
+		return
+	}
+
 	f, gate, id := lensFixture(t)
 	closeDraftLens(t, f, gate)
 	lensSubject, _, err := kernel.Decode[kernel.Subject](f.State().Records[id].Metadata, kernel.KeySubject)
@@ -116,14 +124,18 @@ func TestS134Lens_RoundRebindWithoutLens(t *testing.T) {
 		t.Fatal("lens step accepted for a round subject it did not see")
 	}
 	text := err.Error()
-	if !strings.Contains(text, "lens step "+id+" is closed passed, but the authorized subject moved after it") || !strings.HasSuffix(text, "\nrecovery: mindspec next-action") {
+	if !strings.Contains(text, "lens step "+id+" is closed passed, but the authorized subject moved after it") || !strings.HasSuffix(text, "\nrecovery: mindspec next-action --apply; complete the current lens step, then run panel create again") {
 		t.Fatalf("untrue rebound-round refusal: %q", text)
 	}
 }
 func TestS134Lens_AuthorizationAndSubjectMove(t *testing.T) {
+	if kernel.SerialKernelTest(t) {
+		return
+	}
+
 	f, gate, id := lensFixture(t)
 	first := leaseActor(t, f, id, kernel.LeaseDeps{})
-	_, err := kernel.Lease(f.State(), kernel.LeaseOptions{Step: id, Take: true, Reason: "replace actor"}, kernel.LeaseDeps{})
+	_, err := testLease(t, f, kernel.LeaseOptions{Step: id, Take: true, Reason: "replace actor"}, kernel.LeaseDeps{})
 	f.Must(err)
 	newest := newCommit(t, f, "bead/"+f.Items[0])
 	reduce(t, f, true)
@@ -149,6 +161,10 @@ func TestS134Lens_AuthorizationAndSubjectMove(t *testing.T) {
 	}
 }
 func TestS134Lens_BadRecords(t *testing.T) {
+	if kernel.SerialKernelTest(t) {
+		return
+	}
+
 	for _, mode := range []string{"unknown", "nested-unknown", "missing", "extra", "empty", "repeated", "adversarial", "two-missing", "two-bad", "nil", "wrong-step"} {
 		t.Run(mode, func(t *testing.T) {
 			f, gate, id := lensFixture(t)
@@ -205,7 +221,7 @@ func TestS134Lens_BadRecords(t *testing.T) {
 				data = []byte(strings.Replace(string(data), `"slot":`, `"extra":1,"slot":`, 1))
 			}
 			before := actorRecord(t, f, id)
-			_, err = kernel.Submit(f.State(), kernel.SubmitOptions{Step: id, Lease: lease.Token, Record: recordFile(t, string(data))})
+			_, err = submitActor(t, f, kernel.SubmitOptions{Step: id, Token: lease.SubmissionToken, Record: recordFile(t, string(data))})
 			if err == nil {
 				t.Fatalf("bad %s record accepted", mode)
 			}
@@ -217,11 +233,11 @@ func TestS134Lens_BadRecords(t *testing.T) {
 			if mode == "adversarial" && strings.Contains(err.Error(), "repeated") {
 				t.Fatalf("adversary lens refused as a repeat: %v", err)
 			}
-			// A roster refusal names the fix; a shape refusal has the generic recovery.
+			// Both roster and shape refusals name a record correction and a retry.
 			recovery := "\nrecovery: in the lens record, give one non-empty lens to each slot that the message names as missing or empty, remove each extra entry, each second entry for one slot and each adversary entry, then run the same submit command again"
 			switch mode {
 			case "unknown", "nested-unknown", "nil", "wrong-step":
-				recovery = "\nrecovery: mindspec next-action"
+				recovery = "\nrecovery: correct the record, then run mindspec submit <step> --token <token> --record <file>"
 			}
 			if strings.Count(err.Error(), "\nrecovery:") != 1 || !strings.HasSuffix(err.Error(), recovery) {
 				t.Fatalf("unsafe lens refusal: %q", err.Error())
@@ -252,20 +268,25 @@ func lensAdversarySlot(t *testing.T, f *kerneltest.Fixture, gate string) string 
 	return ""
 }
 func TestS134Lens_RepairAndRetry(t *testing.T) {
+	if kernel.SerialKernelTest(t) {
+		return
+	}
+
 	for _, stored := range []bool{true, false} {
 		t.Run(fmt.Sprint(stored), func(t *testing.T) {
 			f, gate, id := lensFixture(t)
 			lease := leaseActor(t, f, id, kernel.LeaseDeps{})
 			record := lensRecordFor(t, f, gate, id, "drafted")
 			if stored {
+				before := kerneltest.Snapshot(t, f)
 				_, err := submitLens(t, f, id, lease, record, func(kernel.State, kernel.Receipt) error { return errors.New("crash before receipt") })
-				if err == nil {
-					t.Fatal("fault did not fire")
+				if err == nil || before != kerneltest.Snapshot(t, f) {
+					t.Fatal("failed validation changed the store or did not fire")
 				}
-				// The interrupted write is not the repair's output. Force repair to rebuild it.
-				round := tallyRound(t, f, gate)
-				round.Lenses = []kernel.SlotLens{{Slot: "R1", Lens: "stale"}}
-				f.Must(f.Store.WriteMetadata(gate, kernel.Metadata(kernel.KeyRound, round)))
+				// A validation refusal is write-free. Seed a raw stored-record crash.
+				data, err := json.Marshal(record)
+				f.Must(err)
+				f.Must(f.Store.WriteMetadata(id, kernel.Metadata(kernel.KeyRecord, string(data))))
 			}
 			f.Must(f.Store.SetStatusIf(id, "in_progress", "closed"))
 			out := reduce(t, f, true)
@@ -273,9 +294,9 @@ func TestS134Lens_RepairAndRetry(t *testing.T) {
 				if len(out.Run) != 1 || !hasRepairRun(out, id) {
 					t.Fatalf("fitting record needs repair: %+v", out)
 				}
-				_, err := kernel.Submit(f.State(), kernel.SubmitOptions{Step: id, Repair: true, Reason: "recover interrupted close"})
+				_, err := submitActor(t, f, kernel.SubmitOptions{Step: id, Repair: true, Reason: "recover interrupted close"})
 				f.Must(err)
-				if !reflect.DeepEqual(tallyRound(t, f, gate).Lenses, record.Lenses) {
+				if !reflect.DeepEqual(roundLensesForTest(t, f, gate), record.Lenses) {
 					t.Fatal("repair wrote a receipt without replacing lenses")
 				}
 				f.Must(kernel.CheckRoundLens(f.State(), tallyRound(t, f, gate)))
@@ -302,6 +323,10 @@ func hasRepairRun(out kernel.Output, id string) bool {
 	return false
 }
 func TestS134Lens_CrashTakeAndClosedRefusal(t *testing.T) {
+	if kernel.SerialKernelTest(t) {
+		return
+	}
+
 	f, gate, id := lensFixture(t)
 	first := leaseActor(t, f, id, kernel.LeaseDeps{})
 	l1 := lensRecordFor(t, f, gate, id, "L1")
@@ -312,12 +337,12 @@ func TestS134Lens_CrashTakeAndClosedRefusal(t *testing.T) {
 	if _, has := actorRecord(t, f, id).Metadata[kernel.KeyClosing]; has {
 		t.Fatal("lens has a closing pin")
 	}
-	second, err := kernel.Lease(f.State(), kernel.LeaseOptions{Step: id, Take: true, Reason: "replace crashed actor"}, kernel.LeaseDeps{})
+	second, err := testLease(t, f, kernel.LeaseOptions{Step: id, Take: true, Reason: "replace crashed actor"}, kernel.LeaseDeps{})
 	f.Must(err)
 	l2 := lensRecordFor(t, f, gate, id, "L2")
 	_, err = submitLens(t, f, id, second, l2, nil)
 	f.Must(err)
-	if !reflect.DeepEqual(tallyRound(t, f, gate).Lenses, l2.Lenses) {
+	if !reflect.DeepEqual(roundLensesForTest(t, f, gate), l2.Lenses) {
 		t.Fatal("generation two did not replace all lenses")
 	}
 	before := kerneltest.Snapshot(t, f)
@@ -325,13 +350,17 @@ func TestS134Lens_CrashTakeAndClosedRefusal(t *testing.T) {
 	if err == nil {
 		t.Fatal("closed step accepted revoked generation")
 	}
-	if before != kerneltest.Snapshot(t, f) || !reflect.DeepEqual(tallyRound(t, f, gate).Lenses, l2.Lenses) {
+	if before != kerneltest.Snapshot(t, f) || !reflect.DeepEqual(roundLensesForTest(t, f, gate), l2.Lenses) {
 		t.Fatal("refused closed submit made close writes")
 	}
 	reduce(t, f, true)
 	assertRetry(t, f, id, id+".a2", false)
 }
 func TestS134Lens_ScopedRoster(t *testing.T) {
+	if kernel.SerialKernelTest(t) {
+		return
+	}
+
 	for _, mode := range []string{"default", "none", "two"} {
 		t.Run(mode, func(t *testing.T) {
 			f := reducerFixture(t)
@@ -403,6 +432,10 @@ func TestS134Lens_ScopedRoster(t *testing.T) {
 	}
 }
 func TestS134SeedMatch_Lens(t *testing.T) {
+	if kernel.SerialKernelTest(t) {
+		return
+	}
+
 	real, gate, id := lensFixture(t)
 	seed, _, _ := lensFixture(t)
 	record := lensRecordFor(t, real, gate, id, "drafted")
@@ -417,6 +450,7 @@ func TestS134SeedMatch_Lens(t *testing.T) {
 	bl, _, err := kernel.Decode[kernel.LeaseRecord](want.Metadata, kernel.KeyLease)
 	seed.Must(err)
 	al.TokenHash = bl.TokenHash
+	al.SubmissionSHA256 = bl.SubmissionSHA256
 	actual.Metadata[kernel.KeyLease] = al
 	if !jsonEqual(actual, want) {
 		t.Fatalf("Lens seeder differs from a real close:\n%+v\n%+v", actual, want)
@@ -427,6 +461,10 @@ func TestS134SeedMatch_Lens(t *testing.T) {
 }
 
 func TestS134Lens_RejudgeRetiresAttempt(t *testing.T) {
+	if kernel.SerialKernelTest(t) {
+		return
+	}
+
 	for _, closed := range []bool{false, true} {
 		t.Run(fmt.Sprint(closed), func(t *testing.T) {
 			f, base, old := judgeFixture(t)
@@ -486,11 +524,15 @@ func panelAfterDraft(t *testing.T, f *kerneltest.Fixture, gate string, out kerne
 }
 
 func TestS134Lens_ImplementationSubmitAuthorizesLens(t *testing.T) {
+	if kernel.SerialKernelTest(t) {
+		return
+	}
+
 	f, id, deps := actorFixture(t)
 	put(t, filepath.Join(f.Root, ".beads/config.yaml"), "types.custom: gate,step\n")
 	lease := leaseActor(t, f, id, deps)
 	head := actorCommit(t, f, "implementation.txt", "implemented", "bead/"+f.Items[0])
-	out, err := kernel.Submit(f.State(), kernel.SubmitOptions{Step: id, Lease: lease.Token, Commit: head})
+	out, err := submitActor(t, f, kernel.SubmitOptions{Step: id, Token: lease.SubmissionToken, Commit: head})
 	f.Must(err)
 	lens := f.Items[0] + ".review.r1.lens"
 	for _, doc := range []kernel.Output{out, reduce(t, f, true)} {
@@ -498,4 +540,11 @@ func TestS134Lens_ImplementationSubmitAuthorizesLens(t *testing.T) {
 			t.Fatalf("implementation submit bypassed lens: %+v", doc)
 		}
 	}
+}
+
+func roundLensesForTest(t *testing.T, f *kerneltest.Fixture, gate string) []kernel.SlotLens {
+	t.Helper()
+	lenses, err := kernel.RoundLenses(f.State(), tallyRound(t, f, gate))
+	f.Must(err)
+	return lenses
 }

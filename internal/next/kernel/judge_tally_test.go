@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"reflect"
 	"strings"
+	"sync"
 	"testing"
 
 	"crypto/sha256"
@@ -16,7 +17,31 @@ import (
 	"os"
 )
 
+type tallyFixtureTemplate struct {
+	sync.Once
+	image         *kerneltest.Template
+	gate, subject string
+}
+
+var tallyTemplates [2]tallyFixtureTemplate
+
 func tallyJudgeFixture(t *testing.T, refused bool) (*kerneltest.Fixture, string, string) {
+	t.Helper()
+	kerneltest.SetClock(t, fixedTime)
+	index := 0
+	if refused {
+		index = 1
+	}
+	cached := &tallyTemplates[index]
+	cached.Do(func() {
+		f, gate, subject := buildTallyJudgeFixture(t, refused)
+		cached.image = kerneltest.Capture(f)
+		cached.gate, cached.subject = gate, subject
+	})
+	return cached.image.New(t), cached.gate, cached.subject
+}
+
+func buildTallyJudgeFixture(t *testing.T, refused bool) (*kerneltest.Fixture, string, string) {
 	t.Helper()
 	f := reducerFixture(t)
 	reducerGit(t, f, "switch", "bead/"+f.Items[0])
@@ -34,7 +59,7 @@ func judgeAttemptSubmit(t *testing.T, f *kerneltest.Fixture, gate string, attemp
 	t.Helper()
 	id := fmt.Sprintf("%s.judge.a%d", gate, attempt)
 	lease := leaseActor(t, f, id, kernel.LeaseDeps{})
-	out, err := kernel.Submit(f.State(), kernel.SubmitOptions{Step: id, Lease: lease.Token, Record: judgeArtifact(t, f, j)})
+	out, err := submitActor(t, f, kernel.SubmitOptions{Step: id, Token: lease.SubmissionToken, Record: judgeArtifact(t, f, j)})
 	f.Must(err)
 	return out
 }
@@ -50,6 +75,10 @@ func tallyRound(t *testing.T, f *kerneltest.Fixture, gate string) kernel.GateRou
 }
 
 func TestS134Judge_TallyCarryAndPanelExemption(t *testing.T) {
+	if kernel.SerialKernelTest(t) {
+		return
+	}
+
 	for _, panelOnly := range []bool{false, true} {
 		t.Run(fmt.Sprint(panelOnly), func(t *testing.T) {
 			f, gate, old := tallyJudgeFixture(t, false)
@@ -89,6 +118,10 @@ func TestS134Judge_TallyCarryAndPanelExemption(t *testing.T) {
 }
 
 func TestS134Judge_OpenRePanelOutcomes(t *testing.T) {
+	if kernel.SerialKernelTest(t) {
+		return
+	}
+
 	for _, refused := range []bool{false, true} {
 		t.Run(fmt.Sprint(refused), func(t *testing.T) {
 			f, gate, old := tallyJudgeFixture(t, refused)
@@ -139,6 +172,10 @@ func TestS134Judge_OpenRePanelOutcomes(t *testing.T) {
 }
 
 func TestS134Judge_VerifyAcrossJudgement(t *testing.T) {
+	if kernel.SerialKernelTest(t) {
+		return
+	}
+
 	for _, receipted := range []bool{false, true} {
 		t.Run(fmt.Sprint(receipted), func(t *testing.T) {
 			f, gate, old := tallyJudgeFixture(t, true)
@@ -181,6 +218,10 @@ func TestS134Judge_VerifyAcrossJudgement(t *testing.T) {
 }
 
 func TestS134Judge_WithdrawAuthorisedRound(t *testing.T) {
+	if kernel.SerialKernelTest(t) {
+		return
+	}
+
 	f, gate, old := tallyJudgeFixture(t, true)
 	j := judgeCommit(t, f, "changed.txt", "J")
 	reduce(t, f, true)
@@ -236,7 +277,7 @@ func TestS134Judge_WithdrawAuthorisedRound(t *testing.T) {
 		v := paneltest.Verdict("APPROVE")
 		v.Slot, v.Round, v.ReviewedSHA, v.Model = fmt.Sprintf("R%d", i+1), 2, newest, "test-model"
 		data := paneltest.Bytes(t, v)
-		_, err := panel.Submit(panel.SubmitTarget{Dir: filepath.Join(f.SpecDir, "reviews/round-two"), Spec: f.SpecID, Panel: "round-two", Slot: v.Slot, Round: 2}, data, func(panel.Panel, panel.RosterSlot) (panel.SubmitResolution, error) {
+		_, err := panel.Submit(authorisePanelTest(t, panel.SubmitTarget{Dir: filepath.Join(f.SpecDir, "reviews/round-two"), Spec: f.SpecID, Panel: "round-two", Slot: v.Slot, Round: 2}), data, func(panel.Panel, panel.RosterSlot) (panel.SubmitResolution, error) {
 			return panel.SubmitResolution{Family: "harness", Model: "test-model", RunnerKind: "harness", RunnerSource: "default"}, nil
 		})
 		f.Must(err)
@@ -253,6 +294,10 @@ func TestS134Judge_WithdrawAuthorisedRound(t *testing.T) {
 }
 
 func TestS134Judge_RejudgeFrozenSuccessor(t *testing.T) {
+	if kernel.SerialKernelTest(t) {
+		return
+	}
+
 	f, gate, old := judgeFixture(t)
 	j := judgeChange(t, f)
 	reduce(t, f, true)
@@ -275,20 +320,28 @@ func TestS134Judge_RejudgeFrozenSuccessor(t *testing.T) {
 }
 
 func TestS134Judge_PathCover(t *testing.T) {
+	if kernel.SerialKernelTest(t) {
+		return
+	}
+
 	f, gate, old := tallyJudgeFixture(t, false)
 	judgeCommit(t, f, "one.txt", "one")
 	newest := judgeCommit(t, f, "two.txt", "two")
 	reduce(t, f, true)
 	id := gate + ".judge.a1"
 	lease := leaseActor(t, f, id, kernel.LeaseDeps{})
-	_, err := kernel.Submit(f.State(), kernel.SubmitOptions{Step: id, Lease: lease.Token, Record: judgeArtifact(t, f, kernel.Judgement{Value: "re-panel", OldSubject: old, NewSubject: newest, SlotCount: 2, Paths: []string{"one.txt"}})})
+	_, err := submitActor(t, f, kernel.SubmitOptions{Step: id, Token: lease.SubmissionToken, Record: judgeArtifact(t, f, kernel.Judgement{Value: "re-panel", OldSubject: old, NewSubject: newest, SlotCount: 2, Paths: []string{"one.txt"}})})
 	if err == nil || !strings.Contains(err.Error(), "two.txt") || record(t, f, id).Status == "closed" {
 		t.Fatalf("incomplete path cover accepted: %v", err)
 	}
-	assertSubmitRefusal(t, err, "two.txt", "mindspec next-action")
+	assertSubmitRefusal(t, err, "two.txt", "correct the record, then run mindspec submit <step> --token <token> --record <file>")
 }
 
 func TestS134Judge_PriorFromPinnedVerify(t *testing.T) {
+	if kernel.SerialKernelTest(t) {
+		return
+	}
+
 	f, gate, _ := tallyJudgeFixture(t, true)
 	reproduceVerify(t, f, gate)
 	prior := tallyRound(t, f, gate)
@@ -303,7 +356,7 @@ func TestS134Judge_PriorFromPinnedVerify(t *testing.T) {
 	commit := judgeCommit(t, f, "fix.txt", "fix")
 	beforeObjects := reducerGit(t, f, "count-objects", "-v")
 	restore := kernel.ReplaceRulesForTest(kernel.NewRegistry())
-	_, err := kernel.Submit(f.State(), kernel.SubmitOptions{Step: fix, Lease: lease.Token, Commit: commit})
+	_, err := submitActor(t, f, kernel.SubmitOptions{Step: fix, Token: lease.SubmissionToken, Commit: commit})
 	restore()
 	f.Must(err)
 	before := kerneltest.Snapshot(t, f)
@@ -333,6 +386,10 @@ func TestS134Judge_PriorFromPinnedVerify(t *testing.T) {
 }
 
 func TestS134Judge_RefusedCarryFixSubject(t *testing.T) {
+	if kernel.SerialKernelTest(t) {
+		return
+	}
+
 	f, gate, old := tallyJudgeFixture(t, true)
 	newest := judgeCommit(t, f, "changed.txt", "J")
 	reduce(t, f, true)
@@ -340,12 +397,12 @@ func TestS134Judge_RefusedCarryFixSubject(t *testing.T) {
 	reproduceVerify(t, f, gate)
 	fix := gate + ".r2.fix"
 	lease := leaseActor(t, f, fix, kernel.LeaseDeps{})
-	_, err := kernel.Submit(f.State(), kernel.SubmitOptions{Step: fix, Lease: lease.Token, Commit: newest})
+	_, err := submitActor(t, f, kernel.SubmitOptions{Step: fix, Token: lease.SubmissionToken, Commit: newest})
 	if err == nil {
 		t.Fatal("fix accepted its own review subject")
 	}
 	commit := judgeCommit(t, f, "fix.txt", "fix")
-	_, err = kernel.Submit(f.State(), kernel.SubmitOptions{Step: fix, Lease: lease.Token, Commit: commit})
+	_, err = submitActor(t, f, kernel.SubmitOptions{Step: fix, Token: lease.SubmissionToken, Commit: commit})
 	f.Must(err)
 	if tallyRound(t, f, gate).Round != 2 {
 		t.Fatal("fix did not authorize next round")
@@ -353,6 +410,10 @@ func TestS134Judge_RefusedCarryFixSubject(t *testing.T) {
 }
 
 func TestS134SeedMatch_JudgeOpenGate(t *testing.T) {
+	if kernel.SerialKernelTest(t) {
+		return
+	}
+
 	a, gate, _ := tallyJudgeFixture(t, false)
 	b, _, _ := tallyJudgeFixture(t, false)
 	newest := judgeCommit(t, a, "changed.txt", "J")
@@ -367,6 +428,10 @@ func TestS134SeedMatch_JudgeOpenGate(t *testing.T) {
 }
 
 func TestS134SeedMatch_AuthoriseVerifyRepanel(t *testing.T) {
+	if kernel.SerialKernelTest(t) {
+		return
+	}
+
 	a, gate, old := tallyJudgeFixture(t, true)
 	b, _, _ := tallyJudgeFixture(t, true)
 	for _, f := range []*kerneltest.Fixture{a, b} {
@@ -400,6 +465,10 @@ func TestS134SeedMatch_AuthoriseVerifyRepanel(t *testing.T) {
 }
 
 func TestS134Judge_RawCloseRetriesProceed(t *testing.T) {
+	if kernel.SerialKernelTest(t) {
+		return
+	}
+
 	for _, kind := range []string{"verify", "fix"} {
 		t.Run(kind, func(t *testing.T) {
 			f, gate, _ := tallyJudgeFixture(t, true)
@@ -425,7 +494,7 @@ func TestS134Judge_RawCloseRetriesProceed(t *testing.T) {
 				assertRetry(t, f, retry, retry+".a2", false)
 			} else {
 				commit := judgeCommit(t, f, "fix.txt", "fix")
-				_, err := kernel.Submit(f.State(), kernel.SubmitOptions{Step: retry, Lease: lease.Token, Commit: commit})
+				_, err := submitActor(t, f, kernel.SubmitOptions{Step: retry, Token: lease.SubmissionToken, Commit: commit})
 				f.Must(err)
 				r := tallyRound(t, f, gate)
 				if r.Round != 2 || r.Prior == nil || r.Prior.Verify != v.Step {
@@ -437,6 +506,10 @@ func TestS134Judge_RawCloseRetriesProceed(t *testing.T) {
 }
 
 func TestS134Judge_RepairVerifyRetallies(t *testing.T) {
+	if kernel.SerialKernelTest(t) {
+		return
+	}
+
 	f, gate, _ := tallyJudgeFixture(t, true)
 	reduce(t, f, true)
 	id, v := verifyRecord(t, f, gate, 0)
@@ -445,7 +518,7 @@ func TestS134Judge_RepairVerifyRetallies(t *testing.T) {
 	f.Must(err)
 	f.Must(f.Store.WriteMetadata(id, kernel.Metadata(kernel.KeyRecord, string(data))))
 	f.Must(f.Store.SetStatusIf(id, "in_progress", "closed"))
-	_, err = kernel.Submit(f.State(), kernel.SubmitOptions{Step: id, Repair: true, Reason: "restore interrupted close"})
+	_, err = submitActor(t, f, kernel.SubmitOptions{Step: id, Repair: true, Reason: "restore interrupted close"})
 	f.Must(err)
 	receipt := actorReceipt(t, f, gate)
 	if receipt.Kind != "passed" || receipt.Retally != "verify" {
@@ -467,6 +540,10 @@ func TestS134Judge_RepairVerifyRetallies(t *testing.T) {
 }
 
 func TestS134Judge_IncompleteRetirementCreatesNoVerify(t *testing.T) {
+	if kernel.SerialKernelTest(t) {
+		return
+	}
+
 	f, gate, old := tallyJudgeFixture(t, true)
 	reduce(t, f, true)
 	prior := tallyRound(t, f, gate).Verify
@@ -487,6 +564,10 @@ func TestS134Judge_IncompleteRetirementCreatesNoVerify(t *testing.T) {
 
 // P1: the path cover excludes the gate's panel directories (plan Bead 16 step 5).
 func TestS134Judge_CoverExcludesPanelDir(t *testing.T) {
+	if kernel.SerialKernelTest(t) {
+		return
+	}
+
 	f, gate, old := tallyJudgeFixture(t, false)
 	put(t, filepath.Join(f.SpecDir, "reviews/panel/note.txt"), "evidence")
 	reducerGit(t, f, "add", "--", filepath.ToSlash(filepath.Join(".mindspec/specs", f.SpecID, "reviews/panel/note.txt")))
@@ -494,7 +575,7 @@ func TestS134Judge_CoverExcludesPanelDir(t *testing.T) {
 	reduce(t, f, true)
 	id := gate + ".judge.a1"
 	lease := leaseActor(t, f, id, kernel.LeaseDeps{})
-	_, err := kernel.Submit(f.State(), kernel.SubmitOptions{Step: id, Lease: lease.Token, Record: judgeArtifact(t, f, kernel.Judgement{Value: "re-panel", OldSubject: old, NewSubject: newest, SlotCount: 2, Paths: []string{"changed.txt"}})})
+	_, err := submitActor(t, f, kernel.SubmitOptions{Step: id, Token: lease.SubmissionToken, Record: judgeArtifact(t, f, kernel.Judgement{Value: "re-panel", OldSubject: old, NewSubject: newest, SlotCount: 2, Paths: []string{"changed.txt"}})})
 	if err != nil {
 		t.Fatalf("re-panel covering every non-panel path refused: %v", err)
 	}
@@ -502,6 +583,10 @@ func TestS134Judge_CoverExcludesPanelDir(t *testing.T) {
 
 // P2: a re-panel after a superseded successor gets a fresh attempt id.
 func TestS134Judge_RepanelAfterSupersededSuccessor(t *testing.T) {
+	if kernel.SerialKernelTest(t) {
+		return
+	}
+
 	f, gate, old := judgeFixture(t)
 	j := judgeChange(t, f)
 	reduce(t, f, true)
@@ -537,6 +622,10 @@ func TestS134Judge_RepanelAfterSupersededSuccessor(t *testing.T) {
 // Persist every prefix of the replacement transition, then resume with the
 // normal reducer. A new attempt must never remain open without a round pointer.
 func TestS134Judge_VerifyReplacementCrashPrefixes(t *testing.T) {
+	if kernel.SerialKernelTest(t) {
+		return
+	}
+
 	const maxCuts = 100
 	for cut := 0; cut < maxCuts; cut++ {
 		finished := false
@@ -600,6 +689,10 @@ func TestS134Judge_VerifyReplacementCrashPrefixes(t *testing.T) {
 }
 
 func TestS134Verify_ReproducedRejectCrashPrefixes(t *testing.T) {
+	if kernel.SerialKernelTest(t) {
+		return
+	}
+
 	const maxCuts = 100
 	for cut := 0; cut < maxCuts; cut++ {
 		finished := false

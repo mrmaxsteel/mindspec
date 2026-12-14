@@ -27,9 +27,28 @@ func actorCmdGit(t *testing.T, f *kerneltest.Fixture, args ...string) string {
 	}
 	return strings.TrimSpace(string(data))
 }
-func actorCmdFixture(t *testing.T) (*kerneltest.Fixture, string) {
+
+var actorCmdTemplate struct {
+	sync.Once
+	image *kerneltest.Template
+	step  string
+}
+
+func actorCmdFixture(t *testing.T, options ...kerneltest.Option) (*kerneltest.Fixture, string) {
 	t.Helper()
-	f := kerneltest.Enrolled(t, kerneltest.WithFake(false))
+	if len(options) != 0 {
+		return buildActorCmdFixture(t, options...)
+	}
+	actorCmdTemplate.Do(func() {
+		f, step := buildActorCmdFixture(t)
+		actorCmdTemplate.image, actorCmdTemplate.step = kerneltest.Capture(f), step
+	})
+	return actorCmdTemplate.image.New(t), actorCmdTemplate.step
+}
+
+func buildActorCmdFixture(t *testing.T, options ...kerneltest.Option) (*kerneltest.Fixture, string) {
+	t.Helper()
+	f := kerneltest.Enrolled(t, append(options, kerneltest.WithFake(false))...)
 	actorCmdGit(t, f, "branch", "spec/"+f.SpecID)
 	actorCmdGit(t, f, "branch", "bead/"+f.Items[0])
 	id := f.Items[0] + ".impl.a1"
@@ -69,7 +88,7 @@ func actorCmdRead(t *testing.T, path string, id string) kernel.Record {
 }
 func actorCmdRun(t *testing.T, f *kerneltest.Fixture, bin string, args ...string) (string, int) {
 	t.Helper()
-	out, err := f.BinaryCommand(bin, args...)
+	out, err := tokenBinaryIn(t, f, f.Root, bin, args...)
 	if err == nil {
 		return string(out), 0
 	}
@@ -153,7 +172,7 @@ func TestS134SubmitCmd_ImplementAndHalt(t *testing.T) {
 		commit := actorCmdGit(t, f, "rev-parse", "HEAD")
 		actorCmdGit(t, f, "update-ref", "refs/heads/bead/"+f.Items[0], commit)
 		store := actorCmdStore(t, f)
-		out, code := actorCmdRun(t, f, bin, "submit", id, "--lease", lease.Token, "--commit", commit)
+		out, code := actorCmdRun(t, f, bin, "submit", id, "--token", lease.SubmissionToken, "--commit", commit)
 		if code != 0 {
 			t.Fatalf("submit: %d %s", code, out)
 		}
@@ -165,7 +184,7 @@ func TestS134SubmitCmd_ImplementAndHalt(t *testing.T) {
 		}
 		before, err := os.ReadFile(store)
 		f.Must(err)
-		out, code = actorCmdRun(t, f, bin, "submit", id, "--lease", lease.Token, "--commit", commit)
+		out, code = actorCmdRun(t, f, bin, "submit", id, "--token", lease.SubmissionToken, "--commit", commit)
 		after, err := os.ReadFile(store)
 		f.Must(err)
 		if code != 0 || string(before) != string(after) {
@@ -173,7 +192,9 @@ func TestS134SubmitCmd_ImplementAndHalt(t *testing.T) {
 		}
 	})
 	t.Run("halt", func(t *testing.T) {
-		f, _ := actorCmdFixture(t)
+		f, id := actorCmdFixture(t)
+		lease, err := kernel.Lease(f.State(), kernel.LeaseOptions{Step: id}, kernel.LeaseDeps{EnsureWorktree: func(string, string, string) (string, error) { return f.Root, nil }})
+		f.Must(err)
 		d := kerneltest.OpenDecision(f, f.Items[0]+".review", "reject", 1, "fix", "halt")
 		store := actorCmdStore(t, f)
 		for i := 0; i < 2; i++ {
@@ -191,12 +212,12 @@ func TestS134SubmitCmd_ImplementAndHalt(t *testing.T) {
 				t.Fatalf("halt receipt/close missing: %+v", row)
 			}
 		}
-		out, code := actorCmdRun(t, f, bin, "panel", "create", f.Items[0])
+		out, code := actorCmdRun(t, f, bin, "panel", "create", f.Items[0], "--spec", f.SpecID)
 		panelWant := fmt.Sprintf("spec is halted by %s\nrecovery: mindspec next-action\n", d)
 		if code == 0 || !strings.Contains(out, panelWant) || strings.Count(out, "recovery:") != 1 || strings.Contains(out, `\n`) || strings.Contains(out, "correct the panel arguments") {
 			t.Fatalf("halted panel recovery: %d %s", code, out)
 		}
-		out, code = actorCmdRun(t, f, bin, "submit", f.Items[0]+".impl.a1", "--lease", "unused", "--commit", strings.Repeat("a", 40))
+		out, code = actorCmdRun(t, f, bin, "submit", f.Items[0]+".impl.a1", "--token", lease.SubmissionToken, "--commit", strings.Repeat("a", 40))
 		want := fmt.Sprintf("spec is halted by %s (%s)\nrecovery: mindspec next-action %s\n", d, f.SpecID, f.SpecID)
 		if code == 0 || !strings.Contains(out, want) || strings.Count(out, "recovery:") != 1 || strings.Contains(out, `\n`) {
 			t.Fatalf("halted submit recovery: %d %q, want %q", code, out, want)

@@ -43,7 +43,7 @@ func TestS134SubmitCmd_SafeRecordRefusal(t *testing.T) {
 			}
 			before, err := json.Marshal(actorCmdRead(t, store, id))
 			f.Must(err)
-			out, err := f.BinaryCommandIn(cwd, bin, "submit", id, "--lease", token, "--record", name)
+			out, err := tokenBinaryIn(t, f, cwd, bin, "submit", id, "--lease", token, "--record", name)
 			var exit *exec.ExitError
 			if err == nil || !errors.As(err, &exit) || exit.ExitCode() == 0 {
 				t.Fatalf("unsafe record accepted: %v %s", err, out)

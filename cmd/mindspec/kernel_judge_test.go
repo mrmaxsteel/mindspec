@@ -17,6 +17,14 @@ import (
 func judgeCmdFixture(t *testing.T) (*kerneltest.Fixture, string, string, string) {
 	t.Helper()
 	f, _ := actorCmdFixture(t)
+	base := actorCmdGit(t, f, "rev-parse", "HEAD")
+	subjectCLIWrite(t, f.Root, ".mindspec/specs/"+f.SpecID+"/spec.md", "# Spec\n\n## Acceptance Criteria\n- [ ] Review the changed paths.\n")
+	actorCmdGit(t, f, "add", "--", ".mindspec/specs/"+f.SpecID+"/spec.md")
+	actorCmdGit(t, f, "-c", "user.name=Kernel Test", "-c", "user.email=kernel@example.invalid", "commit", "-qm", "spec fixture")
+	head := actorCmdGit(t, f, "rev-parse", "HEAD")
+	actorCmdGit(t, f, "update-ref", "refs/heads/spec/"+f.SpecID, head)
+	actorCmdGit(t, f, "update-ref", "refs/heads/bead/"+f.Items[0], head)
+	f.Must(f.Store.WriteMetadata(f.Epic, map[string]any{"mindspec_fork_sha": base}))
 	f.Must(os.MkdirAll(filepath.Join(f.Root, ".beads"), 0755))
 	f.Must(os.WriteFile(filepath.Join(f.Root, ".beads", "config.yaml"), []byte("types.custom: gate,step\n"), 0644))
 	branch, err := workspace.BeadBranch(f.Items[0])
@@ -56,10 +64,10 @@ func judgeCmdLease(t *testing.T, f *kerneltest.Fixture, bin, id string) string {
 	t.Helper()
 	out, code := actorCmdRun(t, f, bin, "lease", id)
 	fields := strings.Fields(out)
-	if code != 0 || len(fields) != 3 {
+	if code != 0 || len(fields) != 4 {
 		t.Fatalf("lease: %d %s", code, out)
 	}
-	return fields[2]
+	return fields[3]
 }
 func judgeCmdArtifact(t *testing.T, f *kerneltest.Fixture, j kernel.Judgement, slugs ...string) string {
 	t.Helper()
@@ -207,7 +215,7 @@ func TestS134JudgeCmd_RepanelCreateSlots(t *testing.T) {
 			var authorized kernel.Output
 			f.Must(json.Unmarshal([]byte(raw), &authorized))
 			judgeCmdDraftLens(t, f, bin, store, authorized)
-			raw, code = actorCmdRun(t, f, bin, "panel", "create", target)
+			raw, code = actorCmdRun(t, f, bin, "panel", "create", target, "--spec", f.SpecID)
 			if code != 0 {
 				t.Fatalf("create re-panel: %d %s", code, raw)
 			}

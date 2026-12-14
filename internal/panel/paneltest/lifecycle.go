@@ -41,7 +41,7 @@ func Lifecycle(t testing.TB, dir, spec, gate, sha, digest, state string) Fixture
 		v.Slot = slot.Slot
 		v.ReviewedSHA = sha
 		v.HardBlock = state == "hard block" && slot.Slot == "R1"
-		if _, err := panel.Submit(panel.SubmitTarget{Dir: dir, Slot: slot.Slot, Round: 1}, Bytes(t, v), Resolve); err != nil {
+		if _, err := panel.Submit(panel.SubmitTarget{Token: Dispatch(t, dir, slot.Slot, "", 0), Dir: dir, Slot: slot.Slot, Round: 1}, Bytes(t, v), Resolve); err != nil {
 			t.Fatal(err)
 		}
 	}

@@ -20,6 +20,7 @@ type ChangedFilesOptions struct {
 
 // MergeBeadOptions selects the re-entry command for a merge without cleanup.
 type MergeBeadOptions struct {
+	MergeOnly bool
 	// Closed omits --merge-only from re-entry hints for an already closed bead.
 	Closed bool
 }
@@ -31,6 +32,8 @@ type MergeBeadOptions struct {
 // MindspecExecutor, no-op directory in MockExecutor). "Epic" is a group of beads
 // (implementation tasks) belonging to a single spec lifecycle.
 type Executor interface {
+	ResolutionPaths(workdir, commit string) ([]string, error)
+	TreeSHA(workdir, ref string) (string, error)
 	// MergeBead merges without closing, binding or removing the bead workspace.
 	MergeBead(beadID, specBranch, overrideReason string, resolveMerge bool, opts MergeBeadOptions) error
 	// CleanupBead removes only a bead whose tip is an ancestor of the spec.

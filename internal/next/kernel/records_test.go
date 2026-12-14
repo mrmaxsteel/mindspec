@@ -43,6 +43,8 @@ func golden(t *testing.T, name string, value any) {
 	}
 }
 func TestS134Records_RoundTrips(t *testing.T) {
+	t.Parallel()
+
 	cases := map[string]any{
 		"approval": kernel.PlanApproval(true),
 		"tuple":    mustTuple(t, "test-abc.1.review.r2.R3.a2"),
@@ -88,6 +90,8 @@ func TestS134Records_RoundTrips(t *testing.T) {
 }
 
 func TestS134Records_AmendmentRoundTrips(t *testing.T) {
+	t.Parallel()
+
 	finding := kernel.Finding{Slot: "R1", Round: 1, Finding: "ccr[0]", FindingSHA256: "digest", Text: "full finding"}
 	ret := kernel.VerifyReturn{Slot: "R1", Round: 1, Finding: "ccr[0]", FindingSHA256: "digest", Return: "refuted", Ground: "out_of_acceptance_scope", AC: "AC-1", Reason: "outside scope", Evidence: "https://example.com/proof", Target: "test-target"}
 	minimal := kernel.GateRound{Round: 1, Subject: "old", Slots: []string{"slot"}, SlotCount: 1}
@@ -108,7 +112,7 @@ func TestS134Records_AmendmentRoundTrips(t *testing.T) {
 		"take-via":         kernel.TakeReason{Reason: "take", At: fixedTime, Generation: 2, Via: "lease", RevokedTokenHash: "hash", Subject: "subject"},
 		"decision-slots":   kernel.DecisionRecord{Options: []string{"redispatch", "halt"}, Cause: "uncounted", Gate: "gate", Slots: []kernel.DecisionSlot{{Slot: "R2", Attempt: 3}}},
 		"prior-minimal":    minimal, "prior": prior,
-		"round-expanded": kernel.GateRound{Round: 2, Subject: "subject", Slots: []string{"slot"}, SlotCount: 1, Lenses: []kernel.SlotLens{{Slot: "R1", Lens: "inspect paths"}}, Lens: "lens", Verify: "verify", Prior: &prior, Judged: &kernel.Judged{Judge: "judge", Value: "carry-over", NewSubject: "subject"}},
+		"round-expanded": kernel.GateRound{Round: 2, Subject: "subject", Slots: []string{"slot"}, SlotCount: 1, Lens: "lens", Verify: "verify", Prior: &prior, Judged: &kernel.Judged{Judge: "judge", Value: "carry-over", NewSubject: "subject"}},
 		"record-receipt": kernel.Receipt{Kind: "passed", RecordSHA256: "digest", Generation: 1, SupersededGeneration: 2, Via: "repair", At: fixedTime.Format("2006-01-02T15:04:05Z07:00"), Retally: "verify"},
 	}
 	for name, value := range cases {
@@ -129,6 +133,10 @@ func TestS134Records_AmendmentRoundTrips(t *testing.T) {
 	}
 }
 func TestS134Records_PassReceipts(t *testing.T) {
+	if kernel.SerialKernelTest(t) {
+		return
+	}
+
 	cases := map[string]kernel.Receipt{
 		"slot": {Kind: "superseded", Subject: "new"}, "fix": {Kind: "superseded", Retally: "passing-tally"}, "judge": {Kind: "superseded", Rebind: "accepted-rebind"}, "halt": {Kind: "halted", HaltAnswer: "halt-decision"}, "gate": {Kind: "passed", Subject: "subject", Retally: "passing-tally"},
 	}
@@ -187,6 +195,10 @@ func git(t *testing.T, root string, args ...string) string {
 	return strings.TrimSpace(string(out))
 }
 func TestS134Records_ArtifactReceipt(t *testing.T) {
+	if kernel.SerialKernelTest(t) {
+		return
+	}
+
 	f := kerneltest.Enrolled(t, kerneltest.WithFake(false))
 	path := "proof.json"
 	if err := os.WriteFile(filepath.Join(f.Root, path), []byte(`{"verdict":"APPROVE"}`), 0644); err != nil {
@@ -235,12 +247,16 @@ func TestS134Records_ArtifactReceipt(t *testing.T) {
 }
 
 func TestS134Records_ReceiptNeedsEvidence(t *testing.T) {
+	t.Parallel()
+
 	if err := kernel.ValidReceipt(t.TempDir(), kernel.Receipt{Kind: "passed"}, nil); err == nil {
 		t.Fatal("receipt without artifact or reason accepted")
 	}
 }
 
 func TestS134Contract_OutputGolden(t *testing.T) {
+	t.Parallel()
+
 	out := kernel.Output{
 		Schema: "mindspec.next-action/v2", Status: "work", Applied: true,
 		Revision: "sha256:revision", RetryAt: "2026-01-02T03:04:05Z", Policy: kernel.PolicyView{RoundLimit: kernel.DefaultPolicy.RoundLimit, LeaseTTL: kernel.DefaultPolicy.LeaseTTL},

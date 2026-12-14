@@ -9,18 +9,21 @@
   "reviewed_head_sha": "subject",
   "subject_digest": "subject-digest",
   "gate": "bead",
+  "lens": "test-1.1.review.r2.lens",
   "roster": [
     {
       "slot": "R1",
       "model": "harness",
       "lens": "author-of-record",
-      "family": "harness"
+      "family": "harness",
+      "focus": "Review author-of-record."
     },
     {
       "slot": "R2",
       "model": "harness",
       "lens": "empirical-prober",
-      "family": "harness"
+      "family": "harness",
+      "focus": "Review empirical-prober."
     }
   ],
   "telemetry": "required",

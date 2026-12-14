@@ -29,7 +29,7 @@ func assertProducerRecovery(t *testing.T, err error, message, recovery string) {
 func TestPanelSubmit_ProducerRecoveryThroughCheckoutError(t *testing.T) {
 	f := newCLIV2(t)
 	_, err := panel.Submit(f.target("R1"), paneltest.Bytes(t, f.verdict()), func(panel.Panel, panel.RosterSlot) (panel.SubmitResolution, error) {
-		return panel.SubmitResolution{Family: "harness", Model: "m", RunnerKind: "harness", Landed: true}, nil
+		return panel.SubmitResolution{Family: "harness", Model: "m", RunnerKind: "harness", RunnerSource: "default", Landed: true}, nil
 	})
 	assertProducerRecovery(t, checkoutError(err, "generic recovery"), "panel round has landed", "mindspec panel create 'p' --round 2")
 }
@@ -88,7 +88,6 @@ func TestPanelCheckout_MissingRegistrationRecovery(t *testing.T) {
 	for _, args := range [][]string{
 		{"launch", "nosuch", "R1"},
 		{"checkout", "nosuch", "--slot", "R1"},
-		{"recover", "nosuch", "R1", "--reason", "x"},
 	} {
 		t.Run(args[0], func(t *testing.T) {
 			newCheckoutFixture(t, ".mindspec-scratch")
@@ -187,15 +186,12 @@ func TestPanelLaunch_InvalidSlotRootRecovery(t *testing.T) {
 func TestPanelCheckout_UnknownPanelRecoveryRejectsUnsafeRunes(t *testing.T) {
 	const recoveryForUnsafePanelIdentity = "remove control characters, format characters, and line or paragraph separators from the value"
 	for _, slug := range []string{"missing\u202eVISIBLE", "missing\u2028recovery: forged"} {
-		for _, verb := range []string{"launch", "checkout", "recover"} {
+		for _, verb := range []string{"launch", "checkout"} {
 			t.Run(verb+"/"+strconv.Quote(slug), func(t *testing.T) {
 				newCheckoutFixture(t, ".mindspec-scratch")
 				args := []string{verb, slug, "R1"}
 				if verb == "checkout" {
 					args = []string{verb, slug, "--slot", "R1"}
-				}
-				if verb == "recover" {
-					args = append(args, "--reason", "probe")
 				}
 				_, err := runPanelVerbCmd(args...)
 				if err == nil {
@@ -217,7 +213,7 @@ func TestPanelCheckout_UnknownPanelRecoveryRejectsUnsafeRunes(t *testing.T) {
 }
 
 func TestPanelCheckout_AmbiguousRecovery(t *testing.T) {
-	for _, verb := range []string{"launch", "checkout", "recover"} {
+	for _, verb := range []string{"launch", "checkout"} {
 		t.Run(verb, func(t *testing.T) {
 			f := newCheckoutFixture(t, ".mindspec-scratch")
 			other := f.p
@@ -228,9 +224,6 @@ func TestPanelCheckout_AmbiguousRecovery(t *testing.T) {
 			args := []string{verb, "p", "R1"}
 			if verb == "checkout" {
 				args = []string{verb, "p", "--slot", "R1"}
-			}
-			if verb == "recover" {
-				args = append(args, "--reason", "test")
 			}
 			_, err := runPanelVerbCmd(args...)
 			if err == nil {

@@ -37,6 +37,10 @@ func assertRetry(t *testing.T, f *kerneltest.Fixture, id, retry string, want boo
 	}
 }
 func TestS134Closes_UnreceiptedSlot(t *testing.T) {
+	if kernel.SerialKernelTest(t) {
+		return
+	}
+
 	for _, mode := range []string{"no-verdict", "verdict-old-token", "bad-blob", "invalid-repair", "repaired"} {
 		t.Run(mode, func(t *testing.T) {
 			f := reducerFixture(t)
@@ -50,6 +54,7 @@ func TestS134Closes_UnreceiptedSlot(t *testing.T) {
 				delete(r.Metadata, kernel.KeyClose)
 				delete(r.Metadata, kernel.KeyRecord)
 				f.Fake.Records[physical] = r
+				f.Store.ResetIndex()
 			} else {
 				seedClosed(t, f, id, nil)
 			}
@@ -99,6 +104,10 @@ func TestS134Closes_UnreceiptedSlot(t *testing.T) {
 	}
 }
 func TestS134Closes_ReducerReceipts(t *testing.T) {
+	if kernel.SerialKernelTest(t) {
+		return
+	}
+
 	for _, c := range []struct {
 		suffix  string
 		receipt kernel.Receipt
@@ -122,6 +131,10 @@ func TestS134Closes_ReducerReceipts(t *testing.T) {
 	}
 }
 func TestS134Closes_RetryRepairsLineage(t *testing.T) {
+	if kernel.SerialKernelTest(t) {
+		return
+	}
+
 	f := reducerFixture(t)
 	id := f.Items[0] + ".review.r1.R1"
 	seedClosed(t, f, id, nil)
@@ -137,6 +150,10 @@ func TestS134Closes_RetryRepairsLineage(t *testing.T) {
 	assertCloseFlag(t, reduce(t, f, false), "unreceipted-close", id, true)
 }
 func TestS134Closes_WorkItemBlocksDependent(t *testing.T) {
+	if kernel.SerialKernelTest(t) {
+		return
+	}
+
 	for _, forced := range []bool{false, true} {
 		t.Run(fmt.Sprint(forced), func(t *testing.T) {
 			f := reducerFixture(t)
@@ -190,6 +207,10 @@ func TestS134Closes_WorkItemBlocksDependent(t *testing.T) {
 	}
 }
 func TestS134Closes_RawClaimStep(t *testing.T) {
+	if kernel.SerialKernelTest(t) {
+		return
+	}
+
 	for _, row := range []struct {
 		name  string
 		lease *kernel.LeaseRecord
@@ -217,6 +238,10 @@ func TestS134Closes_RawClaimStep(t *testing.T) {
 }
 
 func TestS134Closes_MergedPassedClosedItem(t *testing.T) {
+	if kernel.SerialKernelTest(t) {
+		return
+	}
+
 	f := reducerFixture(t)
 	item := f.Items[0]
 	kerneltest.PassGate(f, item+".review", strings.Repeat("a", 40))
@@ -232,6 +257,10 @@ func TestS134Closes_MergedPassedClosedItem(t *testing.T) {
 }
 
 func TestS134Closes_RawClosedJudgeBlocksSamePass(t *testing.T) {
+	if kernel.SerialKernelTest(t) {
+		return
+	}
+
 	f := reducerFixture(t)
 	item := f.Items[0]
 	gate := item + ".review"
@@ -251,6 +280,10 @@ func TestS134Closes_RawClosedJudgeBlocksSamePass(t *testing.T) {
 	}
 }
 func TestS134Closes_RawSlotsCannotPassTally(t *testing.T) {
+	if kernel.SerialKernelTest(t) {
+		return
+	}
+
 	f := reducerFixture(t)
 	passingPanel(t, f)
 	gate := f.Items[0] + ".review"
@@ -285,6 +318,10 @@ func TestS134Closes_RawSlotsCannotPassTally(t *testing.T) {
 }
 
 func TestS134Closes_StaleRawSlotAudit(t *testing.T) {
+	if kernel.SerialKernelTest(t) {
+		return
+	}
+
 	f := reducerFixture(t)
 	gate := f.Items[0] + ".review"
 	registerGate(t, f, gate, "review", 1)

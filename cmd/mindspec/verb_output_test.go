@@ -128,14 +128,17 @@ var mutatingVerbAliases = map[string]string{
 // epic's mindspec_phase cache) — every entry here either mutates nothing
 // or mutates something else entirely.
 var nonMutatingAllowlist = map[string]string{
-	"mindspec brief":       "read-only: renders the enrolled actor brief; writes no tracker record, Git object, or temporary file",
-	"mindspec next-action": "reads or creates kernel steps; no lifecycle-phase state",
-	"mindspec lease":       "leases a kernel step; no lifecycle-phase state",
-	"mindspec submit":      "records kernel evidence or an answer; no lifecycle-phase state",
-	"mindspec setup":       "adds required project configuration; no lifecycle-phase state",
+	"mindspec bead override-adr":          "records a work-item override reason; no lifecycle-phase state mutation",
+	"mindspec repair requirements-digest": "refreshes design digests on open work items; no lifecycle-phase state mutation",
+	"mindspec brief":                      "read-only: renders the enrolled actor brief; writes no tracker record, Git object, or temporary file",
+	"mindspec next-action":                "reads or creates kernel steps; no lifecycle-phase state",
+	"mindspec lease":                      "leases a kernel step; no lifecycle-phase state",
+	"mindspec submit":                     "records kernel evidence or an answer; no lifecycle-phase state",
+	"mindspec setup":                      "adds required project configuration; no lifecycle-phase state",
 
 	"mindspec panel launch":   "runs a reviewer and records its verdict; no lifecycle-phase state",
-	"mindspec panel recover":  "records a verdict from saved reviewer output; no lifecycle-phase state",
+	"mindspec tool-server":    "records tool submissions; no lifecycle-phase state",
+	"mindspec panel":          "prints panel help or an unknown-command error; never mutates",
 	"mindspec config resolve": "read-only: previews resolved panel slots and their config sources",
 	"mindspec panel rebind":   "panel bookkeeping: refreshes the reviewed SHA and digest with an audit entry; no lifecycle phase mutation",
 	"mindspec panel defer":    "records a panel deferral and disposition; no lifecycle phase mutation",
@@ -199,6 +202,7 @@ var nonMutatingAllowlist = map[string]string{
 	"mindspec bead worktree":         "deprecated manual worktree show/create; `next`'s row covers the normal automatic path",
 	"mindspec cleanup":               "post-lifecycle worktree/branch janitorial cleanup, after `impl approve` already transitioned to idle",
 	"mindspec repair spec-title":     "repairs one epic's spec_title metadata key; never mindspec_phase",
+	"mindspec repair lens":           "reopens one unused lens step and records its repair audit",
 
 	// --- deprecated no-op/stub commands (print guidance and return,
 	// or exit non-zero; never mutate) ---

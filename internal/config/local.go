@@ -25,8 +25,9 @@ var reviewToolsData []byte
 
 // ReviewTool is a command that an operator can configure as a process runner.
 type ReviewTool struct {
-	Name    string `yaml:"name"`
-	Command string `yaml:"command"`
+	Name       string `yaml:"name"`
+	Command    string `yaml:"command"`
+	ToolAttach bool   `yaml:"tool_attach,omitempty"`
 }
 
 // ReviewTools returns the shipped suggestion table.
@@ -36,6 +37,16 @@ func ReviewTools() []ReviewTool {
 		panic(err)
 	}
 	return tools
+}
+
+// ProcessToolAttach returns the attachment name from the tool registry.
+func ProcessToolAttach() string {
+	for _, tool := range ReviewTools() {
+		if tool.ToolAttach {
+			return tool.Name
+		}
+	}
+	panic("tool registry has no process attachment")
 }
 
 // ToolSuggestions returns advice for installed commands that no process runner uses.

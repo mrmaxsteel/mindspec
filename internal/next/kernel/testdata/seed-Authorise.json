@@ -5,7 +5,9 @@
   "issue_type": "step",
   "status": "open",
   "labels": [
-    "mindspec"
+    "mindspec",
+    "spec:001-x",
+    "mindspec-key:test-1.1.review"
   ],
   "metadata": {
     "mindspec_key": "test-1.1.review",
@@ -27,13 +29,7 @@
       "paths": [
         "app.go"
       ],
-      "lens": "test-1.1.review.r2.lens",
-      "lenses": [
-        {
-          "slot": "R1",
-          "lens": "Review author-of-record."
-        }
-      ]
+      "lens": "test-1.1.review.r2.lens"
     }
   }
 }

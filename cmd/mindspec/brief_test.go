@@ -107,7 +107,7 @@ func TestS134PanelPrompt_RetalliedPrior(t *testing.T) {
 			prior.ConcreteChangesRequired = []panel.ChangeRequired{{Text: "missing test", Basis: "traced"}, {Text: "second missing check", Basis: "traced"}}
 			data := paneltest.Bytes(t, prior)
 			f.Must(os.WriteFile(filepath.Join(dir, "R5-round-1.json"), data, 0600))
-			_, err := panel.Submit(panel.SubmitTarget{Dir: dir, Spec: f.SpecID, Panel: "review", Slot: "R5", Round: 1}, data, func(panel.Panel, panel.RosterSlot) (panel.SubmitResolution, error) {
+			_, err := panel.Submit(panel.SubmitTarget{Dir: dir, Spec: f.SpecID, Panel: "review", Slot: "R5", Round: 1, Token: paneltest.Dispatch(t, dir, "R5", "", 0)}, data, func(panel.Panel, panel.RosterSlot) (panel.SubmitResolution, error) {
 				return panel.SubmitResolution{Family: "harness", Model: "test-model", RunnerKind: "harness", RunnerSource: "default"}, nil
 			})
 			f.Must(err)
@@ -184,7 +184,7 @@ func TestS134BriefCmd_ActorRecords(t *testing.T) {
 	actorCmdStore(t, f)
 	raw, err = f.BinaryCommand(bin, "brief", gate+".r2.fix")
 	f.Must(err)
-	if strings.Contains(string(raw), "Finding: R2") || !strings.HasSuffix(string(raw), "mindspec complete '"+f.Items[0]+"' --check\n") {
+	if strings.Contains(string(raw), "Finding: R2") || strings.Contains(string(raw), "mindspec complete '") || !strings.Contains(string(raw), "Run the plan verification commands") || !strings.Contains(string(raw), "--token -") || strings.Contains(string(raw), "--lease") {
 		t.Fatalf("wrong fix brief: %s", raw)
 	}
 }
@@ -243,12 +243,14 @@ func TestS134PanelCreate_LegacyAndAdhocBrief(t *testing.T) {
 }
 
 func TestS134PanelPrompt_FinalSummaryAndScope(t *testing.T) {
-	f, _, base := kernelPanelFixture(t)
+	f, _, _ := kernelPanelFixture(t)
 	actorCmdGit(t, f, "switch", "main")
+	base := judgeCmdCommit(t, f, filepath.Join(".mindspec", "specs", f.SpecID, "spec.md"), "# Final spec\nSPEC-BODY-SENTINEL\n\n## Acceptance Criteria\n- Whole feature acceptance.\n")
+	actorCmdGit(t, f, "update-ref", "refs/remotes/origin/main", base)
+	actorCmdGit(t, f, "update-ref", "refs/heads/spec/"+f.SpecID, base)
 	judgeCmdCommit(t, f, "main-only.go", "destination only")
 	actorCmdGit(t, f, "switch", "spec/"+f.SpecID)
 	judgeCmdCommit(t, f, "first-final-feature.go", "first final feature")
-	rebindWrite(t, f.Root, filepath.Join(".mindspec", "specs", f.SpecID, "spec.md"), "# Final spec summary\nWhole feature acceptance.\n")
 	head := judgeCmdCommit(t, f, "final-feature.go", "final feature")
 	gate := f.Epic + ".final"
 	kernelPanelAuthorise(f, gate, head, 1, 2)
@@ -256,10 +258,13 @@ func TestS134PanelPrompt_FinalSummaryAndScope(t *testing.T) {
 	kernelPanelRequire(t, out, err)
 	out, err = kernelPanelRun(t, panelPromptCmd, f.SpecID, "--spec", f.SpecID, "--slot", "R1")
 	kernelPanelRequire(t, out, err)
-	for _, want := range []string{"Final spec summary", "- Path: final-feature.go", "- Path: first-final-feature.go"} {
+	for _, want := range []string{"Base: " + base, "Base fallback: merge-base refs/remotes/origin/main", "Whole feature acceptance.", "- Path: final-feature.go", "- Path: first-final-feature.go"} {
 		if !strings.Contains(out, want) {
 			t.Fatalf("final prompt lacks %q: %s", want, out)
 		}
+	}
+	if strings.Contains(out, "Spec summary:") || strings.Contains(out, "SPEC-BODY-SENTINEL") {
+		t.Fatal("final prompt includes spec text")
 	}
 	if strings.Contains(out, "- Path: proof.txt") || strings.Contains(out, "- Path: main-only.go") {
 		t.Fatalf("final scope includes a base-only file at %s", base)
@@ -303,7 +308,7 @@ func promptFinding(t *testing.T, prompt, finding string) string {
 }
 
 func TestS134PanelPrompt_QuotedStubSources(t *testing.T) {
-	for _, source := range []string{"finding", "spec-summary", "work-item", "path"} {
+	for _, source := range []string{"finding", "spec-acs", "work-item", "path"} {
 		t.Run(source, func(t *testing.T) {
 			f, gate, head := kernelPanelFixture(t)
 			quoted := "TODO(skill) --> and <!-- TODO(skill) fill and TODO (skill) -->"
@@ -312,9 +317,11 @@ func TestS134PanelPrompt_QuotedStubSources(t *testing.T) {
 			case "finding":
 				kerneltest.Register(f, gate, kernel.RegistrationRecord{Slug: "1", Round: 1, Subject: head, Slots: []string{"R1", "R2"}})
 				round = 2
-			case "spec-summary":
+			case "spec-acs":
 				gate = f.Epic + ".final"
-				f.Must(os.WriteFile(filepath.Join(f.SpecDir, "spec.md"), []byte(quoted), 0600))
+				actorCmdGit(t, f, "update-ref", "refs/remotes/origin/main", head)
+				actorCmdGit(t, f, "switch", "spec/"+f.SpecID)
+				head = judgeCmdCommit(t, f, filepath.Join(".mindspec", "specs", f.SpecID, "spec.md"), "# Spec\n\n## Acceptance Criteria\n"+quoted+"\n")
 			case "work-item":
 				r := f.Fake.Records[f.Items[0]]
 				r.Description = quoted
@@ -331,7 +338,7 @@ func TestS134PanelPrompt_QuotedStubSources(t *testing.T) {
 				f.Must(f.Store.WriteMetadata(gate, kernel.Metadata(kernel.KeyRound, r)))
 			}
 			slug := "1"
-			if source == "spec-summary" {
+			if source == "spec-acs" {
 				slug = f.SpecID
 			}
 			out, err := kernelPanelCreate(t, f, slug)

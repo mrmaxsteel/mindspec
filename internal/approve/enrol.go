@@ -56,21 +56,31 @@ func approveEnrolment(root, specID, approvedBy, specDir, planPath string, result
 		if err != nil {
 			return err
 		}
-		store := kernel.NewStore(root, epic, planRunBDFn)
-		records, err := store.All()
-		if err != nil {
-			return err
-		}
-		enrolled, err := enrolWitness(specDir, epic, records)
-		if err != nil {
-			return err
-		}
 		_, runPresent := metadata[kernel.KeyRun]
 		approved, _, err := kernel.Decode[kernel.PlanApproval](metadata, kernel.KeyPlanApproval)
 		if err != nil {
 			return err
 		}
-		if enrolled && (bool(approved) || strings.EqualFold(fm.Status, "Approved")) {
+		alreadyApproved := bool(approved) || strings.EqualFold(fm.Status, "Approved")
+		store := kernel.NewStore(root, epic, planRunBDFn)
+		store.Spec = specID
+		var records []kernel.Record
+		enrolled := runPresent
+		if !runPresent || !alreadyApproved {
+			read := store.All
+			if !runPresent && !alreadyApproved {
+				read = store.EnrolmentRecords
+			}
+			records, err = read()
+			if err != nil {
+				return err
+			}
+			enrolled, err = enrolWitness(specDir, epic, records)
+			if err != nil {
+				return err
+			}
+		}
+		if enrolled && alreadyApproved {
 			return guard.NewFailure("plan approval already belongs to an enrolment", fmt.Sprintf("mindspec next-action %s --apply", idrender.Spec(specID)))
 		}
 		vr := validate.ValidatePlan(root, specID)
@@ -116,8 +126,20 @@ func approveEnrolment(root, specID, approvedBy, specDir, planPath string, result
 				}
 			}
 		}
+		fork, _ := metadata["mindspec_fork_sha"].(string)
+		if fork == "" {
+			fork, err = specForkSHA(specID, exec)
+			if err != nil {
+				result.Warnings = append(result.Warnings, "could not record the spec fork; the final brief must resolve its base")
+			}
+		}
 		if err = enrolMarkEpic(store); err != nil {
 			return err
+		}
+		if saved, _ := metadata["mindspec_fork_sha"].(string); saved == "" && fork != "" {
+			if err := store.WriteMetadata(epic, map[string]any{"mindspec_fork_sha": fork}); err != nil {
+				return err
+			}
 		}
 		enrolStage("epic")
 		specContent := readFileOrEmpty(filepath.Join(specDir, "spec.md"))
@@ -138,7 +160,7 @@ func approveEnrolment(root, specID, approvedBy, specDir, planPath string, result
 			if acceptance == "" {
 				acceptance = fallbackAC
 			}
-			args := []string{"create", "--title", "[mindspec] [" + specID + "] " + section.Heading, "--type", "task", "--parent", epic, "--labels", "mindspec", "--description", bodies[section.Heading], "--acceptance", acceptance, "--design", design, "--metadata", buildBeadMetadata(specID, paths), "--json"}
+			args := []string{"create", "--title", "[mindspec] [" + specID + "] " + section.Heading, "--type", "task", "--parent", epic, "--labels", "mindspec,spec:" + specID, "--description", bodies[section.Heading], "--acceptance", acceptance, "--design", design, "--metadata", buildBeadMetadata(specID, paths), "--json"}
 			out, err := planRunBDFn(args...)
 			if err != nil {
 				return err
@@ -150,6 +172,7 @@ func approveEnrolment(root, specID, approvedBy, specDir, planPath string, result
 			if err = idvalidate.BeadID(record.ID); err != nil {
 				return err
 			}
+			store.Remember(record)
 			for len(ids) <= i {
 				ids = append(ids, "")
 			}
@@ -259,18 +282,16 @@ func approveEnrolment(root, specID, approvedBy, specDir, planPath string, result
 }
 
 func enrolWitness(specDir, epic string, records []kernel.Record) (bool, error) {
-	w := kernelid.Witnesses{Epic: epic}
+	selected := kernel.Record{ID: epic}
+	keyed := false
 	for _, r := range records {
 		if r.ID == epic {
-			_, w.RunPresent = r.Metadata[kernel.KeyRun]
+			selected = r
 		}
-		w.IDs = append(w.IDs, r.ID)
-		w.Keys = append(w.Keys, r.Key())
+		keyed = keyed || kernelid.UnderEpic(r.ID, epic) || kernelid.UnderEpic(r.Key(), epic)
 	}
-	var err error
-	w.Orchestrated, err = kernelid.PanelOrchestrated(specDir)
-	enrolled, _ := kernelid.Enrolled(w)
-	return enrolled, err
+	enrolled, err := kernel.EnrolmentWitness(selected, records, specDir)
+	return enrolled || keyed, err
 }
 
 func enrolChunk(chunks []validate.WorkChunk, n int) validate.WorkChunk {
@@ -374,16 +395,28 @@ func enrolMarkEpic(store *kernel.Store) error {
 		return err
 	}
 	if epic == nil {
-		return fmt.Errorf("epic is absent")
+		epic, err = store.ReadKey(store.Epic)
+		if err != nil {
+			return err
+		}
 	}
 	title := epic.Title
 	if !strings.HasPrefix(title, "[mindspec]") {
 		title = "[mindspec] " + title
 	}
-	if title == epic.Title && slices.Contains(epic.Labels, "mindspec") {
+	if title == epic.Title && slices.Contains(epic.Labels, "mindspec") && slices.Contains(epic.Labels, "spec:"+store.Spec) {
 		return nil
 	}
-	_, err = store.Run("update", epic.ID, "--title", title, "--add-label", "mindspec")
+	_, err = store.Run("update", epic.ID, "--title", title, "--add-label", "mindspec", "--add-label", "spec:"+store.Spec)
+	if err == nil {
+		epic.Title = title
+		for _, label := range []string{"mindspec", "spec:" + store.Spec} {
+			if !slices.Contains(epic.Labels, label) {
+				epic.Labels = append(epic.Labels, label)
+			}
+		}
+		store.Remember(*epic)
+	}
 	return err
 }
 
@@ -458,7 +491,18 @@ func enrolGraph(store *kernel.Store, starts []string) (enrolWaits, error) {
 		id := pending[0]
 		pending = pending[1:]
 		record, exists := byID[id]
-		if !exists || seen[record.ID] {
+		if !exists {
+			if _, parseErr := kernelid.Parse(id); parseErr == nil {
+				continue // This computed gate has not been created yet.
+			}
+			linked, err := store.ReadKey(id)
+			if err != nil {
+				return nil, err
+			}
+			record = *linked
+			byID[id] = record
+		}
+		if seen[record.ID] {
 			continue
 		}
 		seen[record.ID] = true

@@ -65,10 +65,14 @@ func assertSubmitRefusal(t *testing.T, err error, message, recovery string) {
 
 // Each row names the producer at a Submit boundary, including extension points.
 func TestS134Submit_RefusalProducers(t *testing.T) {
+	if kernel.SerialKernelTest(t) {
+		return
+	}
+
 	for _, producer := range []string{
 		"pre-kernel", "withActorLock.store", "Submit.answer-flags", "actorRecord.foreign", "Submit.token", "Submit.evidence-count", "Submit.evidence-kind", "Submit.expired",
 		"readRecordFile.missing", "readRecordFile.worktree", "readRecordBytes.utf8", "strictRecord.decode", "strictRecord.trailing", "checkLens.shape", "checkLens.slot", "checkLens.missing-slot",
-		"activeActorRound.stale", "actorBlockers.held", "actorChildren.open", "refuseHalt", "recordCloseWrites.hook", "recordCloseWrites.hook-kind", "recordCloseWrites.size", "recordCloseWrites.conflict", "Submit.BeforeClose.raw", "Submit.BeforeClose.typed", "Submit.BeforeClose.guard", "Submit.receipt-different", "Submit.receipt-superseded", "Submit.answer.raw", "refreshActorState", "phase.WithPhaseLock", "passExcept.rule", "Pass.rule", "validateJudgement", "SlotLineageRoot", "readRecordFile.size", "actorRecord.work-item", "actorRecord.kind", "actorBlockers.missing-blocker", "actorBlockers.missing-ancestor", "actorBlockers.decision", "activeActorRound.absent", "checkClosingConflict", "ValidReceipt", "Store.update", "checkVerdict.registration", "Submit.artifact-check", "readCheckedRecord.identity", "repositoryRoots", "Submit.BeforeClose.guard-multiple", "Submit.BeforeClose.guard-zero",
+		"activeActorRound.stale", "actorBlockers.held", "actorChildren.open", "refuseHalt", "recordCloseWrites.hook", "recordCloseWrites.hook-kind", "recordCloseWrites.size", "recordCloseWrites.conflict", "Submit.BeforeClose.raw", "Submit.BeforeClose.typed", "Submit.BeforeClose.guard", "Submit.receipt-different", "Submit.receipt-superseded", "Submit.answer.raw", "refreshActorState", "phase.WithPhaseLock", "passExcept.rule", "Pass.rule", "validateJudgement", "SlotLineageRoot", "readRecordFile.size", "actorRecord.work-item", "actorRecord.kind", "actorBlockers.missing-blocker", "actorBlockers.missing-ancestor", "actorBlockers.decision", "activeActorRound.absent", "checkClosingConflict", "ValidReceipt", "Store.update", "checkVerdict.registration", "readCheckedRecord.identity", "repositoryRoots", "Submit.BeforeClose.guard-multiple", "Submit.BeforeClose.guard-zero",
 		"verifyCloseWrites.registration", "recordCloseWrites.disposition", "recordCloseWrites.append", "recordCloseWrites.snapshot", "verifyCloseWrites.source", "verifyCloseWrites.at", "verifyCloseWrites.evidence", "verifyCloseWrites.repository", "verifyCloseWrites.panel-read", "refusedRound.empty", "VerifyRetallyFits.read", "VerifyRetallyFits.coverage", "VerifyRetallyFits.round-files", "VerifyRetallyFits.verdict-read",
 		"late.invalid-generation", "late.receipt", "late.closed", "late.pin", "late.subject", "late.absent-hash", "late.empty-token",
 		"repair.reason", "repair.lease", "repair.answer", "repair.stray-reason", "repair.open", "repair.never-leased", "repair.receipt", "repair.pin-conflict", "repair.pin-generation", "repair.record-absent", "repair.record-different", "repair.record-pin", "repair.slot-evidence", "repair.stale-evidence", "repair.current-attempt", "repair.record-artifact", "attempt.slot", "attempt.fix", "attempt.slot-repair", "attempt.fix-repair", "attempt.close-decode", "SlotLineageHead.decode",
@@ -86,7 +90,7 @@ func TestS134Submit_RefusalProducers(t *testing.T) {
 				reduce(t, f, true)
 				id := gate + ".judge.a1"
 				lease := leaseActor(t, f, id, kernel.LeaseDeps{})
-				_, err := kernel.Submit(f.State(), kernel.SubmitOptions{Step: id, Lease: lease.Token, Record: judgeArtifact(t, f, kernel.Judgement{Value: "re-panel", OldSubject: old, NewSubject: newest, SlotCount: 2, Paths: []string{"changed.txt"}})})
+				_, err := submitActor(t, f, kernel.SubmitOptions{Step: id, Token: lease.SubmissionToken, Record: judgeArtifact(t, f, kernel.Judgement{Value: "re-panel", OldSubject: old, NewSubject: newest, SlotCount: 2, Paths: []string{"changed.txt"}})})
 				message, recovery := kerneltest.JudgeRefusalText(producer)
 				assertSubmitRefusal(t, err, message, recovery)
 				if err == nil || !strings.Contains(err.Error(), `hostile\nrecovery: forged\x1b`) {
@@ -103,7 +107,7 @@ func TestS134Submit_RefusalProducers(t *testing.T) {
 				f.Must(f.Store.WriteMetadata(id, kernel.Metadata(kernel.KeyFindings, []kernel.Finding{{Text: "hostile\nrecovery: forged\x1b"}})))
 				lease := leaseActor(t, f, id, kernel.LeaseDeps{})
 				f.Must(os.Rename(filepath.Join(f.SpecDir, "reviews/review"), filepath.Join(t.TempDir(), "panel")))
-				_, err := kernel.Submit(f.State(), kernel.SubmitOptions{Step: id, Lease: lease.Token, Record: judgeArtifact(t, f, kernel.Judgement{Value: "carry-over", OldSubject: old, NewSubject: newest, Reason: "same behavior"})})
+				_, err := submitActor(t, f, kernel.SubmitOptions{Step: id, Token: lease.SubmissionToken, Record: judgeArtifact(t, f, kernel.Judgement{Value: "carry-over", OldSubject: old, NewSubject: newest, Reason: "same behavior"})})
 				assertSubmitRefusal(t, err, "round needs its registered panel directory", "restore the panel directory and retry")
 				return
 			}
@@ -115,8 +119,8 @@ func TestS134Submit_RefusalProducers(t *testing.T) {
 				id := gate + ".judge.a1"
 				f.Must(f.Store.WriteMetadata(id, kernel.Metadata(kernel.KeyFindings, []kernel.Finding{{Text: "hostile\nrecovery: forged\x1b"}})))
 				lease := leaseActor(t, f, id, kernel.LeaseDeps{})
-				_, err := kernel.Submit(f.State(), kernel.SubmitOptions{Step: id, Lease: lease.Token, Record: judgeArtifact(t, f, kernel.Judgement{Value: "re-panel", OldSubject: old, NewSubject: newest, SlotCount: 2, Paths: []string{"other.txt"}})})
-				assertSubmitRefusal(t, err, "re-panel paths miss changed paths: "+termsafe.EscapeRecovery(name), "mindspec next-action")
+				_, err := submitActor(t, f, kernel.SubmitOptions{Step: id, Token: lease.SubmissionToken, Record: judgeArtifact(t, f, kernel.Judgement{Value: "re-panel", OldSubject: old, NewSubject: newest, SlotCount: 2, Paths: []string{"other.txt"}})})
+				assertSubmitRefusal(t, err, "re-panel paths miss changed paths: "+termsafe.EscapeRecovery(name), "correct the record, then run mindspec submit <step> --token <token> --record <file>")
 				return
 			}
 			if strings.HasPrefix(producer, "attempt.") || producer == "SlotLineageHead.decode" {
@@ -129,7 +133,7 @@ func TestS134Submit_RefusalProducers(t *testing.T) {
 				f.Must(f.Store.WriteReceipt(id, kernel.Receipt{Kind: "superseded", Subject: subject}))
 				f.Must(f.Store.SetStatusIf(id, "in_progress", "closed"))
 				_, err := kernel.SlotLineageHead(f.State(), id)
-				assertSubmitRefusal(t, err, "slot has no current attempt", "mindspec next-action")
+				assertSubmitRefusal(t, err, "slot has no current attempt", "restore the missing slot attempt from a valid backup, then run mindspec next-action")
 				return
 			}
 			if strings.HasPrefix(producer, "late.") || strings.HasPrefix(producer, "repair.") {
@@ -137,7 +141,7 @@ func TestS134Submit_RefusalProducers(t *testing.T) {
 				return
 			}
 			f, id, lease, data := recordFixture(t, "lens")
-			options := kernel.SubmitOptions{Step: id, Lease: lease.Token, Record: recordFile(t, data)}
+			options := kernel.SubmitOptions{Step: id, Token: lease.SubmissionToken, Record: recordFile(t, data)}
 			s := f.State()
 			message, recovery := "", "mindspec next-action"
 			var expectedCause error
@@ -160,8 +164,9 @@ func TestS134Submit_RefusalProducers(t *testing.T) {
 				options.Step = "foreign"
 				message = "foreign step"
 			case "Submit.token":
-				options.Lease = "invalid"
-				message = "lease token is not current"
+				options.Token = "invalid"
+				message = "submission token is invalid or missing"
+				recovery = kernel.SubmissionRecovery(f.State(), id)
 			case "Submit.evidence-count":
 				options.Record = ""
 				message = "submit needs one record, artifact or commit"
@@ -254,7 +259,7 @@ func TestS134Submit_RefusalProducers(t *testing.T) {
 				v.Returns[0].Return, v.Returns[0].Ground, v.Returns[0].Reason, v.Returns[0].Evidence = "refuted", "disproven", "checked", "https://example.invalid/proof"
 				raw, err := json.Marshal(v)
 				f.Must(err)
-				options = kernel.SubmitOptions{Step: id, Lease: lease.Token, Record: recordFile(t, string(raw))}
+				options = kernel.SubmitOptions{Step: id, Token: lease.SubmissionToken, Record: recordFile(t, string(raw))}
 				message = "verify close needs an intact registered panel"
 			case "recordCloseWrites.hook-kind":
 				t.Cleanup(kernel.ReplaceCloseWriteHookForTest("lens", func(kernel.State, kernel.Record, kernel.Receipt) ([]kernel.Write, error) {
@@ -270,7 +275,7 @@ func TestS134Submit_RefusalProducers(t *testing.T) {
 			case "recordCloseWrites.conflict":
 				// A verify is the only record kind with a closing pin.
 				f, id, lease, data = recordFixture(t, "verify")
-				options = kernel.SubmitOptions{Step: id, Lease: lease.Token, Record: recordFile(t, data)}
+				options = kernel.SubmitOptions{Step: id, Token: lease.SubmissionToken, Record: recordFile(t, data)}
 				f.Must(f.Store.WriteMetadata(id, kernel.Metadata(kernel.KeyClosing, kernel.Closing{Generation: lease.Lease.Generation, At: f.State().At, Conflict: &kernel.ClosingIdentity{Generation: 9}})))
 				message = "mindspec_closing has a conflict"
 			case "Submit.BeforeClose.raw":
@@ -287,7 +292,7 @@ func TestS134Submit_RefusalProducers(t *testing.T) {
 				message = " recovery: forged"
 				recovery = "inspect guard"
 			case "Submit.receipt-different", "Submit.receipt-superseded":
-				_, err := kernel.Submit(f.State(), options)
+				_, err := submitActor(t, f, options)
 				f.Must(err)
 				options.Record = recordFile(t, data+" ")
 				message = "different result"
@@ -324,9 +329,6 @@ fi`)
 fi`)
 				message = "cannot list repository worktrees"
 				recovery = "restore access to the repository and repair its Git worktree registration"
-			case "Submit.artifact-check":
-				t.Cleanup(kernel.DisableArtifactCheckForTest("lens"))
-				message = "artifact check is not available for lens"
 			case "actorRecord.work-item":
 				options.Step = f.Epic + ".999.impl.a1"
 				f.Create(options.Step, f.Epic)
@@ -348,6 +350,7 @@ fi`)
 			case "actorBlockers.decision":
 				decision := kerneltest.OpenDecision(f, f.Items[0]+".review", "reject", 1, "fix", "halt")
 				message = "answer the decision first: " + decision
+				recovery = "mindspec submit " + "'" + decision + "'" + " --answer <option>"
 			case "activeActorRound.absent":
 				delete(f.Fake.Records, f.ID(f.Items[0]+".review"))
 				message = "gate is absent"
@@ -366,7 +369,7 @@ fi`)
 				message = "receipt record_sha256 does not match mindspec_record"
 			case "checkClosingConflict":
 				f, id, lease, data = recordFixture(t, "verify")
-				options = kernel.SubmitOptions{Step: id, Lease: lease.Token, Record: recordFile(t, data)}
+				options = kernel.SubmitOptions{Step: id, Token: lease.SubmissionToken, Record: recordFile(t, data)}
 				options.BeforeClose = func(s kernel.State, _ kernel.Receipt) error {
 					r, err := s.Store.Lookup(id)
 					if err != nil {
@@ -386,7 +389,7 @@ fi`)
 				gate := f.Items[0] + ".review"
 				kerneltest.Register(f, gate, kernel.RegistrationRecord{Slug: "panel", Round: 1, Subject: subject, Slots: []string{"R1", "R2"}})
 				actorCommit(t, f, "verdict.json", verdictBytes(subject, "R1"), "")
-				options = kernel.SubmitOptions{Step: id, Lease: lease.Token, Artifact: "verdict.json"}
+				options = kernel.SubmitOptions{Step: id, Token: lease.SubmissionToken, Artifact: "verdict.json"}
 				// The refusal names the registered path and the command that prints the submit command.
 				message = "verdict must be the slot attempt verdict or a file in its registered panel directory: .mindspec/specs/" + f.SpecID + "/reviews/panel/R1-round-1.json"
 				recovery = "mindspec panel prompt 'panel' --slot R1 --spec '" + f.SpecID + "', then write the verdict to the path it names and run the submit command it prints"
@@ -395,7 +398,7 @@ fi`)
 				f, id, lease, subject = slotFixture(t)
 				f.Must(f.Store.WriteMetadata(id, kernel.Metadata(kernel.KeyFrom, kernel.From("foreign"))))
 				actorCommit(t, f, "verdict.json", verdictBytes(subject, "R1"), "")
-				options = kernel.SubmitOptions{Step: id, Lease: lease.Token, Artifact: "verdict.json"}
+				options = kernel.SubmitOptions{Step: id, Token: lease.SubmissionToken, Artifact: attemptVerdict(t, f, "R1", verdictBytes(subject, "R1"))}
 				message = "root slot has a retry predecessor"
 			case "readRecordFile.size":
 				options.Record = recordFile(t, strings.Repeat("x", kernel.MetadataLimit+1))
@@ -409,7 +412,7 @@ fi`)
 				id = gate + ".judge.a1"
 				f.Create(id, f.Items[0])
 				lease = leaseActor(t, f, id, kernel.LeaseDeps{})
-				options = kernel.SubmitOptions{Step: id, Lease: lease.Token, Record: recordFile(t, "{}")}
+				options = kernel.SubmitOptions{Step: id, Token: lease.SubmissionToken, Record: recordFile(t, "{}")}
 				message = "judgement needs a passing gate or an open review"
 			case "passExcept.rule", "Pass.rule":
 				reg := kernel.NewRegistry("fixture")
@@ -427,9 +430,10 @@ fi`)
 				s.Store = kernel.NewStore(f.Root, f.Epic, func(...string) ([]byte, error) { return nil, errors.New("state read\x1b") })
 				message = `state read\x1b`
 			case "phase.WithPhaseLock":
-				s.Root = filepath.Join(t.TempDir(), "file")
-				f.Must(os.WriteFile(s.Root, []byte("file"), 0600))
-				message = "not a directory"
+				lock := filepath.Join(f.Root, ".mindspec", "phase.lock")
+				f.Must(os.Rename(lock, filepath.Join(t.TempDir(), "old-lock")))
+				f.Must(os.Mkdir(lock, 0700))
+				message = "is a directory"
 			case "Submit.answer.raw":
 				options = kernel.SubmitOptions{Step: "foreign", Answer: "halt"}
 				message = "foreign step"
@@ -440,6 +444,36 @@ fi`)
 			}
 			if producer != "pre-kernel" && producer != "withActorLock.store" && producer != "Submit.answer.raw" && producer != "refreshActorState" && producer != "phase.WithPhaseLock" {
 				s = f.State()
+			}
+			if expected, ok := map[string]string{
+				"Submit.answer-flags":            "remove the extra evidence flags, then run the submit command again",
+				"Submit.evidence-count":          "supply one --record, --artifact or --commit for this step kind, then run the submit command again",
+				"Submit.evidence-kind":           "correct the evidence flags for this step, then run the submit command again",
+				"activeActorRound.stale":         "mindspec next-action --apply",
+				"actorBlockers.held":             "clear the hold or finish the named blocker, then run mindspec next-action",
+				"actorChildren.open":             "finish or close the named child, then run mindspec next-action",
+				"verifyCloseWrites.registration": "restore the gate registration and panel directory from a valid backup, then run mindspec next-action",
+				"recordCloseWrites.hook-kind":    "correct the record close hook, then run the submit command again",
+				"recordCloseWrites.conflict":     "mindspec next-action --apply",
+				"Submit.receipt-different":       "use the original evidence and token, then run the submit command again",
+				"actorBlockers.missing-blocker":  "correct the missing blocker link or restore the blocker from a valid backup, then run mindspec next-action",
+				"actorBlockers.missing-ancestor": "correct the missing parent link or restore the parent from a valid backup, then run mindspec next-action",
+				"activeActorRound.absent":        "restore the parent gate from a valid backup, then run mindspec next-action",
+				"checkClosingConflict":           "mindspec next-action --apply",
+				"SlotLineageRoot":                "restore the slot lineage from a valid backup, then run mindspec next-action",
+				"validateJudgement":              "mindspec next-action --apply",
+				"actorRecord.foreign":            "mindspec next-action --apply; select an open actor step from the actions and rerun the command",
+				"actorRecord.work-item":          "mindspec next-action --apply; select an open actor step from the actions and rerun the command",
+				"actorRecord.kind":               "mindspec next-action --apply; select an open actor step from the actions and rerun the command",
+				"readRecordBytes.utf8":           "correct the record, then run mindspec submit <step> --token <token> --record <file>",
+				"strictRecord.decode":            "correct the record, then run mindspec submit <step> --token <token> --record <file>",
+				"strictRecord.trailing":          "correct the record, then run mindspec submit <step> --token <token> --record <file>",
+				"checkLens.shape":                "correct the record, then run mindspec submit <step> --token <token> --record <file>",
+			}[producer]; ok {
+				recovery = expected
+			}
+			if producer == "Submit.expired" {
+				recovery = "mindspec lease '" + id + "'"
 			}
 			_, err := kernel.Submit(s, options)
 			assertSubmitRefusal(t, err, message, recovery)
@@ -462,36 +496,36 @@ func lateRepairRefusal(t *testing.T, producer string) {
 	o := kernel.SubmitOptions{Step: id, Repair: true, Reason: "hostile\nrecovery: forged\x1b"}
 	want := ""
 	if strings.HasPrefix(producer, "late.") {
-		second, err := kernel.Lease(f.State(), kernel.LeaseOptions{Step: id, Take: true, Reason: o.Reason}, kernel.LeaseDeps{})
+		second, err := testLease(t, f, kernel.LeaseOptions{Step: id, Take: true, Reason: o.Reason}, kernel.LeaseDeps{})
 		f.Must(err)
-		o = kernel.SubmitOptions{Step: id, Lease: lease.Token, Record: recordFile(t, data)}
+		o = kernel.SubmitOptions{Step: id, Token: lease.SubmissionToken, Record: recordFile(t, data)}
 		switch producer {
 		case "late.invalid-generation":
 			events, _, err := kernel.Decode[[]kernel.TakeReason](actorRecord(t, f, id).Metadata, kernel.KeyTakes)
 			f.Must(err)
 			events[0].Generation = 4
 			f.Must(f.Store.WriteMetadata(id, kernel.Metadata(kernel.KeyTakes, events)))
-			want = "revoked lease generation is invalid"
+			want = "submission token"
 		case "late.receipt":
-			_, err := kernel.Submit(f.State(), kernel.SubmitOptions{Step: id, Lease: second.Token, Record: o.Record})
+			_, err := submitActor(t, f, kernel.SubmitOptions{Step: id, Token: second.SubmissionToken, Record: o.Record})
 			f.Must(err)
-			want = "step already has a receipt from another generation"
+			want = "submission token"
 		case "late.closed":
 			changeActorMetadata(t, f, id, "closed")
-			want = "step is closed"
+			want = "submission token"
 		case "late.pin":
 			f.Must(f.Store.WriteMetadata(id, kernel.Metadata(kernel.KeyClosing, kernel.Closing{Generation: 2, RecordSHA256: digest(data), At: f.State().At})))
-			want = "mindspec_closing belongs to a newer generation"
+			want = "submission token"
 		case "late.subject":
 			f.Must(f.Store.WriteMetadata(id, kernel.Metadata(kernel.KeySubject, kernel.Subject{Commit: "hostile\nrecovery: forged\x1b"})))
-			want = "step subject changed since the take"
+			want = "verify record needs its step, subject and returns"
 		case "late.absent-hash", "late.empty-token":
 			f.Must(f.Store.WriteMetadata(id, kernel.Metadata(kernel.KeyTakes, []kernel.TakeReason{{Via: "repair", Generation: 2}})))
-			o.Lease = "foreign"
+			o.Token = "foreign"
 			if producer == "late.empty-token" {
-				o.Lease = ""
+				o.Token = ""
 			}
-			want = "lease token is not current"
+			want = "submission token"
 		}
 	} else {
 		changeActorMetadata(t, f, id, "closed")
@@ -513,7 +547,7 @@ func lateRepairRefusal(t *testing.T, producer string) {
 			want = "repair requires a closed step"
 		case "repair.never-leased":
 			changeActorMetadata(t, f, id, "", kernel.KeyLease)
-			want = "step was never leased"
+			want = "repair refused: step was never leased"
 		case "repair.receipt":
 			f.Must(f.Store.WriteReceipt(id, kernel.Receipt{Kind: "passed", Generation: 1, RecordSHA256: digest(data)}))
 			want = "step already has a valid receipt"
@@ -556,10 +590,14 @@ func lateRepairRefusal(t *testing.T, producer string) {
 			want = "step is not the current round attempt"
 		}
 	}
-	actorRefusal(t, f, func() error { _, err := kernel.Submit(f.State(), o); return err }, want)
+	actorRefusal(t, f, func() error { _, err := submitActor(t, f, o); return err }, want)
 }
 
 func TestS134Submit_OpenChildCause(t *testing.T) {
+	if kernel.SerialKernelTest(t) {
+		return
+	}
+
 	// The concrete child type is private; its errors.As contract is also checked in
 	// TestS134Paths_ClosedFailureTypes and by the existing durable-answer tests.
 	f, id, deps := actorFixture(t)
@@ -569,8 +607,8 @@ func TestS134Submit_OpenChildCause(t *testing.T) {
 	f.Must(err)
 	var child kernel.Record
 	f.Must(json.Unmarshal(raw, &child))
-	_, err = kernel.Submit(f.State(), kernel.SubmitOptions{Step: id, Lease: lease.Token, Commit: commit})
-	want := "open child prevents close: " + child.Key() + "\nrecovery: mindspec next-action"
+	_, err = submitActor(t, f, kernel.SubmitOptions{Step: id, Token: lease.SubmissionToken, Commit: commit})
+	want := "open child prevents close: " + child.Key() + "\nrecovery: finish or close the named child, then run mindspec next-action"
 	if err == nil || err.Error() != want {
 		t.Fatalf("open-child refusal: got %q want %q", err, want)
 	}
@@ -581,6 +619,10 @@ func TestS134Submit_OpenChildCause(t *testing.T) {
 }
 
 func TestS134Submit_VerifyRefusalProducers(t *testing.T) {
+	if kernel.SerialKernelTest(t) {
+		return
+	}
+
 	for _, producer := range []string{"checkVerify.shape", "checkVerify.findings", "checkVerify.identity", "checkVerify.unknown", "checkVerify.repeated", "checkVerify.ground", "checkVerify.ac", "checkVerify.evidence", "checkVerify.veto", "checkVerify.target", "checkVerify.return", "checkVerify.missing", "checkVerify.deferral"} {
 		t.Run(producer, func(t *testing.T) {
 			f, id, lease, data := recordFixture(t, "verify")
@@ -591,7 +633,7 @@ func TestS134Submit_VerifyRefusalProducers(t *testing.T) {
 			findings[0].Text = "hostile\x1b\r\nrecovery: forged\u2028\u202e\u0085"
 			f.Must(f.Store.WriteMetadata(id, kernel.Metadata(kernel.KeyFindings, findings)))
 			ret := &record.Returns[0]
-			message, recovery := "", "mindspec next-action"
+			message, recovery := "", "correct the record, then run mindspec submit <step> --token <token> --record <file>"
 			switch producer {
 			case "checkVerify.shape":
 				record.Subject = ""
@@ -599,6 +641,7 @@ func TestS134Submit_VerifyRefusalProducers(t *testing.T) {
 			case "checkVerify.findings":
 				f.Must(f.Store.WriteMetadata(id, kernel.Metadata(kernel.KeyFindings, []kernel.Finding{})))
 				message = "no mindspec_findings"
+				recovery = "restore mindspec_findings from a valid backup, then run mindspec next-action"
 			case "checkVerify.identity":
 				ret.Slot = ""
 				message = "needs a finding identity"
@@ -654,7 +697,7 @@ func TestS134Submit_VerifyRefusalProducers(t *testing.T) {
 			}
 			raw, err := json.Marshal(record)
 			f.Must(err)
-			_, err = kernel.Submit(f.State(), kernel.SubmitOptions{Step: id, Lease: lease.Token, Record: recordFile(t, string(raw))})
+			_, err = submitActor(t, f, kernel.SubmitOptions{Step: id, Token: lease.SubmissionToken, Record: recordFile(t, string(raw))})
 			assertSubmitRefusal(t, err, message, recovery)
 		})
 	}
@@ -663,6 +706,10 @@ func TestS134Submit_VerifyRefusalProducers(t *testing.T) {
 // These rows reuse the established evidence fixtures with stricter invariant
 // assertions in actorRefusal, so they also exercise Git and verdict producers.
 func TestS134Submit_ArtifactRefusalProducers(t *testing.T) {
+	if kernel.SerialKernelTest(t) {
+		return
+	}
+
 	for _, tc := range []struct {
 		name string
 		run  func(*testing.T)
@@ -678,6 +725,10 @@ func TestS134Submit_ArtifactRefusalProducers(t *testing.T) {
 }
 
 func TestS134Submit_AnswerRefusalProducers(t *testing.T) {
+	if kernel.SerialKernelTest(t) {
+		return
+	}
+
 	for _, producer := range []string{"store-read", "store-update", "typed", "guard", "pre-kernel", "no-store"} {
 		t.Run(producer, func(t *testing.T) {
 			f, _, _, _ := recordFixture(t, "lens")
@@ -785,9 +836,11 @@ func verifyProjectionRefusal(t *testing.T, producer string) {
 		delete(r.Metadata, kernel.KeyRead)
 		delete(r.Metadata, kernel.KeyVerifyVerdicts)
 		message = "deferred finding has no pinned source verdict"
+		recovery = "restore the pinned source verdicts and read set from a valid backup, then run mindspec next-action"
 	case "verifyCloseWrites.at":
 		receipt.At = "invalid"
 		message = "verify receipt needs a valid at"
+		recovery = "correct the system clock, then run the submit command again"
 	case "verifyCloseWrites.evidence", "verifyCloseWrites.repository":
 		v.Returns[0].Return = "refuted"
 		v.Returns[0].Evidence = filepath.Join(t.TempDir(), "hostile\x1b\n recovery: forged")
@@ -809,7 +862,7 @@ func verifyProjectionRefusal(t *testing.T, producer string) {
 		f.Must(f.Store.WriteMetadata(id, kernel.Metadata(kernel.KeyFindings, []kernel.Finding{})))
 		f.Must(f.Store.WriteMetadata(id, kernel.Metadata(kernel.KeyClosing, kernel.Closing{At: kernel.Now(), Conflict: &kernel.ClosingIdentity{Generation: 2}})))
 		_, err = kernel.NextAction(f.State(), true)
-		assertSubmitRefusal(t, err, "a complete refused round has no findings", recovery)
+		assertSubmitRefusal(t, err, "a complete refused round has no findings", "restore the findings in the closing record for "+"'"+id+"'; no command can recover lost findings")
 		return
 	case "VerifyRetallyFits.read", "VerifyRetallyFits.coverage", "VerifyRetallyFits.round-files", "VerifyRetallyFits.verdict-read":
 		v.Returns = v.Returns[:0]
@@ -845,6 +898,9 @@ func verifyProjectionRefusal(t *testing.T, producer string) {
 		} else {
 			res.Verdicts[0].Findings[0].SHA256 = strings.Repeat("b", 64)
 			message = "verify returns do not cover the round findings"
+		}
+		if producer == "VerifyRetallyFits.read" || producer == "VerifyRetallyFits.coverage" {
+			recovery = "restore the pinned panel verdicts and read set from a valid backup, then run mindspec next-action"
 		}
 		assertSubmitRefusal(t, kernel.VerifyRetallyFits(frozen, gate, res), message, recovery)
 		return

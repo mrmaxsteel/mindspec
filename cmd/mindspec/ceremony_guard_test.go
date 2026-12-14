@@ -148,11 +148,13 @@ func TestCeremonyNonInflation_HelpFlags(t *testing.T) {
 			want: setOf("--allow-doc-skew", "--allow-net-deletion", "--help", "--override-adr", "--resolve-merge", "--supersede-adr", "--trace"),
 		},
 
-		{name: "mindspec brief", path: []string{"brief"}, want: setOf("--help", "--trace")},
-		{name: "mindspec next-action", path: []string{"next-action"}, want: setOf("--apply", "--json", "--help", "--trace")},
-		{name: "mindspec lease", path: []string{"lease"}, want: setOf("--renew", "--release", "--take", "--reason", "--help", "--trace")},
-		{name: "mindspec panel submit", path: []string{"panel", "submit"}, want: setOf("--lease", "--file", "--slot", "--round", "--spec", "--help", "--trace")},
-		{name: "mindspec submit", path: []string{"submit"}, want: setOf("--lease", "--record", "--artifact", "--commit", "--answer", "--repair", "--reason", "--help", "--trace")},
+		// The spec selector is an explicit brief and next-action surface.
+		{name: "mindspec brief", path: []string{"brief"}, want: setOf("--help", "--spec", "--trace")},
+		{name: "mindspec next-action", path: []string{"next-action"}, want: setOf("--apply", "--json", "--help", "--spec", "--trace")},
+		// Slot-bound submission needs lease input, tool binding and submission token flags.
+		{name: "mindspec lease", path: []string{"lease"}, want: setOf("--lease", "--lease-file", "--tool-binding", "--renew", "--release", "--take", "--reason", "--help", "--trace")},
+		{name: "mindspec panel submit", path: []string{"panel", "submit"}, want: setOf("--token", "--lease", "--file", "--slot", "--round", "--spec", "--help", "--trace")},
+		{name: "mindspec submit", path: []string{"submit"}, want: setOf("--token", "--lease-file", "--lease", "--record", "--artifact", "--commit", "--answer", "--repair", "--reason", "--help", "--trace")},
 		{
 			name: "mindspec validate",
 			path: []string{"validate"},
@@ -194,7 +196,7 @@ func commandSubcommandNameSet(cmd *cobra.Command) map[string]bool {
 // assertion across Beads 1-3's full surface).
 func TestCeremonyNonInflation_BeadSubcommands(t *testing.T) {
 	gotSub := commandSubcommandNameSet(resolveCommand(t, "bead"))
-	wantSub := setOf("spec", "plan", "worktree", "hygiene", "create-from-plan", "ready-check", "clarify")
+	wantSub := setOf("spec", "plan", "worktree", "hygiene", "create-from-plan", "ready-check", "clarify", "override-adr")
 	assertSetEqual(t, "mindspec bead (subcommands)", gotSub, wantSub)
 
 	gotFlags := commandFlagSet(resolveCommand(t, "bead", "ready-check"))
@@ -204,6 +206,8 @@ func TestCeremonyNonInflation_BeadSubcommands(t *testing.T) {
 	gotClarifyFlags := commandFlagSet(resolveCommand(t, "bead", "clarify"))
 	wantClarifyFlags := setOf("--help", "--trace", "--file")
 	assertSetEqual(t, "mindspec bead clarify", gotClarifyFlags, wantClarifyFlags)
+
+	assertSetEqual(t, "mindspec bead override-adr", commandFlagSet(resolveCommand(t, "bead", "override-adr")), setOf("--reason", "--help", "--trace"))
 }
 
 // TestCeremonyNonInflation_NextFlags pins spec 124 Bead 2's AC-9(i)

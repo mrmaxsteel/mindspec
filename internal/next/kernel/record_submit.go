@@ -51,15 +51,17 @@ func ReplaceCloseWriteHookForTest(kind string, hook CloseWriteHook) func() {
 	}
 }
 
+const correctedRecordRecovery = "correct the record, then run mindspec submit <step> --token <token> --record <file>"
+
 func strictRecord[T any](data []byte) (T, error) {
 	var value T
 	decoder := json.NewDecoder(bytes.NewReader(data))
 	decoder.DisallowUnknownFields()
 	if err := decoder.Decode(&value); err != nil {
-		return value, pathFailure(err, "invalid record: ", "mindspec next-action")
+		return value, pathFailure(err, "invalid record: ", correctedRecordRecovery)
 	}
 	if err := decoder.Decode(new(any)); err != io.EOF {
-		return value, actorFailure("invalid record: expected one JSON value")
+		return value, actorFailure("invalid record: expected one JSON value", correctedRecordRecovery)
 	}
 	return value, nil
 }
@@ -134,7 +136,7 @@ func readRecordBytes(step string, reader io.Reader) (string, error) {
 		return "", recordSizeFailure(step, int64(len(data)))
 	}
 	if !utf8.Valid(data) {
-		return "", actorFailure("record must be valid UTF-8")
+		return "", actorFailure("record must be valid UTF-8", correctedRecordRecovery)
 	}
 	return string(data), nil
 }
@@ -148,10 +150,7 @@ func hasRecord(r Record) bool {
 func recordBytes(r Record) ([]byte, error) {
 	text, present, err := Decode[string](r.Metadata, KeyRecord)
 	if err != nil || !present {
-		return nil, actorFailure("mindspec_record is absent or invalid")
-	}
-	if !utf8.ValidString(text) {
-		return nil, actorFailure("mindspec_record must be valid UTF-8")
+		return nil, actorFailure("mindspec_record is absent or invalid", "restore mindspec_record from a valid backup, then run mindspec next-action")
 	}
 	return []byte(text), nil
 }
@@ -166,7 +165,7 @@ func checkLens(s State, r Record, _ Receipt) (err error) {
 	if t.WorkItem == "" {
 		gateKind = "final_review"
 	}
-	cfg, err := config.Load(s.Root)
+	cfg, err := config.Load(s.configRoot())
 	if err != nil {
 		return pathFailure(err, "cannot resolve lens roster: ", "correct the panel reviewer configuration and retry")
 	}
@@ -198,7 +197,7 @@ func checkLens(s State, r Record, _ Receipt) (err error) {
 		return err
 	}
 	if lens.Step != r.Key() || lens.Lenses == nil {
-		return actorFailure("lens record needs its step and lenses")
+		return actorFailure("lens record needs its step and lenses", correctedRecordRecovery)
 	}
 	// Name every bad entry in one refusal, in record order, then the missing slots in roster order.
 	var bad []string
@@ -248,7 +247,7 @@ func checkVerify(s State, r Record, _ Receipt) error {
 		return err
 	}
 	if v.Step != r.Key() || v.Subject != subject.Commit || len(v.Returns) == 0 {
-		return actorFailure("verify record needs its step, subject and returns")
+		return actorFailure("verify record needs its step, subject and returns", correctedRecordRecovery)
 	}
 	if _, err := activeActorRound(s, r); err != nil {
 		return err
@@ -258,7 +257,7 @@ func checkVerify(s State, r Record, _ Receipt) error {
 		return err
 	}
 	if !present || len(findings) == 0 {
-		return actorFailure("verify step has no mindspec_findings")
+		return actorFailure("verify step has no mindspec_findings", "restore mindspec_findings from a valid backup, then run mindspec next-action")
 	}
 	identity := func(slot string, round int, finding, sha string) string {
 		return fmt.Sprintf("%s/%d/%s/%s", slot, round, finding, sha)
@@ -270,12 +269,12 @@ func checkVerify(s State, r Record, _ Receipt) error {
 	seen := map[string]bool{}
 	for _, ret := range v.Returns {
 		if ret.Slot == "" || ret.Round < 1 || ret.Finding == "" || ret.FindingSHA256 == "" {
-			return actorFailure("verify return needs a finding identity")
+			return actorFailure("verify return needs a finding identity", correctedRecordRecovery)
 		}
 		key := identity(ret.Slot, ret.Round, ret.Finding, ret.FindingSHA256)
 		finding, ok := expected[key]
 		if !ok || seen[key] {
-			return actorFailure("verify record has an unknown or repeated finding: " + key)
+			return actorFailure("verify record has an unknown or repeated finding: "+key, correctedRecordRecovery)
 		}
 		seen[key] = true
 		switch ret.Return {
@@ -285,17 +284,17 @@ func checkVerify(s State, r Record, _ Receipt) error {
 				return termsafe.NewFailure("refuted finding needs a valid ground: disproven, not-load-bearing or out_of_acceptance_scope", verifyGroundRecovery)
 			}
 			if ret.Ground == "out_of_acceptance_scope" && !verifyAcceptanceExists(s, ret.AC) {
-				return actorFailure("out_of_acceptance_scope needs ac that names an acceptance criterion in the owning spec")
+				return actorFailure("out_of_acceptance_scope needs ac that names an acceptance criterion in the owning spec", correctedRecordRecovery)
 			}
 			if strings.TrimSpace(ret.Reason) == "" || !recordEvidenceResolves(s.Root, ret.Evidence) {
-				return actorFailure("refuted finding needs reason and resolving evidence")
+				return actorFailure("refuted finding needs reason and resolving evidence", correctedRecordRecovery)
 			}
 		case "deferred":
 			if ret.Finding == "veto" {
-				return actorFailure("a veto cannot be deferred")
+				return actorFailure("a veto cannot be deferred", correctedRecordRecovery)
 			}
 			if strings.TrimSpace(ret.Reason) == "" || ret.Target == "" {
-				return actorFailure("deferred finding needs reason and target")
+				return actorFailure("deferred finding needs reason and target", correctedRecordRecovery)
 			}
 			t, _, _ := r.Tuple()
 			if err := bead.CheckDeferral(ret.Target, s.Epic, t.WorkItem, []string{finding.Text}, panel.RedactFindingPaths); err != nil {
@@ -306,12 +305,12 @@ func checkVerify(s State, r Record, _ Receipt) error {
 				return pathFailure(err, "", "mindspec next-action")
 			}
 		default:
-			return actorFailure("verify return must be reproduced, refuted or deferred")
+			return actorFailure("verify return must be reproduced, refuted or deferred", correctedRecordRecovery)
 		}
 	}
 	for key := range expected {
 		if !seen[key] {
-			return actorFailure("verify record is missing finding: " + key)
+			return actorFailure("verify record is missing finding: "+key, correctedRecordRecovery)
 		}
 	}
 	return nil
@@ -353,7 +352,7 @@ func recordCloseWrites(s State, r Record, receipt Receipt, pending map[string]an
 			return receipt, err
 		}
 		if has && pin.Conflict != nil {
-			return receipt, actorFailure("mindspec_closing has a conflict")
+			return receipt, actorFailure("mindspec_closing has a conflict", "mindspec next-action --apply")
 		}
 		if has {
 			receipt.At = pin.At.UTC().Format(timeLayout)
@@ -373,6 +372,12 @@ func recordCloseWrites(s State, r Record, receipt Receipt, pending map[string]an
 	projected := s.Clone()
 	for _, w := range writes {
 		if w.Kind == "panel" && w.Panel != nil {
+			if info, err := os.Stat(w.Panel.Dir); err != nil && !os.IsNotExist(err) || err == nil && !info.IsDir() {
+				return receipt, pathFailure(fmt.Errorf("panel directory is unavailable"), "cannot append verify dispositions: ", "restore the panel ledger, then retry submit")
+			}
+			if info, err := os.Stat(filepath.Join(w.Panel.Dir, panel.FileName)); err != nil && !os.IsNotExist(err) || err == nil && info.IsDir() {
+				return receipt, pathFailure(fmt.Errorf("panel snapshot is unavailable"), "cannot write verify panel snapshot: ", "restore the panel directory, then retry submit")
+			}
 			data, err := json.MarshalIndent(w.Panel.Snapshot, "", "  ")
 			if err != nil {
 				return receipt, pathFailure(err, "cannot encode verify panel snapshot: ", "correct the verify record and retry submit")
@@ -394,7 +399,7 @@ func recordCloseWrites(s State, r Record, receipt Receipt, pending map[string]an
 			continue
 		}
 		if w.Kind != "metadata" {
-			return receipt, actorFailure("record close hook must return metadata or panel writes")
+			return receipt, actorFailure("record close hook must return metadata or panel writes", "correct the record close hook, then run the submit command again")
 		}
 		if err := overlay(&projected, w); err != nil {
 			return receipt, err
@@ -424,7 +429,7 @@ func recordCloseWrites(s State, r Record, receipt Receipt, pending map[string]an
 			if err := s.Store.WriteMetadata(r.Key(), Metadata(KeyClosing, pin)); err != nil {
 				return receipt, err
 			}
-			return receipt, actorFailure("mindspec_closing differs from this submission")
+			return receipt, actorFailure("mindspec_closing differs from this submission", "mindspec next-action --apply")
 		}
 		if !has {
 			if err := s.Store.WriteMetadata(r.Key(), Metadata(KeyClosing, pin)); err != nil {
@@ -454,14 +459,14 @@ func checkClosingConflict(s State, r Record) error {
 		return err
 	}
 	if fresh == nil {
-		return actorFailure("mindspec_closing step is absent")
+		return actorFailure("mindspec_closing step is absent", "restore the step from a valid backup, then run the submit command again")
 	}
 	pin, _, err := Decode[Closing](fresh.Metadata, KeyClosing)
 	if err != nil {
 		return err
 	}
 	if pin.Conflict != nil {
-		return actorFailure("mindspec_closing has a conflict")
+		return actorFailure("mindspec_closing has a conflict", "mindspec next-action --apply")
 	}
 	return nil
 }

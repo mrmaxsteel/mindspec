@@ -41,7 +41,7 @@ func TestWorkflowDispatchFailure(t *testing.T) {
  args={slug:'p',target:'main'};
  const slots=[{slot:'R1',kind:'harness',status:'missing'},{slot:'R2',kind:'harness',status:'final'}];
  let checkouts=0, reviewers=0;
- cli=async(verb)=>{if(verb===CHECKOUT)checkouts++; if(verb===`+verb+`)return {exit:2,stdout:'',stderr:'disk unavailable\n\x1b[31m'+ 'x'.repeat(500)}; return {exit:0,stdout:'/slot'};};
+ cli=async(verb)=>{if(verb===CHECKOUT)checkouts++; if(verb===`+verb+`)return {exit:2,stdout:'',stderr:'disk unavailable\n\x1b[31m'+ 'x'.repeat(500)}; return {exit:0,stdout:'/slot\nfixture_token'};};
  agent=async()=>{reviewers++};
  roster=async()=>({slots});
  const results=await Promise.all(slots.map(runSlot));
@@ -116,26 +116,19 @@ func TestWorkflowCreateRefusal(t *testing.T) {
 	}
 }
 func TestWorkflowProcessFailures(t *testing.T) {
-	t.Run("recover verify failure preserves sibling", func(t *testing.T) {
-		workflowUnit(t, `cli=async()=>({exit:0,stdout:'',stderr:''});
- roster=async()=>{throw new Error('verify unavailable')};
+	t.Run("damaged slot preserves sibling", func(t *testing.T) {
+		workflowUnit(t, `let calls=0; cli=async()=>{calls++;throw Error('damaged slot ran a command')};
+ roster=async()=>{calls++;throw Error('damaged slot read roster')};
+ const damaged={slot:'R1',kind:'process',status:'damaged'};
  const sibling={slot:'R2',kind:'process',status:'final'};
- const results=await Promise.all([runSlot({slot:'R1',kind:'process',status:'damaged'}),runSlot(sibling)]);
- if(results[0].error!=='verify unavailable' || results[0].slot!=='R1' || results[1]!==sibling)throw Error(JSON.stringify(results));`)
+ const results=await Promise.all([runSlot(damaged),runSlot(sibling)]);
+ if(calls!==0 || results[0]!==damaged || results[1]!==sibling)throw Error(JSON.stringify(results));`)
 	})
-	for _, verb := range []string{"LAUNCH", "RECOVER"} {
-		status := "missing"
-		if verb == "RECOVER" {
-			status = "damaged"
-		}
-		workflowUnit(t, fmt.Sprintf(`const slot={slot:'R1',kind:'process',status:%q};
+	workflowUnit(t, `const slot={slot:'R1',kind:'process',status:'missing'};
  cli=async()=>({exit:2,stdout:'',stderr:'refused\n\x1b[31m'+ 'x'.repeat(500)});
  const result=await runSlot(slot);
- if(result.slot!=='R1' || !result.error.includes('refused') || !result.error.includes(%q) || result.error.includes('\x1b') || result.error.length>260)throw Error(JSON.stringify(result));`, status, strings.ToLower(verb)))
-	}
-	workflowUnit(t, `cli=async()=>({exit:0,stdout:'',stderr:''}); roster=async()=>({slots:[]});
- const result=await runSlot({slot:'R1',kind:'process',status:'damaged'});
- if(result.slot!=='R1' || !result.error?.includes('disappeared'))throw Error(JSON.stringify(result));`)
+ if(result.slot!=='R1' || !result.error.includes('refused') || !result.error.includes('launch') || result.error.includes('\x1b') || result.error.length>260)throw Error(JSON.stringify(result));`)
+
 }
 func TestWorkflowVerifyObjectError(t *testing.T) {
 	workflowUnit(t, `cli=async()=>({stdout:JSON.stringify({error:{reason:'bad\n\x1b[31m'}}),exit:2});
@@ -143,7 +136,7 @@ func TestWorkflowVerifyObjectError(t *testing.T) {
 }
 
 func TestWorkflowProcessLaunchRetry(t *testing.T) {
-	for _, status := range []string{"launch_failed", "draft", "unsubmitted", "void", "malformed"} {
+	for _, status := range []string{"launch_failed", "draft", "unsubmitted", "void", "no_result", "malformed"} {
 		for _, failsAgain := range []bool{false, true} {
 			t.Run(fmt.Sprintf("%s/secondFails=%t", status, failsAgain), func(t *testing.T) {
 				workflowUnit(t, fmt.Sprintf(`let launches=0;
@@ -161,7 +154,7 @@ func TestWorkflowReviewerRejectionRetry(t *testing.T) {
 		t.Run(thrown, func(t *testing.T) {
 			workflowUnit(t, `args={slug:'p',target:'main'};
  let reviewers=0;
- cli=async(verb)=>({exit:0,stdout:verb===CHECKOUT?'/slot':buildCommand(SUBMIT,{slotDir:'/slot',attempt:1})});
+ cli=async(verb)=>({exit:0,stdout:verb===CHECKOUT?'/slot\nfixture_token':buildCommand(SUBMIT,{slotDir:'/slot',attempt:1})});
  agent=async()=>{reviewers++;throw `+thrown+`};
  roster=async()=>({slots:[{slot:'R1',kind:'harness',status:'unsubmitted'}]});
  const result=await runSlot({slot:'R1',kind:'harness',status:'missing'});
@@ -173,7 +166,7 @@ func TestWorkflowReviewerRejectionRetry(t *testing.T) {
 			workflowUnit(t, fmt.Sprintf(`args={slug:'p',target:'main'};
  let reviewers=0;
  // Keep the real setup/binding path.
- cli=async(verb)=>({exit:0,stdout:verb===CHECKOUT?'/slot':buildCommand(SUBMIT,{slotDir:'/slot',attempt:1})});
+ cli=async(verb)=>({exit:0,stdout:verb===CHECKOUT?'/slot\nfixture_token':buildCommand(SUBMIT,{slotDir:'/slot',attempt:1})});
  agent=async()=>{reviewers++;if(%t)throw 'reviewer crash';};
  roster=async()=>({slots:[{slot:'R1',kind:'harness',status:reviewers===2?'final':'unsubmitted'}]});
  const result=await runSlot({slot:'R1',kind:'harness',status:'missing'});
@@ -188,7 +181,7 @@ func TestWorkflowReviewerRejectionRetry(t *testing.T) {
 func TestWorkflowSubmitBindingFailure(t *testing.T) {
 	workflowUnit(t, `args={slug:'p',target:'main'};
  let commands=0,reviewers=0;
- cli=async(verb)=>{commands++;return {exit:0,stdout:verb===CHECKOUT?'/slot':'no bound command'}};
+ cli=async(verb)=>{commands++;return {exit:0,stdout:verb===CHECKOUT?'/slot\nfixture_token':'no bound command'}};
  agent=async()=>{reviewers++};
  const result=await runSlot({slot:'R1',kind:'harness',status:'missing'});
  if(commands!==2 || reviewers!==0 || !result.error?.includes('one bound submission'))throw Error(JSON.stringify({commands,reviewers,result}));`)

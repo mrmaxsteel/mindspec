@@ -98,6 +98,8 @@ func walkSubcommands(t *testing.T, parent *cobra.Command, subSeen *int) {
 // not dropped.
 func TestRedactEnum_PrimaryCapturePaths(t *testing.T) {
 	keeps := []redact.Event{
+		{Command: "bead", Subcommand: "override-adr", OS: "darwin", Version: "dev"},
+		{Command: "repair", Subcommand: "requirements-digest", OS: "darwin", Version: "dev"},
 		{Command: "approve", Subcommand: "impl", OS: "darwin", Version: "dev", EscapeHatch: "override-adr"},
 		{Command: "bead", Subcommand: "spec", OS: "linux", Version: "dev"},
 		{Command: "context", Subcommand: "bead", OS: "windows", Version: "dev"},

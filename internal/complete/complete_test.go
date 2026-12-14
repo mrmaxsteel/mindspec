@@ -3179,8 +3179,11 @@ func TestOverrideUnblocks(t *testing.T) {
 	var metaCalls []map[string]interface{}
 	var metaBeadIDs []string
 	metaSeenBeforeCompleteBead := false
+	gatesSeenBeforeMerge := false
 	completeMergeMetadataFn = func(id string, updates map[string]interface{}) error {
-		if len(mock.CallsTo("CompleteBead")) == 0 {
+		if _, gates := updates[completeGatesKey]; gates {
+			gatesSeenBeforeMerge = len(mock.CallsTo("MergeBead")) == 0 && updates["mindspec_adr_override"] == "wip — core ADR coming in followup"
+		} else if len(mock.CallsTo("CompleteBead")) == 0 {
 			metaSeenBeforeCompleteBead = true
 		}
 		metaBeadIDs = append(metaBeadIDs, id)
@@ -3235,11 +3238,10 @@ func TestOverrideUnblocks(t *testing.T) {
 		t.Fatalf("expected an mindspec_adr_override_reason write; got %v", metaCalls)
 	}
 
-	// Strict ordering: the metadata-write seam was NEVER invoked
-	// before CompleteBead during this Run (panel CONSENSUS revision 4
-	// carried forward to spec 087 Bead 3 — the seam check above
-	// records every entry-time observation of whether CompleteBead
-	// had been called).
+	// Gate evidence and the override precede merge. The audit follows cleanup.
+	if !gatesSeenBeforeMerge {
+		t.Error("expected gate evidence and the override before MergeBead")
+	}
 	if metaSeenBeforeCompleteBead {
 		t.Error("override metadata write occurred before CompleteBead — panel CONSENSUS rev 4 violation")
 	}

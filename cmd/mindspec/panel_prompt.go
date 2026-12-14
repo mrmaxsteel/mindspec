@@ -5,6 +5,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"github.com/mrmaxsteel/mindspec/internal/phase"
 	"path/filepath"
 
 	"github.com/mrmaxsteel/mindspec/internal/config"
@@ -13,6 +14,7 @@ import (
 	"github.com/mrmaxsteel/mindspec/internal/panel"
 	"github.com/mrmaxsteel/mindspec/internal/rules"
 	"github.com/mrmaxsteel/mindspec/internal/termsafe"
+	"github.com/mrmaxsteel/mindspec/internal/workspace"
 	"github.com/spf13/cobra"
 )
 
@@ -21,6 +23,7 @@ var fileAtRefForPanelBriefFn = func(root, sha, path string) ([]byte, bool, error
 }
 
 func resolvePanelBriefRegions(root, specDir, specID, sha, gate string, cfg *config.Config) (panel.BriefRegions, error) {
+	phase.ObserveOperation("region")
 	acceptance := cfg.GateAcceptance(gate)
 	regions := panel.BriefRegions{Question: acceptance.Question, NotBlocking: acceptance.NotBlocking, SpecACs: "none (adhoc panel)"}
 	conduct, err := rules.Filter("reviewer", gate)
@@ -32,15 +35,23 @@ func resolvePanelBriefRegions(root, specDir, specID, sha, gate string, cfg *conf
 	}
 	read := func(path string) ([]byte, bool, error) { return fileAtRefForPanelBriefFn(root, sha, path) }
 	if specID != "" {
-		specPath, err := filepath.Rel(root, filepath.Join(specDir, "spec.md"))
+		tree := workspace.TreeRootForSpecDir(specDir)
+		if tree == "" {
+			tree = root
+		}
+		specPath, err := filepath.Rel(tree, filepath.Join(specDir, "spec.md"))
 		if err != nil {
 			return regions, err
 		}
-		data, _, err := read(filepath.ToSlash(specPath))
+		data, present, err := read(filepath.ToSlash(specPath))
 		if err != nil {
 			return regions, guard.NewFailure("cannot read reviewed acceptance criteria: "+termsafe.Escape(err.Error()), "check the reviewed commit and run panel create again")
 		}
-		regions.SpecACs = panel.AcceptanceCriteriaSection(string(data))
+		if present {
+			regions.SpecACs = panel.AcceptanceCriteriaSection(string(data))
+		} else {
+			regions.SpecACs = "no acceptance criteria section found"
+		}
 	}
 	if err := panel.ValidateBriefRegions(regions, read); err != nil {
 		return regions, err

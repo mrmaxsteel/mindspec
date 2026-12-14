@@ -32,7 +32,7 @@ func TestS134PanelRefute_RetiredHistory(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "verify.json")
 	f.Must(os.WriteFile(path, data, 0600))
 	newSubject := ""
-	_, err = kernel.Submit(f.State(), kernel.SubmitOptions{Step: v.Step, Lease: lease.Token, Record: path, BeforeClose: func(kernel.State, kernel.Receipt) error {
+	_, err = kernel.Submit(f.State(), kernel.SubmitOptions{Step: v.Step, Token: lease.SubmissionToken, Record: path, BeforeClose: func(kernel.State, kernel.Receipt) error {
 		actorCmdGit(t, f, "symbolic-ref", "HEAD", "refs/heads/bead/"+f.Items[0])
 		rebindWrite(t, f.Root, "later.txt", "changed subject\n")
 		actorCmdGit(t, f, "add", "--", "later.txt")
@@ -91,7 +91,8 @@ func TestS134PanelRefute_CrashTake(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "verify.json")
 	f.Must(os.WriteFile(path, data, 0600))
 	killed := errors.New("killed after close writes")
-	_, err = kernel.Submit(f.State(), kernel.SubmitOptions{Step: v.Step, Lease: lease.Token, Record: path, BeforeClose: func(kernel.State, kernel.Receipt) error { return killed }})
+	kerneltest.FailCloseOnce(f, v.Step, killed)
+	_, err = kernel.Submit(f.State(), kernel.SubmitOptions{Step: v.Step, Token: lease.SubmissionToken, Record: path})
 	if !errors.Is(err, killed) {
 		t.Fatalf("crash seam did not run: %v", err)
 	}
@@ -101,9 +102,13 @@ func TestS134PanelRefute_CrashTake(t *testing.T) {
 	data, err = json.Marshal(v)
 	f.Must(err)
 	f.Must(os.WriteFile(path, data, 0600))
-	_, err = kernel.Submit(f.State(), kernel.SubmitOptions{Step: v.Step, Lease: lease.Token, Record: path})
+	beforeRetry := kerneltest.Snapshot(t, f)
+	_, err = kernel.Submit(f.State(), kernel.SubmitOptions{Step: v.Step, Token: lease.SubmissionToken, Record: path})
 	if err == nil || !strings.Contains(err.Error(), "mindspec_closing") {
 		t.Fatalf("generation 2 overwrote generation 1's closing pin: %v", err)
+	}
+	if kerneltest.Snapshot(t, f) != beforeRetry {
+		t.Fatal("conflicting submission changed the store")
 	}
 	v2 := kernelPanelVerifyRecord(t, f, gate, 1)
 	kernelPanelSubmitVerify(t, f, v2)
@@ -145,7 +150,7 @@ func kernelPanelSubmitVerify(t *testing.T, f *kerneltest.Fixture, v kernel.Verif
 	f.Must(err)
 	path := filepath.Join(t.TempDir(), "verify.json")
 	f.Must(os.WriteFile(path, data, 0600))
-	out, err := kernel.Submit(f.State(), kernel.SubmitOptions{Step: v.Step, Lease: lease.Token, Record: path})
+	out, err := kernel.Submit(f.State(), kernel.SubmitOptions{Step: v.Step, Token: lease.SubmissionToken, Record: path})
 	f.Must(err)
 	return out
 }
@@ -214,7 +219,7 @@ func TestS134VerifyCmd_Shape(t *testing.T) {
 			old := submitCommandStateFn
 			submitCommandStateFn = func(string, string) (kernel.State, error) { return f.State(), nil }
 			t.Cleanup(func() { submitCommandStateFn = old })
-			out, err := kernelPanelRun(t, submitCmd, v.Step, "--lease", lease.Token, "--record", path)
+			out, err := s135RunInput(t, submitCmd, lease.SubmissionToken+"\n", v.Step, "--token", "-", "--record", path)
 			kernelPanelRefusal(t, out, err, want)
 			r := kernelPanelRecord(t, f, v.Step)
 			if r.Status == "closed" || r.Metadata[kernel.KeyClosing] != nil {
@@ -373,7 +378,7 @@ func TestS134VerifyCmd_FrozenRoundCreate(t *testing.T) {
 	actorCmdGit(t, f, "add", "--", "fixed.txt")
 	actorCmdGit(t, f, "-c", "user.name=Kernel Test", "-c", "user.email=kernel@example.invalid", "commit", "-qm", "fix finding")
 	commit := actorCmdGit(t, f, "rev-parse", "HEAD")
-	_, err = kernel.Submit(f.State(), kernel.SubmitOptions{Step: fix, Lease: lease.Token, Commit: commit})
+	_, err = kernel.Submit(f.State(), kernel.SubmitOptions{Step: fix, Token: lease.SubmissionToken, Commit: commit})
 	f.Must(err)
 	kernelPanelDraftLens(t, f, gate)
 	out, err = kernelPanelCreate(t, f, "1")

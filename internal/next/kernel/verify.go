@@ -50,8 +50,8 @@ func returnsCover(findings []Finding, returns []VerifyReturn) bool {
 	return len(expected) == 0
 }
 
-// roundFindings uses the counted tally for findings and the actual file bytes
-// for veto identity and the read set. It never stores a shortened finding.
+// roundFindings uses the counted tally for findings and the full redacted
+// rationale and changes for veto identity. The read set pins the record bytes.
 func roundFindings(s State, res *panel.Result) ([]Finding, map[string]string, error) {
 	// The stored slot records are the authority, as in the tally. A fresh
 	// clone with no verdict file reads the same bytes.
@@ -67,9 +67,19 @@ func roundFindings(s State, res *panel.Result) ([]Finding, map[string]string, er
 	if root == "" {
 		root = s.Root
 	}
+	// Both paths may name the same checkout through different symlink aliases.
+	// Freeze repository-relative keys so a later CLI read has the same read set.
+	root, err = filepath.EvalSymlinks(root)
+	if err != nil {
+		return nil, nil, pathFailure(err, "cannot locate round verdict: ", "restore the panel directory and retry")
+	}
+	dir, err := filepath.EvalSymlinks(res.Dir)
+	if err != nil {
+		return nil, nil, pathFailure(err, "cannot locate round verdict: ", "restore the panel directory and retry")
+	}
 	read := map[string]string{}
 	for name, data := range bytesByName {
-		rel, err := filepath.Rel(root, filepath.Join(res.Dir, name))
+		rel, err := filepath.Rel(root, filepath.Join(dir, name))
 		if err != nil {
 			return nil, nil, pathFailure(err, "cannot locate round verdict: ", "restore the panel directory and retry")
 		}
@@ -79,10 +89,15 @@ func roundFindings(s State, res *panel.Result) ([]Finding, map[string]string, er
 	addVeto := func(v panel.Verdict) {
 		data := bytesByName[v.File]
 		var payload panel.FindingVerdict
-		if parsed, err := panel.ParseVerdictV2(data); err == nil {
-			payload = parsed.FindingVerdict()
+		parsed := false
+		if verdict, err := panel.ParseStoredVerdictV2(data); err == nil {
+			payload.Rationale, parsed = verdict.Rationale, true
+			for _, change := range verdict.ConcreteChangesRequired {
+				payload.ConcreteChangesRequired = append(payload.ConcreteChangesRequired, change.Text)
+			}
 		} else {
-			_ = json.Unmarshal(data, &payload)
+			err := json.Unmarshal(data, &payload)
+			parsed = res.VerdictSchema != 2 && err == nil
 		}
 		texts := append([]string{payload.Rationale}, payload.ConcreteChangesRequired...)
 		hasText := false
@@ -91,10 +106,14 @@ func roundFindings(s State, res *panel.Result) ([]Finding, map[string]string, er
 			texts[i] = panel.RedactFindingPaths(text)
 		}
 		text := strings.Join(texts, "\n")
+		identity := recordDigest(data)
+		if parsed {
+			identity, _ = panel.FindingIdentity(payload, "veto")
+		}
 		if !hasText {
 			text = "the verdict file gives no reason"
 		}
-		findings = append(findings, Finding{Slot: v.Slot, Round: v.Round, Finding: "veto", FindingSHA256: recordDigest(data), Text: text})
+		findings = append(findings, Finding{Slot: v.Slot, Round: v.Round, Finding: "veto", FindingSHA256: identity, Text: text})
 	}
 	for _, v := range res.Verdicts {
 		if v.Verdict == panel.VerdictReject || v.HardBlock {
@@ -289,10 +308,10 @@ func VerifyRetallyFits(s State, gate string, res *panel.Result) error {
 	}
 	sort.Strings(changed)
 	if len(changed) != 0 {
-		return actorFailure("verify read set differs at: " + strings.Join(changed, ", "))
+		return actorFailure("verify read set differs at: "+strings.Join(changed, ", "), "restore the pinned panel verdicts and read set from a valid backup, then run mindspec next-action")
 	}
 	if !ok || !returnsContain(findings, returns) {
-		return actorFailure("verify returns do not cover the round findings")
+		return actorFailure("verify returns do not cover the round findings", "restore the pinned panel verdicts and read set from a valid backup, then run mindspec next-action")
 	}
 	return nil
 }
@@ -345,6 +364,25 @@ func verifyPrior(s State, round GateRound) GateRound {
 	return round
 }
 
+func relativeVerifyEvidence(root, evidence string) (string, error) {
+	if !filepath.IsAbs(evidence) {
+		return evidence, nil
+	}
+	resolved, err := filepath.EvalSymlinks(evidence)
+	if err != nil {
+		return "", pathFailure(err, "cannot resolve verify evidence: ", "give a resolving repository path, commit or HTTPS URL")
+	}
+	root, err = filepath.EvalSymlinks(root)
+	if err != nil {
+		return "", pathFailure(err, "cannot resolve verify repository: ", "restore access to the repository and retry submit")
+	}
+	relative, err := filepath.Rel(root, resolved)
+	if err != nil {
+		return "", pathFailure(err, "cannot locate verify evidence: ", "give a resolving repository path, commit or HTTPS URL")
+	}
+	return filepath.ToSlash(relative), nil
+}
+
 func verifyCloseWrites(s State, r Record, receipt Receipt) ([]Write, error) {
 	data, err := recordBytes(r)
 	if err != nil {
@@ -381,7 +419,7 @@ func verifyCloseWrites(s State, r Record, receipt Receipt) ([]Write, error) {
 		return nil, pathFailure(err, "cannot read verify panel: ", "restore the panel directory and retry submit")
 	}
 	if res == nil || res.Panel == nil || res.Intact() != nil {
-		return nil, actorFailure("verify close needs an intact registered panel")
+		return nil, actorFailure("verify close needs an intact registered panel", "restore the gate registration and panel directory from a valid backup, then run mindspec next-action")
 	}
 	p := *res.Panel
 	p.Refutations = append([]panel.Refutation{}, p.Refutations...)
@@ -416,21 +454,9 @@ func verifyCloseWrites(s State, r Record, receipt Receipt) ([]Write, error) {
 		row := panel.DispositionRow{Record: panel.RecordDisposition, Spec: panel.RecordSpec(p), Gate: p.Gate, Panel: registration.Slug, Reviewer: ret.Slot, Model: res.ReviewerModel(ret.Slot), Severity: "blocking", Summary: termsafe.Escape(text), ConvergentWith: []string{}, CreatedAt: receipt.At, Round: &ret.Round}
 		var event any
 		if ret.Return == "refuted" {
-			evidence := ret.Evidence
-			if filepath.IsAbs(evidence) {
-				resolved, err := filepath.EvalSymlinks(evidence)
-				if err != nil {
-					return nil, pathFailure(err, "cannot resolve verify evidence: ", "give a resolving repository path, commit or HTTPS URL")
-				}
-				root, err := filepath.EvalSymlinks(s.Root)
-				if err != nil {
-					return nil, pathFailure(err, "cannot resolve verify repository: ", "restore access to the repository and retry submit")
-				}
-				relative, err := filepath.Rel(root, resolved)
-				if err != nil {
-					return nil, pathFailure(err, "cannot locate verify evidence: ", "give a resolving repository path, commit or HTTPS URL")
-				}
-				evidence = filepath.ToSlash(relative)
+			evidence, err := relativeVerifyEvidence(s.Root, ret.Evidence)
+			if err != nil {
+				return nil, err
 			}
 			ref := panel.Refutation{Slot: ret.Slot, Round: ret.Round, Finding: ret.Finding, FindingSHA256: ret.FindingSHA256, FindingText: text, Ground: ret.Ground, AC: ret.AC, Reason: ret.Reason, Evidence: evidence, By: r.Key(), CreatedAt: receipt.At, VerifyStep: r.Key(), Enrolled: true}
 			event = panel.RefutationRecord{Record: panel.RecordRefutation, Spec: panel.RecordSpec(p), Panel: registration.Slug, Refutation: ref}
@@ -453,7 +479,7 @@ func verifyCloseWrites(s State, r Record, receipt Receipt) ([]Write, error) {
 				}
 			}
 			if source == "" {
-				return nil, actorFailure("deferred finding has no pinned source verdict")
+				return nil, actorFailure("deferred finding has no pinned source verdict", "restore the pinned source verdicts and read set from a valid backup, then run mindspec next-action")
 			}
 			d := panel.Deferral{Slot: ret.Slot, Round: ret.Round, Finding: ret.Finding, FindingSHA256: ret.FindingSHA256, FindingText: text, Bead: ret.Target, By: r.Key(), CreatedAt: receipt.At, VerifyStep: r.Key(), Enrolled: true, SourceVerdict: panel.VerdictRequestChanges, SourceFileSHA256: source}
 			event = panel.DeferralRecord{Record: panel.RecordDeferral, Spec: panel.RecordSpec(p), Panel: registration.Slug, Deferral: d}
@@ -467,7 +493,7 @@ func verifyCloseWrites(s State, r Record, receipt Receipt) ([]Write, error) {
 			}
 			at, err := time.Parse(time.RFC3339Nano, receipt.At)
 			if err != nil {
-				return nil, actorFailure("verify receipt needs a valid at")
+				return nil, actorFailure("verify receipt needs a valid at", "correct the system clock, then run the submit command again")
 			}
 			dr := DeferRecord{Panel: registration.Slug, Round: ret.Round, Slot: ret.Slot, Finding: ret.Finding, FindingSHA256: ret.FindingSHA256, To: ret.Target, Reason: ret.Reason, At: at.UTC(), SourceVerdict: d.SourceVerdict, SourceFileSHA256: source, VerifyStep: r.Key()}
 			found = false
@@ -526,6 +552,9 @@ func verifyApply(s State) (Changes, error) {
 			}
 		}
 		if len(reproduced) == 0 {
+			if completionHoldsGate(s, t.WorkItem, false) {
+				continue
+			}
 			if !hasOpenChild(s, gate) && round.Judged != nil && round.Judged.Value == "re-panel" {
 				writes, err := scopedRoundWrites(s, gate, round)
 				if err != nil {

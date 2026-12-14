@@ -525,7 +525,7 @@ func TestNextSelection_PositionalEmitOnly_BypassesSpecFilter(t *testing.T) {
 	}
 	requireText(t, out, "**Bead**: epic-129.1", "SR-1:", "SR-2:", "SR-3:", "SR-4:", "SR-5:",
 		"`NOT READY: epic-129.1`", "Anti-browbeat rule", "Independent re-derivation rule",
-		"(none: this is a first dispatch)", "`mindspec complete epic-129.1 --check`")
+		"(none: this is a first dispatch)", "Run the plan verification commands")
 	if strings.Contains(out, "readiness not checked") {
 		t.Fatalf("ready item still prints the old bypass line:\n%s", out)
 	}
@@ -1150,6 +1150,6 @@ func TestNextSelection_PositionalEmitOnly_MovedSkillPins(t *testing.T) {
 		"A bare \"it is ready\" never resolves a reason",
 		"do your own SR-1 to SR-5 review first",
 		"The stored record is supporting evidence, not a closed list",
-		"Before you return, run `mindspec complete epic-129.1 --check`.",
+		"Do not classify an infrastructure failure as NOT READY.",
 	)
 }

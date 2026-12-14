@@ -370,6 +370,7 @@ var instructKernelStateFn = func(root, spec string) (*kernel.State, error) {
 		return nil, nil
 	}
 	store := kernel.NewStore(root, "", nil)
+	store.Spec = spec
 	rows, err := store.All()
 	if err != nil {
 		return nil, err
@@ -383,7 +384,8 @@ var instructKernelStateFn = func(root, spec string) (*kernel.State, error) {
 			continue
 		}
 		dir := filepath.Join(workspace.SpecsDir(root), spec)
-		s, err := kernel.ReadState(kernel.NewStore(root, r.ID, nil), spec, dir)
+		store.Epic = r.ID
+		s, err := kernel.ReadState(store, spec, dir)
 		if err != nil {
 			return nil, err
 		}

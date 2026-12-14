@@ -5,6 +5,7 @@ import (
 
 	"github.com/mrmaxsteel/mindspec/internal/next/kernel/kernelid"
 	"github.com/mrmaxsteel/mindspec/internal/panel"
+	"github.com/mrmaxsteel/mindspec/internal/termsafe"
 )
 
 const decisionTitle = "decision: halt stops the spec and every work item"
@@ -157,7 +158,8 @@ func refusedRound(s State) (Changes, error) {
 					return c, err
 				}
 				sub, _, _ := Decode[Subject](v.Metadata, KeySubject)
-				if pin.Conflict == nil && sub.Commit == reviewSubject(round) && (!passed(s, v) || returnsCover(findings, returns)) {
+				interrupted := pin.RecordSHA256 != "" && !passed(s, v)
+				if !interrupted && pin.Conflict == nil && sub.Commit == reviewSubject(round) && (!passed(s, v) || returnsCover(findings, returns)) {
 					continue
 				}
 				c.Writes = append(c.Writes, retireVerify(s, round.Verify)...)
@@ -166,7 +168,7 @@ func refusedRound(s State) (Changes, error) {
 					c.Writes = append(c.Writes, Write{Kind: "metadata", ID: gate, Metadata: Metadata(KeyRound, round)})
 					continue
 				}
-				if pin.Conflict != nil {
+				if interrupted || pin.Conflict != nil {
 					sources, _, err = Decode[VerifyVerdictSources](v.Metadata, KeyVerifyVerdicts)
 					if err != nil {
 						return c, err
@@ -185,7 +187,7 @@ func refusedRound(s State) (Changes, error) {
 				continue
 			}
 			if len(findings) == 0 {
-				return Changes{}, actorFailure("internal error: a complete refused round has no findings")
+				return Changes{}, termsafe.NewFailure("internal error: a complete refused round has no findings", "restore the findings in the closing record for "+briefQuote(round.Verify)+"; no command can recover lost findings")
 			}
 			id := fmt.Sprintf("%s.r%d.verify", t.Gate, round.Round)
 			previous := ""

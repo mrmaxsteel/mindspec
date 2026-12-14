@@ -175,7 +175,7 @@ func TestS133CompleteCheck_ReadOnlyAndPanelControl(t *testing.T) {
 
 func TestS133CompleteCheck_RefusedFlagsAndStates(t *testing.T) {
 	for _, policy := range []string{"warn", "enforce"} {
-		for _, flag := range []string{"merge-only", "resolve-merge", "override-adr", "supersede-adr", "allow-net-deletion", "pending", "branchless"} {
+		for _, flag := range []string{"merge-only", "resolve-merge", "supersede-adr", "allow-net-deletion", "pending", "branchless"} {
 			t.Run(policy+"/"+flag, func(t *testing.T) {
 				f, _ := s133CheckFixture(t, policy, "pass")
 				opts := CompleteOpts{Check: true}

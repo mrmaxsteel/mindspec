@@ -1,6 +1,7 @@
 package kernel
 
 import (
+	"bytes"
 	"fmt"
 	"io"
 	"os"
@@ -21,6 +22,27 @@ import (
 // registered panel directory. When the gate has no registered panel, a file
 // in a worktree of this repository is accepted. The read writes nothing.
 func slotRecord(s State, t Tuple, name string) (string, error) {
+	return readSlotRecord(s, t, name, false)
+}
+
+// slotRepairRecord reads a registered record with the stored limit only if
+// its bytes match the latest submission. Attempt files keep the incoming limit.
+func slotRepairRecord(s State, t Tuple, name string) (string, error) {
+	path, err := slotVerdictPath(s, t)
+	if err == nil {
+		supplied, e1 := checkSuppliedPath(s.Root, name, slotRecovery(s, t))
+		registered, e2 := checkSuppliedPath(s.Root, path, slotRecovery(s, t))
+		if e1 == nil && e2 == nil {
+			parent, err := filepath.EvalSymlinks(filepath.Dir(supplied.clean))
+			if err == nil && filepath.Join(parent, filepath.Base(supplied.clean)) == registered.resolved {
+				return readSlotRecord(s, t, name, true)
+			}
+		}
+	}
+	return slotRecord(s, t, name)
+}
+
+func readSlotRecord(s State, t Tuple, name string, storedRecord bool) (string, error) {
 	checked, err := checkSuppliedPath(s.Root, name, slotRecovery(s, t))
 	if err != nil {
 		return "", pathFailure(err, "verdict file is not readable: ", slotRecovery(s, t))
@@ -33,22 +55,44 @@ func slotRecord(s State, t Tuple, name string) (string, error) {
 			return "", err
 		}
 	}
-	f, err := os.Open(checked.resolved)
+	var data []byte
+	if storedRecord {
+		data, err = panel.ReadVerdictFile(checked.resolved, 2)
+	} else {
+		f, openErr := os.Open(checked.resolved)
+		if openErr != nil {
+			return "", pathFailure(openErr, "verdict file is not readable: ", slotRecovery(s, t))
+		}
+		defer f.Close()
+		data, err = io.ReadAll(io.LimitReader(f, int64(panel.MaxVerdictBytes)+1))
+	}
 	if err != nil {
 		return "", pathFailure(err, "verdict file is not readable: ", slotRecovery(s, t))
 	}
-	defer f.Close()
-	data, err := io.ReadAll(io.LimitReader(f, panel.MaxVerdictBytes+1))
-	if err != nil {
-		return "", pathFailure(err, "verdict file is not readable: ", slotRecovery(s, t))
-	}
-	if len(data) > panel.MaxVerdictBytes {
-		return "", termsafe.NewFailure(fmt.Sprintf("verdict file is larger than %d bytes", panel.MaxVerdictBytes), "make the verdict shorter than "+strconv.Itoa(panel.MaxVerdictBytes)+" bytes (put long evidence in a file and name its path), then run the same submit command again")
+	if !storedRecord && len(data) > panel.MaxVerdictBytes {
+		return "", termsafe.NewFailure(fmt.Sprintf("verdict file is larger than %d bytes", panel.MaxVerdictBytes), "make the verdict shorter than "+strconv.Itoa(panel.MaxVerdictBytes)+" bytes. Put long evidence in a file and name its path; "+slotRecovery(s, t))
 	}
 	if !utf8.Valid(data) {
 		return "", termsafe.NewFailure("verdict file is not valid UTF-8", slotRecovery(s, t))
 	}
-	return string(data), nil
+	return normaliseSlotVerdict(s, data, storedRecord)
+}
+
+func normaliseSlotVerdict(s State, data []byte, storedRecord bool) (string, error) {
+	normalise := panel.NormaliseVerdict
+	if storedRecord {
+		normalise = panel.NormaliseStoredVerdict
+	}
+	stored, warnings, err := normalise(data, func(short string) (string, error) {
+		return actorGit(s.Root, "rev-parse", "--verify", short+"^{commit}")
+	})
+	if err != nil {
+		return "", err
+	}
+	for _, warning := range warnings {
+		fmt.Fprintln(os.Stderr, "warning: "+warning)
+	}
+	return string(stored), nil
 }
 
 // slotFileInPanel accepts a verdict file outside the attempt directories only
@@ -93,7 +137,7 @@ func inSlotAttempt(s State, t Tuple, file string) bool {
 	if err != nil || !has {
 		return false
 	}
-	iso, err := config.IsolationRootFor(s.Root)
+	iso, err := config.IsolationRootFor(s.configRoot())
 	if err != nil {
 		return false
 	}
@@ -122,7 +166,7 @@ func inSlotAttempt(s State, t Tuple, file string) bool {
 func SlotVerdictPath(s State, step string) (string, error) {
 	t, has, err := s.Records[step].Tuple()
 	if err != nil || !has || t.Kind != "review-slot" {
-		return "", actorFailure("step is not a review slot")
+		return "", actorFailure("step is not a review slot", "mindspec next-action; select a review slot and rerun the command")
 	}
 	return slotVerdictPath(s, t)
 }
@@ -133,11 +177,11 @@ func slotVerdictPath(s State, t Tuple) (string, error) {
 		return "", err
 	}
 	if !has {
-		return "", actorFailure("slot gate has no registered panel")
+		return "", actorFailure("slot gate has no registered panel", "restore the gate registration from a valid backup, then run mindspec next-action")
 	}
 	dirs := registrationPaths(s, reg)
 	if len(dirs) == 0 {
-		return "", actorFailure("slot gate has no registered panel directory")
+		return "", actorFailure("slot gate has no registered panel directory", "restore the gate registration from a valid backup, then run mindspec next-action")
 	}
 	dir := dirs[0]
 	for _, candidate := range dirs {
@@ -158,7 +202,7 @@ func ReceiptBytes(r Record, receipt Receipt) ([]byte, error) {
 		return nil, err
 	}
 	if receipt.RecordSHA256 == "" || receipt.RecordSHA256 != recordDigest(data) {
-		return nil, actorFailure("receipt record_sha256 does not match mindspec_record")
+		return nil, actorFailure("receipt record_sha256 does not match mindspec_record", "restore mindspec_record and its original receipt from a valid backup, then run mindspec next-action")
 	}
 	return data, nil
 }
@@ -284,7 +328,11 @@ func slotLineage(s State, root string) []Record {
 // file with no record counts as before; one that differs from its record,
 // or whose record fails its receipt hash, does not count.
 func TallyPanel(s State, p panel.Registration) (*panel.Result, error) {
-	return panel.TallyRecords(p.Dir, SlotRecords(s, p))
+	records := SlotRecords(s, p)
+	if view := preparedPanelView(s, p); view != nil {
+		return panel.TallyPrepared(p.Dir, records, view)
+	}
+	return panel.TallyRecords(p.Dir, records)
 }
 
 // PanelRecords returns the stored slot verdicts of the panel directory dir.
@@ -317,4 +365,19 @@ func PanelTally(s *State, dir string) (*panel.Result, error) {
 // same records as PanelTally.
 func PanelFindingVerdict(s *State, dir, slot string, round int) (panel.FindingVerdict, error) {
 	return panel.ReadSubmittedFindingVerdictRecords(dir, slot, round, PanelRecords(s, dir))
+}
+
+func preparedPanelView(s State, p panel.Registration) *panel.PreparedSubmission {
+	if s.Store == nil || s.Store.submitView == nil {
+		return nil
+	}
+	view := s.Store.submitView
+	if !samePanelDirectory(view.Dir, p.Dir) {
+		return nil
+	}
+	name := fmt.Sprintf("%s-round-%d.json", view.Slot, view.Round)
+	if !bytes.Equal(SlotRecords(s, p)[name], view.Data) {
+		return nil
+	}
+	return view
 }

@@ -16,6 +16,8 @@ type tempOwnerInfo struct {
 func (i tempOwnerInfo) Sys() any { return &i.stat }
 
 func TestS134Store_TempDirectoryOwner(t *testing.T) {
+	t.Parallel()
+
 	dir := t.TempDir()
 	if err := os.Chmod(dir, 0700); err != nil {
 		t.Fatal(err)

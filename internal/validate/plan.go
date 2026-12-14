@@ -142,7 +142,11 @@ func ValidatePlan(root, specID string) *Result {
 	// uncertain entry is dropped from the set the gates consume (the
 	// error is the actionable signal; the gates must not also fire on a
 	// path string the author has been told to fix).
-	normalized, normErrs := normalizeImpactedDomains(nil, root, "", impacted)
+	ownershipRoot := workspace.TreeRootForSpecDir(specDir)
+	if ownershipRoot == "" {
+		ownershipRoot = root
+	}
+	normalized, normErrs := normalizeImpactedDomains(nil, ownershipRoot, "", impacted)
 	for _, e := range normErrs {
 		r.AddError("impacted-domains-resolve", e)
 	}
@@ -158,13 +162,14 @@ func ValidatePlan(root, specID string) *Result {
 	// the existing normalizeImpactedDomains call, per the plan's
 	// caller-side severity gate.
 	if strings.EqualFold(SpecStatusAt(specDir), "Draft") {
-		bare := bareUnresolvedImpactedDomains(nil, root, "", impacted)
-		for _, e := range impactedDomainsForwardOnlyErrors(nil, root, "", bare) {
+		bare := bareUnresolvedImpactedDomains(nil, ownershipRoot, "", impacted)
+		for _, e := range impactedDomainsForwardOnlyErrors(nil, ownershipRoot, "", bare) {
 			r.AddError("impacted-domains-resolve", e)
 		}
 	}
 
 	impacted = normalized
+	checkPlannedDomains(r, ownershipRoot, fm.WorkChunks, impacted)
 
 	// Build the ADR store ONCE for both the citation and coverage
 	// lanes. mindspec-ew79: the store overlays the tree SpecDir

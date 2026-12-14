@@ -65,6 +65,20 @@ func RoundVerdictFiles(dir string, round int) ([]string, error) {
 // record-backed names read the same in every checkout. A nil records map
 // gives the disk files only.
 func RoundVerdictBytes(dir string, round int, records map[string][]byte) (map[string][]byte, error) {
+	lines, err := ReadLedger(dir)
+	if err != nil {
+		return nil, err
+	}
+	schema := 0
+	for _, line := range lines {
+		var event RoundRecord
+		if err := json.Unmarshal(line, &event); err != nil {
+			return nil, err
+		}
+		if event.Record == RecordRound && event.Round == round {
+			schema = event.VerdictSchema
+		}
+	}
 	names, err := RoundVerdictFiles(dir, round)
 	if err != nil {
 		return nil, err
@@ -80,6 +94,9 @@ func RoundVerdictBytes(dir string, round int, records map[string][]byte) (map[st
 			continue
 		}
 		if n, err := strconv.Atoi(match[2]); err == nil && n == round {
+			if schema == 2 && len(data) > MaxStoredVerdictBytes {
+				return nil, &VerdictReadError{Name: name, Err: fmt.Errorf("stored verdict exceeds %d bytes", MaxStoredVerdictBytes)}
+			}
 			out[name] = data
 		}
 	}
@@ -87,7 +104,7 @@ func RoundVerdictBytes(dir string, round int, records map[string][]byte) (map[st
 		if _, ok := records[name]; ok {
 			continue
 		}
-		data, err := os.ReadFile(filepath.Join(dir, name))
+		data, err := ReadVerdictFile(filepath.Join(dir, name), schema)
 		if err != nil {
 			return nil, &VerdictReadError{Name: name, Err: err}
 		}
@@ -135,6 +152,7 @@ type Verdict struct {
 	Findings   []Finding
 	FileSHA256 string
 	SlotSHA256 string
+	payload    *FindingVerdict
 	// ArtifactPaths maps v2 finding IDs to their optional repository paths.
 	ArtifactPaths map[string]string
 	// ReadError marks an unreadable verdict as INVALID. It cannot supply findings.
@@ -444,7 +462,7 @@ func tally(dir string, readLedger func(string) ([][]byte, error)) (*Result, erro
 	return tallyWithPanel(dir, readLedger, nil, nil)
 }
 
-func tallyWithPanel(dir string, readLedger func(string) ([][]byte, error), registered *Panel, records map[string][]byte) (*Result, error) {
+func tallyWithPanel(dir string, readLedger func(string) ([][]byte, error), registered *Panel, records map[string][]byte, preparedNames ...string) (*Result, error) {
 	abs, err := filepath.Abs(dir)
 	if err != nil {
 		abs = dir
@@ -568,7 +586,8 @@ func tallyWithPanel(dir string, readLedger func(string) ([][]byte, error), regis
 			res.NotIn = append(res.NotIn, ExcludedVerdict{File: vf.name, Reason: "stored record does not match its receipt"})
 			continue
 		}
-		if onDisk[vf.name] && !fileMatchesRecord(filepath.Join(dir, vf.name), records[vf.name]) {
+		preparedFile := len(preparedNames) > 0 && preparedNames[0] == vf.name
+		if onDisk[vf.name] && !preparedFile && !fileMatchesRecord(filepath.Join(dir, vf.name), records[vf.name]) {
 			res.NotIn = append(res.NotIn, ExcludedVerdict{File: vf.name, Reason: "file differs from the stored record"})
 			continue
 		}
@@ -625,7 +644,7 @@ func tallyWithPanel(dir string, readLedger func(string) ([][]byte, error), regis
 		var payload FindingVerdict
 		payloadErr := json.Unmarshal(data, &payload)
 		if round.VerdictSchema == 2 {
-			if parsed, parseErr := ParseVerdictV2(data); parseErr == nil {
+			if parsed, parseErr := ParseStoredVerdictV2(data); parseErr == nil {
 				payload, payloadErr = parsed.FindingVerdict(), nil
 				for i, item := range parsed.ConcreteChangesRequired {
 					if item.ArtifactPath != "" {
@@ -646,6 +665,7 @@ func tallyWithPanel(dir string, readLedger func(string) ([][]byte, error), regis
 			findings, err := Findings(payload)
 			v.Invalid = err != nil
 			v.Findings = findings
+			v.payload = &payload
 			if slot, err := SlotFinding(payload); err == nil {
 				v.SlotSHA256 = slot.SHA256
 			}
@@ -704,7 +724,7 @@ func ReadSubmittedFindingVerdictRecords(dir, slot string, round int, records map
 			if err != nil {
 				return FindingVerdict{}, err
 			}
-			parsed, err := ParseVerdictV2(data)
+			parsed, err := ParseStoredVerdictV2(data)
 			return parsed.FindingVerdict(), err
 		}
 	}
@@ -828,8 +848,8 @@ func verdictBytes(dir, name string, schema int, records map[string][]byte) ([]by
 	if data == nil {
 		return nil, fmt.Errorf("stored record does not match its receipt")
 	}
-	if schema == 2 && len(data) > MaxVerdictBytes {
-		return nil, fmt.Errorf("verdict file exceeds 1 MiB")
+	if schema == 2 && len(data) > MaxStoredVerdictBytes {
+		return nil, fmt.Errorf("stored verdict exceeds %d bytes", MaxStoredVerdictBytes)
 	}
 	return data, nil
 }

@@ -155,12 +155,24 @@ type OpaqueOperandEntry struct {
 // matches; only once bead 4 makes it evidence-derived and sometimes
 // destructive does that call site become interesting to this scan).
 var OpaqueOperandRegistry = []OpaqueOperandEntry{
+	{File: "cmd/mindspec/panel_kernel.go", Func: "checkKernelPanelSlots", Detail: "arg1:unprovable",
+		Rationale:  "The retry shell quotes the panel slug and rendered spec ID. The slot ID uses termsafe.Escape. This renders guidance and executes no command.",
+		Obligation: "TestS134PanelKernelResumeSlotMembership pins the recovery prefix; TestS135RefusalRecovery checkKernelPanelSlots checks the destructive floor."},
+	{File: "internal/complete/stored_gates.go", Func: "resumeStoredCompletion", Detail: "arg1:unprovable",
+		Rationale:  "Every command recovery uses completionCommand, which renders the bead ID with idrender.Bead and preserves completion options. This renders guidance and executes no command.",
+		Obligation: "TestS135StoredCompletionRecovery pins the exact recovery text and checks the destructive floor."},
+	{File: "cmd/mindspec/repair_requirements.go", Func: "repairRequirementsRunE", Detail: "arg1:unprovable",
+		Rationale:  "The recovery retries the digest repair after tracker access is restored. SpecID validates its operand at entry and idrender.Spec renders it. The scan cannot fold the runtime operand.",
+		Obligation: "TestS135RepairRequirementsAtSpecTip checks the exact recovery and the destructive floor after a tracker read fails."},
 	{File: "internal/executor/finalize_artifacts.go", Func: "finalizeArtifactRefusal", Detail: "arg2:unprovable",
 		Rationale:  "The recovery uses next-action or implementation approval with the validated spec directory basename rendered by idrender.Spec. It executes no command.",
 		Obligation: "internal/approve TestS134ImplApprove_PendingSourceBeforeMutation checks the concrete commands against the destructive floor and verifies refusal before state writes."},
 	{File: "cmd/mindspec/panel_prompt.go", Func: "resolvePanelPrompt", Detail: "arg1:unprovable", Rationale: "The recovery names the existing brief to fill, then retries the prompt command. Its path, registration identifiers and roster slot are shell quoted. It executes no command.", Obligation: "TestPanelPrompt_UnfilledBriefRecovery checks the actual path and prompt command and rejects destructive recovery text."},
 	{File: "cmd/mindspec/panel_kernel.go", Func: "panelKernelGuard", Detail: "arg1:unprovable", Rationale: "The recovery answers the computed gate decision with a listed option. It executes no command.", Obligation: "TestS134PanelCreate_LocalDecisionAndLease pins the decision and runnable answer before the fix can be leased."},
 	{File: "cmd/mindspec/panel_kernel.go", Func: "tryKernelPanelCreate", Detail: "arg1:unprovable", Rationale: "The recovery launches the recorded panel slot. The slug and spec are shell quoted; the slot is computed from the tuple.", Obligation: "TestS134PanelCreate_CollisionHaltAndOpenSlot pins the runnable slot command and unchanged snapshot."},
+	{File: "cmd/mindspec/panel_submit.go", Func: "resolvePanelLanding", Detail: "arg1:unprovable",
+		Rationale:  "The recovery creates the next panel round. The slug is shell quoted and the round is an integer. The scan cannot fold these runtime operands.",
+		Obligation: "TestS135SubmitLandingRecheck checks the exact recovery command, slug quoting, next round and destructive floor after a concurrent landing."},
 	{File: "cmd/mindspec/panel_submit.go", Func: "runPanelSubmit", Detail: "arg1:unprovable", Rationale: "The recovery requests a lease for the slot computed from the active gate, round and roster position. Membership and canonical slot identity are checked first. It executes no command.", Obligation: "TestS134PanelSubmit_OffRosterRecovery rejects caller slots before kernel state is read; TestS134PanelSubmit_LeaseReceiptAndForeignSnapshot pins the computed lease command and unchanged slot."},
 	{File: "internal/approve/impl_kernel.go", Func: "implKernelPreflight", Detail: "arg1:unprovable",
 		Rationale:  "The recovery asks to resolve the listed records and retry implementation approval. Its ID operand uses idrender.Spec. The scan cannot fold this runtime operand to a literal.",
@@ -491,13 +503,6 @@ var OpaqueOperandRegistry = []OpaqueOperandEntry{
 		Func:       "repairPhaseRunE",
 		Detail:     "arg1:unprovable",
 		Rationale:  "disclosed-residual: specID is this function's own args[0] and epicID is derived from it (`phase.FindEpicBySpecID(specID)`) — NEITHER is idvalidate'd inside this function before the command-position Sprintf calls that substitute them (`\"bd show %s\"`, `\"mindspec repair phase %s\"`). Unlike repairSpecTitleRunE's sibling command above, this function has no own-arg gate. Registered, not converted, pending that gate; the residual is stated honestly rather than assumed closed by analogy with the sibling command.",
-		Obligation: mindspecVerbTemplateObligation,
-	},
-	{
-		File:       "cmd/mindspec/repair.go",
-		Func:       "repairPhaseRunE",
-		Detail:     "arg2:unprovable",
-		Rationale:  "disclosed-residual (spec 128 R3.3, the backward-move guard's refusal): the same unprovable-specID/epicID residual as the arg1 entry above, now also reached by the second command-position Sprintf in the multi-command guard.NewFailure this bead adds (`\"bd show %s   (inspect the epic before forcing a backward move)\"`, `\"mindspec repair phase %s --force-backward ...\"`) — both idrender-rendered (idrender.Spec/idrender.Bead), same disclosed gap as arg1, not a new provenance class.",
 		Obligation: mindspecVerbTemplateObligation,
 	},
 	{

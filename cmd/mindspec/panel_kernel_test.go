@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"reflect"
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/mrmaxsteel/mindspec/internal/config"
@@ -27,9 +28,35 @@ func kernelPanelFixture(t *testing.T) (*kerneltest.Fixture, string, string) {
 	return kernelPanelFixtureIDs(t, true)
 }
 
+type kernelPanelTemplate struct {
+	sync.Once
+	image      *kerneltest.Template
+	gate, head string
+}
+
+var kernelPanelTemplates [2]kernelPanelTemplate
+
 // kernelPanelFixtureIDs takes the store identity mode. A test in which the
 // binary creates records uses the binary's mode, so all rows share one grammar.
 func kernelPanelFixtureIDs(t *testing.T, native bool) (*kerneltest.Fixture, string, string) {
+	t.Helper()
+	index := 0
+	if native {
+		index = 1
+	}
+	cached := &kernelPanelTemplates[index]
+	cached.Do(func() {
+		f, gate, head := buildKernelPanelFixture(t, native)
+		cached.image = kerneltest.Capture(f)
+		cached.gate, cached.head = gate, head
+	})
+	f := cached.image.New(t)
+	withTestChdir(t, f.Root)
+	bindKernelPanelFixture(t, f)
+	return f, cached.gate, cached.head
+}
+
+func buildKernelPanelFixture(t *testing.T, native bool) (*kerneltest.Fixture, string, string) {
 	t.Helper()
 	f := kerneltest.Enrolled(t, kerneltest.WithFake(native))
 	withTestChdir(t, f.Root)
@@ -37,6 +64,7 @@ func kernelPanelFixtureIDs(t *testing.T, native bool) (*kerneltest.Fixture, stri
 	rebindWrite(t, f.Root, ".gitignore", ".mindspec/phase.lock\n")
 	rebindWrite(t, f.Root, ".mindspec/config.yaml", "panel:\n  reviewers:\n    - family: harness\n      model: test-model\n      lens: test-lens\n      count: 2\n")
 	rebindWrite(t, f.Root, "proof.txt", "proof")
+	rebindWrite(t, f.Root, ".mindspec/specs/"+f.SpecID+"/spec.md", "# Spec\n\n## Acceptance Criteria\n\n- [ ] The planned work passes verification.\n")
 	actorCmdGit(t, f, "add", ".")
 	actorCmdGit(t, f, "-c", "user.name=Kernel Test", "-c", "user.email=kernel@example.invalid", "commit", "-qm", "fixture")
 	head := actorCmdGit(t, f, "rev-parse", "HEAD")
@@ -49,14 +77,20 @@ func kernelPanelFixtureIDs(t *testing.T, native bool) (*kerneltest.Fixture, stri
 	f.Create(impl, f.Items[0])
 	kernelPanelClose(t, f, impl, head)
 	f.Must(f.Store.WriteMetadata(impl, kernel.Metadata(kernel.KeyLease, kernel.LeaseRecord{Generation: 1, ClaimBase: head})))
+	bindKernelPanelFixture(t, f)
+	return f, f.Items[0] + ".review", head
+}
+
+func bindKernelPanelFixture(t *testing.T, f *kerneltest.Fixture) {
+	t.Helper()
 	old := panelKernelStateFn
 	panelKernelStateFn = func(_, _ string) (*kernel.State, error) { s := f.State(); return &s, nil }
 	t.Cleanup(func() { panelKernelStateFn = old })
 	oldMeta := panelSubmitMetadataFn
 	panelSubmitMetadataFn = func(string) (map[string]interface{}, error) { return map[string]interface{}{}, nil }
 	t.Cleanup(func() { panelSubmitMetadataFn = oldMeta })
-	return f, f.Items[0] + ".review", head
 }
+
 func kernelPanelClose(t *testing.T, f *kerneltest.Fixture, id, head string) {
 	t.Helper()
 	receipt := kernel.Receipt{Kind: "passed", Path: "proof.txt", Commit: head, Blob: actorCmdGit(t, f, "rev-parse", head+":proof.txt")}
@@ -69,15 +103,16 @@ func kernelPanelClose(t *testing.T, f *kerneltest.Fixture, id, head string) {
 }
 func kernelPanelAuthorise(f *kerneltest.Fixture, gate, head string, n, size int) {
 	slots := []string{}
-	s := f.State()
-	base := gateBase(s, gate)
+	tuple, _, err := f.Record(gate).Tuple()
+	f.Must(err)
+	base := tuple.Gate
 	for i := 1; i <= size; i++ {
 		slots = append(slots, fmt.Sprintf("%s.r%d.R%d", base, n, i))
 	}
 	kerneltest.Authorise(f, gate, kernel.GateRound{Round: n, Subject: head, Slots: slots, SlotCount: size})
-	round, _, err := kernel.Decode[kernel.GateRound](f.State().Records[gate].Metadata, kernel.KeyRound)
+	round, _, err := kernel.Decode[kernel.GateRound](f.Record(gate).Metadata, kernel.KeyRound)
 	f.Must(err)
-	row := f.State().Records[round.Lens]
+	row := f.Record(round.Lens)
 	lease, _, err := kernel.Decode[kernel.LeaseRecord](row.Metadata, kernel.KeyLease)
 	f.Must(err)
 	if lease.Generation != 0 {
@@ -106,7 +141,7 @@ func kernelPanelAuthorise(f *kerneltest.Fixture, gate, head string, n, size int)
 	f.Must(err)
 	file, err := f.RecordFile([]byte(data))
 	f.Must(err)
-	_, err = kernel.Submit(f.State(), kernel.SubmitOptions{Step: round.Lens, Lease: claimed.Token, Record: file})
+	_, err = kernel.Submit(f.State(), kernel.SubmitOptions{Step: round.Lens, Token: claimed.SubmissionToken, Record: file})
 	f.Must(err)
 }
 
@@ -157,7 +192,7 @@ func kernelPanelDraftLens(t *testing.T, f *kerneltest.Fixture, gate string) {
 	f.Must(err)
 	file, err := f.RecordFile(data)
 	f.Must(err)
-	_, err = kernel.Submit(f.State(), kernel.SubmitOptions{Step: round.Lens, Lease: claimed.Token, Record: file})
+	_, err = kernel.Submit(f.State(), kernel.SubmitOptions{Step: round.Lens, Token: claimed.SubmissionToken, Record: file})
 	f.Must(err)
 }
 func kernelPanelRun(t *testing.T, cmd *cobra.Command, args ...string) (string, error) {
@@ -174,6 +209,14 @@ func kernelPanelRun(t *testing.T, cmd *cobra.Command, args ...string) (string, e
 	}
 	reset()
 	defer reset()
+	args = append([]string(nil), args...)
+	for i := 0; i+1 < len(args); i++ {
+		if args[i] == "--token" && args[i+1] != "-" {
+			cmd.SetIn(strings.NewReader(args[i+1] + "\n"))
+			defer cmd.SetIn(nil)
+			args[i+1] = "-"
+		}
+	}
 	var out bytes.Buffer
 	cmd.SetOut(&out)
 	cmd.SetErr(&out)
@@ -252,7 +295,7 @@ type kernelPanelProtected struct {
 
 func kernelPanelForeign(t *testing.T, f *kerneltest.Fixture) kernelPanelProtected {
 	t.Helper()
-	f.Fake.Records["foreign-note"] = kernel.Record{ID: "foreign-note", Parent: f.Epic, Type: "task", Status: "open", Title: "note", Metadata: map[string]any{"foreign": true}}
+	f.Seed(kernel.Record{ID: "foreign-note", Parent: f.Epic, Type: "task", Status: "open", Title: "note", Metadata: map[string]any{"foreign": true}})
 	f.Fake.Records["foreign-bug"] = kernel.Record{ID: "foreign-bug", Type: "bug", Status: "open", Title: "bug", Metadata: map[string]any{"foreign": true}}
 	r := f.Fake.Records[f.Items[1]]
 	r.Dependencies = append(r.Dependencies, kernel.Dependency{ID: "foreign-bug", Type: "blocks"})
@@ -407,7 +450,7 @@ func TestS134PanelCreate_CollisionHaltAndOpenSlot(t *testing.T) {
 			switch mode {
 			case "collision":
 				id := gate + ".r1.R1"
-				f.Fake.Records[id] = kernel.Record{ID: id, Type: "bug", Status: "open", Title: "foreign"}
+				f.Seed(kernel.Record{ID: id, Type: "bug", Status: "open", Title: "foreign"})
 			case "halt":
 				d := kerneltest.OpenDecision(f, gate, "reject", 1, "fix", "halt")
 				kerneltest.Answer(f, d, "halt")
@@ -422,11 +465,20 @@ func TestS134PanelCreate_CollisionHaltAndOpenSlot(t *testing.T) {
 			out, e := kernelPanelCreate(t, f, target)
 			word := map[string]string{"collision": "id-collision", "halt": "halted", "slot": "is open"}[mode]
 			kernelPanelRefusal(t, out, e, word)
+			recovery := ""
 			if mode == "slot" {
-				kernelPanelRefusal(t, out, e, "mindspec panel launch "+shellQuoteTarget("1")+" R1 --spec "+shellQuoteTarget(f.SpecID))
+				recovery = kernelPanelLastRecovery(t, out, e, guard.RecoveryPrefix+"mindspec panel create "+shellQuoteTarget("1")+" --spec "+shellQuoteTarget(f.SpecID)+" --gate bead --target "+shellQuoteTarget("bead/"+f.Items[0])+" --reuse-orphan-slots")
 			}
 			if before != kerneltest.Snapshot(t, f) {
 				t.Fatal("refusal changed snapshot")
+			}
+			if recovery != "" {
+				f.Must(runRefusalRecovery(t, f, recovery))
+				reg, has, err := kernel.Decode[kernel.RegistrationRecord](f.State().Records[gate].Metadata, kernel.KeyRegistration)
+				f.Must(err)
+				if !has || reg.Round != 1 || !reflect.DeepEqual(reg.Slots, []string{"R1", "R2"}) {
+					t.Fatalf("recovery did not register the authorized slots: %+v", reg)
+				}
 			}
 		})
 	}
@@ -565,12 +617,14 @@ func kernelPanelVerdict(t *testing.T, f *kerneltest.Fixture, gate, head, slug, s
 	data := paneltest.Bytes(t, v)
 	name := filepath.Join(dir, fmt.Sprintf("%s-round-%d.json", slot, n))
 	f.Must(os.WriteFile(name, data, 0644))
-	_, e := panel.Submit(panel.SubmitTarget{Dir: dir, Spec: f.SpecID, Panel: slug, Slot: slot, Round: n}, data, func(panel.Panel, panel.RosterSlot) (panel.SubmitResolution, error) {
+	_, e := panel.Submit(panel.SubmitTarget{Token: paneltest.Dispatch(t, dir, slot, "", 0), Dir: dir, Spec: f.SpecID, Panel: slug, Slot: slot, Round: n}, data, func(panel.Panel, panel.RosterSlot) (panel.SubmitResolution, error) {
 		return panel.SubmitResolution{Family: "harness", Model: "test-model", RunnerKind: "harness", RunnerSource: "default"}, nil
 	})
 	f.Must(e)
-	id := fmt.Sprintf("%s.r%d.%s", gateBase(f.State(), gate), n, slot)
-	if _, ok := f.State().Records[id]; !ok {
+	tuple, _, err := f.Record(gate).Tuple()
+	f.Must(err)
+	id := fmt.Sprintf("%s.r%d.%s", tuple.Gate, n, slot)
+	if f.Record(id).ID == "" {
 		f.Create(id, gate)
 	}
 	kernelPanelCloseSlot(t, f, id, data)
@@ -595,6 +649,7 @@ func TestS134PanelCreate_RoundAllowanceAcrossSlugs(t *testing.T) {
 			f, gate, head := kernelPanelFixture(t)
 			extra := []string{}
 			if final {
+				f.Must(f.Store.WriteMetadata(f.Epic, map[string]any{"mindspec_fork_sha": actorCmdGit(t, f, "rev-parse", head+"^")}))
 				gate = f.Epic + ".final"
 				extra = []string{"--gate", "final_review"}
 				for _, item := range f.Items {
@@ -728,7 +783,11 @@ func TestS134PanelSubmit_StdinNamesPromptCommand(t *testing.T) {
 	args := []string{"1", "--spec", f.SpecID, "--slot", "R1", "--round", "1", "--file", "-"}
 	for _, extra := range [][]string{nil, {"--lease", lease.Token}} {
 		out, e = kernelPanelRun(t, panelSubmitCmd, append(append([]string{}, args...), extra...)...)
-		kernelPanelLastRecovery(t, out, e, want)
+		expected := want
+		if len(extra) > 0 {
+			expected = "recovery: " + kernel.SubmissionRecovery(f.State(), id)
+		}
+		kernelPanelLastRecovery(t, out, e, expected)
 		if r := kernelPanelRecord(t, f, id); r.Status == "closed" {
 			t.Fatal("stdin submit closed the slot")
 		}
@@ -749,13 +808,18 @@ func TestS134PanelSubmit_StdinNamesPromptCommand(t *testing.T) {
 
 func TestS134PanelSubmit_LeaseReceiptAndForeignSnapshot(t *testing.T) {
 	f, gate, head := kernelPanelFixture(t)
+	rebindWrite(t, f.Root, ".gitignore", ".mindspec/phase.lock\n.mindspec-scratch/\n")
+	f.Must(os.MkdirAll(filepath.Join(f.Root, ".mindspec-scratch"), 0700))
+	oldCheckout := checkoutReadMetadataFn
+	checkoutReadMetadataFn = func(string) (map[string]interface{}, error) { return map[string]interface{}{}, nil }
+	t.Cleanup(func() { checkoutReadMetadataFn = oldCheckout })
 	kernelPanelAuthorise(f, gate, head, 1, 2)
 	foreign := kernelPanelForeign(t, f)
 	out, e := kernelPanelCreate(t, f, "1")
 	kernelPanelRequire(t, out, e)
 	kernelPanelCheckForeign(t, f, foreign)
 	id := gate + ".r1.R1"
-	lease, e := kernel.Lease(f.State(), kernel.LeaseOptions{Step: id}, kernel.LeaseDeps{})
+	_, e = kernel.Lease(f.State(), kernel.LeaseOptions{Step: id}, kernel.LeaseDeps{})
 	f.Must(e)
 	v := paneltest.Verdict("APPROVE")
 	v.Slot = "R1"
@@ -767,10 +831,16 @@ func TestS134PanelSubmit_LeaseReceiptAndForeignSnapshot(t *testing.T) {
 	foreign = kernelPanelProtect(t, f)
 	args := []string{"1", "--spec", f.SpecID, "--slot", "R1", "--round", "1", "--file", file}
 	out, e = kernelPanelRun(t, panelSubmitCmd, args...)
-	want := "recovery: mindspec panel submit '1' --file " + shellQuoteTarget(file) + " --slot 'R1' --round 1 --spec " + shellQuoteTarget(f.SpecID) + " --lease <token> (the token that mindspec lease " + shellQuoteTarget(id) + " printed)"
-	argv := kernelPanelLastRecovery(t, out, e, want)
+	want := "recovery: " + kernel.SubmissionRecovery(f.State(), id)
+	kernelPanelLastRecovery(t, out, e, want)
 	kernelPanelAssertUnpublished(t, f, id, filepath.Dir(file))
-	out, e = kernelPanelRunPrinted(t, argv, lease.Token)
+	dispatch, e := kernelPanelRun(t, panelCheckoutCmd, "1", "--spec", f.SpecID, "--slot", "R1", "--dispatch")
+	kernelPanelRequire(t, dispatch, e)
+	lines := strings.Split(strings.TrimSpace(dispatch), "\n")
+	if len(lines) != 2 {
+		t.Fatal("dispatch did not print token")
+	}
+	out, e = s135RunInput(t, panelSubmitCmd, lines[1]+"\n", append(args, "--token", "-")...)
 	kernelPanelRequire(t, out, e)
 	r := kernelPanelRecord(t, f, id)
 	receipt, ok, e := kernel.Decode[kernel.Receipt](r.Metadata, kernel.KeyClose)
@@ -964,7 +1034,7 @@ func TestS134PanelCreate_CommandResolvesEnrolledGate(t *testing.T) {
 	f, gate, head := kernelPanelFixture(t)
 	kernelPanelAuthorise(f, gate, head, 1, 2)
 	store := actorCmdStore(t, f)
-	out, code := actorCmdRun(t, f, bin, "panel", "create", "1")
+	out, code := actorCmdRun(t, f, bin, "panel", "create", "1", "--spec", f.SpecID)
 	if code != 0 {
 		t.Fatalf("create command: %d %s", code, out)
 	}
@@ -976,7 +1046,7 @@ func TestS134PanelCreate_CommandResolvesEnrolledGate(t *testing.T) {
 	}
 	before, e := os.ReadFile(store)
 	f.Must(e)
-	out, code = actorCmdRun(t, f, bin, "panel", "create", "1")
+	out, code = actorCmdRun(t, f, bin, "panel", "create", "1", "--spec", f.SpecID)
 	after, e := os.ReadFile(store)
 	f.Must(e)
 	if code == 0 || !strings.Contains(out, "not authorized") || !bytes.Equal(before, after) {

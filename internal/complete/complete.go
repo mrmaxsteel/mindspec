@@ -294,14 +294,9 @@ type CompleteOpts struct {
 	MergeOnly              bool
 	deferOwnershipConflict bool
 
-	// OverrideADR is the human-readable reason for bypassing the
-	// ADR-divergence gate. Empty string means "no override". A
-	// non-empty string causes the gate to be SKIPPED (treated as
-	// passed) regardless of detected divergence. After the terminal
-	// mutation (`exec.CompleteBead`) returns nil the reason is
-	// recorded on the bead's metadata under the
-	// `mindspec_adr_override_*` namespace (reason / by / at).
-	// Spec 087 Bead 3.
+	// OverrideADR bypasses the architecture-divergence gate with a reason.
+	// The reason is stored on the bead before its merge attempt, so a
+	// resolved merge can reuse it. Audit fields are written after close.
 	OverrideADR string
 
 	// SupersedeADR is the user-supplied ADR ID (e.g. "ADR-0099") for
@@ -437,7 +432,7 @@ type ReportedError struct {
 func (e *ReportedError) Error() string { return e.Err.Error() }
 func (e *ReportedError) Unwrap() error { return e.Err }
 
-// Run orchestrates bead completion: close bead, remove worktree, advance state.
+// Run checks and merges a bead, closes it, then removes its worktree.
 // root is the main repo root (for spec dirs, lifecycle, merges).
 // beadID is required — it must always be provided by the caller.
 // exec is the Executor used for all git/workspace operations.
@@ -598,6 +593,31 @@ func Run(root, beadID, specIDHint, commitMsg string, exec executor.Executor, opt
 		)
 	}
 
+	if !opts.Check {
+		defer func() {
+			if retErr == nil && retResult != nil && retResult.BeadClosed {
+				retErr = finalizeGateRecord(beadID)
+			}
+		}()
+		meta, err := completeGetMetadataFn(beadID)
+		if err != nil {
+			return nil, completionFailure(beadID, opts, "reading completion metadata", err)
+		}
+		prior, _ := meta[kernel.KeyADROverride].(string)
+		if prior != "" && opts.OverrideADR != "" && opts.OverrideADR != prior {
+			return nil, guard.NewFailure("this work item already has an override reason", "use its stored reason when you retry the check")
+		}
+		if opts.OverrideADR == "" {
+			opts.OverrideADR = prior
+		}
+		gates, has, err := kernel.Decode[CompleteGates](meta, completeGatesKey)
+		if err != nil {
+			return nil, completionFailure(beadID, opts, "reading stored gates", err)
+		}
+		if has && gates.Tree != "" && opts.ResolveMerge {
+			return resumeStoredCompletion(root, beadID, specID, lineageEpicID, gates, exec, opts)
+		}
+	}
 	opts.docAudit = &docCompletionAudit{}
 	if err := validateDocFlags(beadID, opts); err != nil {
 		return nil, err
@@ -619,6 +639,9 @@ func Run(root, beadID, specIDHint, commitMsg string, exec executor.Executor, opt
 		defer func() {
 			if retErr == nil && !opts.Check {
 				retErr = finishKernelComplete(*kernelState, beadID)
+				if retErr == nil {
+					retErr = finalizeGateRecord(beadID)
+				}
 			}
 		}()
 	}
@@ -1250,6 +1273,57 @@ func Run(root, beadID, specIDHint, commitMsg string, exec executor.Executor, opt
 		}
 	}
 
+	// Gate evidence is durable before the merge. A conflict leaves the bead open.
+	if reconcile == nil && !closedAtEntry {
+		tip, err := exec.RevParseRef(root, beadHead)
+		if err != nil {
+			return nil, completionFailure(beadID, opts, "reading gated commit", err)
+		}
+		tree, err := exec.TreeSHA(root, tip)
+		if err != nil {
+			return nil, completionFailure(beadID, opts, "reading gated tree", err)
+		}
+		gates := CompleteGates{Commit: tip, Tree: tree, Content: "PASS", Review: "PASS"}
+		if opts.docAudit != nil {
+			gates.Declarations, gates.Deferrals = opts.docAudit.declarations, opts.docAudit.deferrals
+		}
+		updates := map[string]any{completeGatesKey: gates}
+		if opts.OverrideADR != "" {
+			updates[kernel.KeyADROverride] = opts.OverrideADR
+		}
+		if err := completeMergeMetadataFn(beadID, updates); err != nil {
+			return nil, completionFailure(beadID, opts, "recording passed gates", err)
+		}
+		if err := exec.MergeBead(beadID, specBranch, opts.AllowNetDeletion, false, executor.MergeBeadOptions{}); err != nil {
+			if guard.HasFinalRecoveryLine(err.Error()) {
+				return nil, err
+			}
+			retry := opts
+			retry.ResolveMerge = true
+			return nil, completionFailure(beadID, retry, "merge did not finish; the bead stays open", err)
+		}
+		rows, err := namingMerges(exec, specBranch, beadID)
+		if err != nil {
+			return nil, completionFailure(beadID, opts, "reading merge commit", err)
+		}
+		if len(rows) == 1 {
+			cfg, err := config.Load(root)
+			if err != nil {
+				return nil, err
+			}
+			specWT, err := workspace.SpecWorktreePath(root, cfg, specID)
+			if err != nil {
+				return nil, err
+			}
+			result, err := closeMergedBead(root, beadID, specID, epicID, specBranch, specWT, wtPath, rows[0], panelDecisions, ledgerPaths, false, exec, opts)
+			if err == nil {
+				presence.audit(beadID, advisoryOut)
+			}
+			return result, err
+		}
+
+	}
+
 	// 4. Close bead (idempotent: tolerate already-closed beads)
 	if err := closeBeadFn(beadID); err != nil {
 		// Check if the bead is already closed — if so, warn and continue cleanup.
@@ -1441,19 +1515,7 @@ func Run(root, beadID, specIDHint, commitMsg string, exec executor.Executor, opt
 	// HC-4: the bead→spec merge is part of complete's terminal
 	// mutation, so its failure must surface as a non-zero exit.
 	//
-	// ORDERING DECISION (incident amendment iii): close-before-merge is
-	// KEPT. Closing first keeps Dolt — the single state authority
-	// (ADR-0023) — ahead of the git projection, so the merge commit's
-	// re-exported issues.jsonl (ADR-0025 §3) records the bead as
-	// closed; merge-before-close would invert that and require
-	// splitting CompleteBead's merge from its cleanup. The
-	// closed-but-unmerged window this leaves is made EXPLICIT (named
-	// in the error below, never hidden behind a warning) and
-	// RECONVERGENT: the close step is idempotent (step 4 above
-	// tolerates already-closed beads), so after the operator resolves
-	// the merge, re-running `mindspec complete <bead-id>` converges —
-	// the re-attempted merge sees the bead branch as an ancestor and
-	// cleanup proceeds.
+	// The bead has landed. Failures below keep cleanup resumable.
 	if completeErr != nil {
 		// R4: beadID is an ID-typed position — idrender.Bead. specBranch
 		// is the spine-derived `spec/<id>` branch operand and stays RAW

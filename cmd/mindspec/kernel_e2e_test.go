@@ -29,6 +29,7 @@ type kernelE2E struct {
 	t                                      *testing.T
 	f                                      *kerneltest.Fixture
 	bin, proof, cwd, note, bug, unlabelled string
+	trackerBin                             string
 	seen                                   map[string]bool
 }
 
@@ -83,7 +84,12 @@ func newKernelE2EWithConfig(t *testing.T, bin string, f *kerneltest.Fixture, doc
 // newKernelE2EWithPlan lets a caller change the plan text before plan approval.
 func newKernelE2EWithPlan(t *testing.T, bin string, f *kerneltest.Fixture, docs, panelConfig string, editPlan func(string) string, sizes ...int) *kernelE2E {
 	t.Helper()
-	e := &kernelE2E{t: t, f: f, bin: bin}
+	return newKernelE2EWithTracker(t, bin, f, docs, panelConfig, editPlan, "", sizes...)
+}
+
+func newKernelE2EWithTracker(t *testing.T, bin string, f *kerneltest.Fixture, docs, panelConfig string, editPlan func(string) string, tracker string, sizes ...int) *kernelE2E {
+	t.Helper()
+	e := &kernelE2E{t: t, f: f, bin: bin, trackerBin: tracker}
 	root := f.Root
 	t.Logf("sandbox %s", root)
 	size := 3
@@ -103,6 +109,7 @@ func newKernelE2EWithPlan(t *testing.T, bin string, f *kerneltest.Fixture, docs,
 	e.git(root, "add", "-f", ".beads/config.yaml", ".beads/issues.jsonl")
 	e.git(root, "add", ".")
 	e.git(root, "commit", "-qm", "fixture")
+	e.git(root, "update-ref", "refs/remotes/origin/main", "HEAD")
 	branch, err := workspace.SpecBranch(f.SpecID)
 	e.must(err)
 	e.git(root, "branch", branch)
@@ -111,7 +118,7 @@ func newKernelE2EWithPlan(t *testing.T, bin string, f *kerneltest.Fixture, docs,
 	e.cwd = filepath.Join(root, ".worktrees", name)
 	e.git(root, "worktree", "add", e.cwd, branch)
 	f.SpecDir = filepath.Join(e.cwd, docs, "specs", f.SpecID)
-	e.write(e.cwd, filepath.Join(docs, "specs", f.SpecID, "spec.md"), "---\nstatus: Approved\n---\n# Example\n\n## Goal\nExercise the kernel.\n\n## Impacted Domains\n- workflow\n")
+	e.write(e.cwd, filepath.Join(docs, "specs", f.SpecID, "spec.md"), "---\nstatus: Approved\n---\n# Example\n\n## Goal\nExercise the kernel.\n\n## Impacted Domains\n- workflow\n\n## Acceptance Criteria\n\n- [ ] The kernel completes the planned work.\n")
 	plan := strings.Replace(kerneltest.EnrolmentPlan(f.SpecID, size), "version:", "adr_citations: [ADR-9001]\nversion:", 1)
 	if editPlan != nil {
 		plan = editPlan(plan)
@@ -122,7 +129,11 @@ func newKernelE2EWithPlan(t *testing.T, bin string, f *kerneltest.Fixture, docs,
 	var epic kernel.Record
 	e.must(json.Unmarshal(e.tracker("create", "--title", "[SPEC 001-x] Example", "--type", "epic", "--metadata", `{"spec_id":"001-x","mindspec_phase":"plan"}`, "--json"), &epic))
 	f.Epic = epic.ID
-	f.Store = kernel.NewStore(root, f.Epic, kerneltest.Runner(t, root))
+	run := kerneltest.Runner(t, root)
+	if tracker != "" {
+		run = func(args ...string) ([]byte, error) { return f.Command(tracker, args...) }
+	}
+	f.Store = kernel.NewStore(root, f.Epic, run)
 	planOutput := e.ok("plan", "approve", f.SpecID)
 	if !strings.Contains(planOutput, "mindspec next-action "+shellQuoteTarget(f.SpecID)+" --apply") || strings.Contains(planOutput, "Plan is approved. Run `mindspec next`") || strings.Contains(planOutput, "**No active worktree.** Run `mindspec next`") {
 		t.Fatalf("new approval did not direct the kernel loop: %s", planOutput)
@@ -161,7 +172,12 @@ func (e *kernelE2E) git(root string, args ...string) string {
 }
 func (e *kernelE2E) tracker(args ...string) []byte {
 	e.t.Helper()
-	out, err := e.f.Command("bd", args...)
+	defer e.f.Store.ResetIndex()
+	name := e.trackerBin
+	if name == "" {
+		name = "bd"
+	}
+	out, err := e.f.Command(name, args...)
 	if err != nil {
 		e.t.Fatalf("sandbox tracker %v: %v %s", args, err, out)
 	}
@@ -169,6 +185,9 @@ func (e *kernelE2E) tracker(args ...string) []byte {
 }
 func (e *kernelE2E) run(args ...string) (string, int) {
 	e.t.Helper()
+	if e.f.Store != nil {
+		defer e.f.Store.ResetIndex()
+	}
 	e.t.Logf("binary %v", args[:min(len(args), 3)])
 	key := args[0]
 	if key == "panel" || key == "impl" {
@@ -190,7 +209,7 @@ func (e *kernelE2E) run(args ...string) (string, int) {
 	if _, err := os.Stat(cwd); err != nil {
 		cwd = e.f.Root
 	}
-	out, err := e.f.BinaryCommandIn(cwd, e.bin, args...)
+	out, err := tokenBinaryIn(e.t, e.f, cwd, e.bin, args...)
 	if err == nil {
 		if before != "" {
 			e.seen[key] = true
@@ -236,10 +255,25 @@ func (e *kernelE2E) lease(id string, extra ...string) string {
 	e.t.Helper()
 	raw := e.ok(append([]string{"lease", id}, extra...)...)
 	parts := strings.Fields(raw)
-	if len(parts) != 3 {
-		e.t.Fatalf("lease output: %s", raw)
+	if len(parts) == 4 {
+		return parts[3]
 	}
-	return parts[2]
+	if len(parts) != 3 {
+		e.t.Fatal("invalid review-slot lease response")
+	}
+	row := e.row(id)
+	tuple, _, _ := row.Tuple()
+	path, err := kernel.SlotVerdictPath(e.f.State(), id)
+	e.must(err)
+	lease, _, err := kernel.Decode[kernel.LeaseRecord](row.Metadata, kernel.KeyLease)
+	e.must(err)
+	for _, reg := range e.f.State().Panels {
+		if reg.Slug() == filepath.Base(filepath.Dir(path)) && reg.Panel.Round == tuple.Round {
+			return paneltest.Dispatch(e.t, reg.Dir, fmt.Sprintf("R%d", tuple.Slot), id, lease.Generation)
+		}
+	}
+	e.t.Fatal("review-slot lease has no registered panel")
+	return ""
 }
 func (e *kernelE2E) row(id string) kernel.Record {
 	e.t.Helper()
@@ -1263,7 +1297,7 @@ func TestS134Audit_ExactCount(t *testing.T) {
 func TestS134E2E_ProtectedSnapshotComputedRefs(t *testing.T) {
 	t.Parallel()
 	f := kerneltest.Enrolled(t, kerneltest.WithFake(kernel.NativeIDs))
-	f.Fake.Records["foreign-note"] = kernel.Record{ID: "foreign-note", Title: "foreign", Type: "task", Status: "open", Parent: f.Epic}
+	f.Seed(kernel.Record{ID: "foreign-note", Title: "foreign", Type: "task", Status: "open", Parent: f.Epic})
 	e := &kernelE2E{t: t, f: f}
 	before := e.protectedSnapshot()
 	branch, err := workspace.BeadBranch(f.Items[0])
@@ -1289,7 +1323,7 @@ func TestS134SubmitCmd_PublishesStoredReview(t *testing.T) {
 	out, err := kernelPanelCreate(t, f, "1")
 	kernelPanelRequire(t, out, err)
 	id := gate + ".r1.R1"
-	lease, err := kernel.Lease(f.State(), kernel.LeaseOptions{Step: id}, kernel.LeaseDeps{})
+	lease, err := leaseFixtureActor(t, f, kernel.LeaseOptions{Step: id}, kernel.LeaseDeps{})
 	f.Must(err)
 	v := paneltest.Verdict("APPROVE")
 	v.Slot, v.Round, v.ReviewedSHA, v.Model = "R1", 1, head, "wrong-model"
@@ -1297,8 +1331,15 @@ func TestS134SubmitCmd_PublishesStoredReview(t *testing.T) {
 	data := paneltest.Bytes(t, v)
 	f.Must(os.WriteFile(file, data, 0600))
 	store := actorCmdStore(t, f)
-	out, err = kernelPanelRun(t, submitCmd, id, "--lease", "wrong-token", "--artifact", file)
-	kernelPanelRefusal(t, out, err, "lease token is not current")
+	out, err = kernelPanelRun(t, submitCmd, id, "--token", "wrong-token", "--artifact", file)
+	kernelPanelRefusal(t, out, err, "effective model")
+	// A valid payload reaches the independent token refusal.
+	v.Model = "test-model"
+	f.Must(os.WriteFile(file, paneltest.Bytes(t, v), 0600))
+	out, err = kernelPanelRun(t, submitCmd, id, "--token", "wrong-token", "--artifact", file)
+	kernelPanelRefusal(t, out, err, "submission token")
+	v.Model = "wrong-model"
+	f.Must(os.WriteFile(file, paneltest.Bytes(t, v), 0600))
 	subs, err := panel.LatestSubmissions(filepath.Dir(file), 1)
 	f.Must(err)
 	if len(subs) != 0 {
@@ -1306,7 +1347,7 @@ func TestS134SubmitCmd_PublishesStoredReview(t *testing.T) {
 	}
 	ledgerBefore, err := panel.ReadLedger(filepath.Dir(file))
 	f.Must(err)
-	out, err = kernelPanelRun(t, submitCmd, id, "--lease", lease.Token, "--artifact", file)
+	out, err = kernelPanelRun(t, submitCmd, id, "--token", lease.SubmissionToken, "--artifact", file)
 	kernelPanelRefusal(t, out, err, "effective model")
 	row := actorCmdRead(t, store, id)
 	_, hasReceipt, err := kernel.Decode[kernel.Receipt](row.Metadata, kernel.KeyClose)
@@ -1320,7 +1361,7 @@ func TestS134SubmitCmd_PublishesStoredReview(t *testing.T) {
 	}
 	v.Model = "test-model"
 	f.Must(os.WriteFile(file, paneltest.Bytes(t, v), 0600))
-	out, err = kernelPanelRun(t, submitCmd, id, "--lease", lease.Token, "--artifact", file)
+	out, err = kernelPanelRun(t, submitCmd, id, "--token", lease.SubmissionToken, "--artifact", file)
 	kernelPanelRequire(t, out, err)
 	subs, err = panel.LatestSubmissions(filepath.Dir(file), 1)
 	f.Must(err)
@@ -1340,7 +1381,7 @@ func TestS134SubmitCmd_PublishesStoredReview(t *testing.T) {
 	ledgerBefore, err = panel.ReadLedger(filepath.Dir(file))
 	f.Must(err)
 	before := kerneltest.Snapshot(t, f)
-	out, err = kernelPanelRun(t, submitCmd, id, "--lease", lease.Token, "--artifact", file)
+	out, err = kernelPanelRun(t, submitCmd, id, "--token", lease.SubmissionToken, "--artifact", file)
 	kernelPanelRequire(t, out, err)
 	ledgerAfter, err = panel.ReadLedger(filepath.Dir(file))
 	f.Must(err)
@@ -1359,7 +1400,7 @@ func TestS134SubmitCmd_RefreshesPublicationState(t *testing.T) {
 	out, err := kernelPanelCreate(t, f, "1")
 	kernelPanelRequire(t, out, err)
 	id := gate + ".r1.R1"
-	lease, err := kernel.Lease(f.State(), kernel.LeaseOptions{Step: id}, kernel.LeaseDeps{})
+	lease, err := leaseFixtureActor(t, f, kernel.LeaseOptions{Step: id}, kernel.LeaseDeps{})
 	f.Must(err)
 	v := paneltest.Verdict("APPROVE")
 	v.Slot, v.Round, v.ReviewedSHA, v.Model = "R1", 1, head, "test-model"
@@ -1374,7 +1415,7 @@ func TestS134SubmitCmd_RefreshesPublicationState(t *testing.T) {
 		return stale, nil
 	}
 	t.Cleanup(func() { submitCommandStateFn = old })
-	out, err = kernelPanelRun(t, submitCmd, id, "--lease", lease.Token, "--artifact", file)
+	out, err = kernelPanelRun(t, submitCmd, id, "--token", lease.SubmissionToken, "--artifact", file)
 	kernelPanelRequire(t, out, err)
 	subs, err := panel.LatestSubmissions(filepath.Dir(file), 1)
 	f.Must(err)

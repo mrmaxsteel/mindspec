@@ -43,6 +43,9 @@ type CarriedEntries struct {
 
 // RoundRecord captures the registration established by create.
 type RoundRecord struct {
+	OrphanSlots       []string     `json:"orphan_slots,omitempty"`
+	CreatedSlots      []string     `json:"created_slots,omitempty"`
+	Lens              string       `json:"lens,omitempty"`
 	Scope             []string     `json:"scope,omitempty"`
 	VerdictSchema     int          `json:"verdict_schema,omitempty"`
 	Record            string       `json:"record"`
@@ -320,11 +323,31 @@ func WriteSnapshot(dir string, p Panel) error {
 	if err := f.Close(); err != nil {
 		return err
 	}
+	if panelFileRenameHook != nil {
+		if err := panelFileRenameHook(filepath.Join(dir, FileName)); err != nil {
+			return err
+		}
+	}
 	return os.Rename(f.Name(), filepath.Join(dir, FileName))
+}
+
+// CheckRecords checks a batch against the ledger without writing it.
+// AppendRecords repeats these checks under the disposition lock.
+func CheckRecords(dir string, records ...[]byte) error {
+	return checkRecords(dir, false, records...)
 }
 
 // appendRecordsLocked requires the caller to hold the panel ledger lock.
 func appendRecordsLocked(dir string, records ...[]byte) error {
+	return checkRecords(dir, true, records...)
+}
+
+// checkRecords requires the panel ledger lock when appendData is true.
+func checkRecords(dir string, appendData bool, records ...[]byte) error {
+	return checkRecordsUsing(dir, appendData, appendDispositionLine, records...)
+}
+
+func checkRecordsUsing(dir string, appendData bool, write func(string, []byte) error, records ...[]byte) error {
 	existing, err := ReadLedger(dir)
 	if err != nil {
 		return err
@@ -373,10 +396,10 @@ func appendRecordsLocked(dir string, records ...[]byte) error {
 		pending.Write(line.Bytes())
 		pending.WriteByte('\n')
 	}
-	if pending.Len() == 0 {
+	if pending.Len() == 0 || !appendData {
 		return nil
 	}
-	return appendDispositionLine(filepath.Join(dir, dispositionsFileName), pending.Bytes())
+	return write(filepath.Join(dir, dispositionsFileName), pending.Bytes())
 }
 
 // submitLockHeldHook runs before Submit reads any mutable state. Tests only.
@@ -412,6 +435,11 @@ type SubmissionRecord struct {
 	HardBlock    bool   `json:"hard_block,omitempty"`
 }
 
+// UsableFinal reports whether the result can end a process attempt.
+func (s SubmissionRecord) UsableFinal() bool {
+	return s.Status == "final" && s.Verdict != "VOID"
+}
+
 type LaunchRecord struct {
 	Record        string `json:"record"`
 	Spec          string `json:"spec"`
@@ -429,6 +457,9 @@ type LaunchRecord struct {
 	RunnerSource  string `json:"runner_source"`
 	ArgvSHA256    string `json:"argv_sha256,omitempty"`
 	NonceSHA256   string `json:"nonce_sha256,omitempty"`
+	TokenSHA256   string `json:"token_sha256,omitempty"`
+	Step          string `json:"step,omitempty"`
+	Generation    int    `json:"generation,omitempty"`
 	StdoutSHA256  string `json:"stdout_sha256,omitempty"`
 	StderrSHA256  string `json:"stderr_sha256,omitempty"`
 	VerdictSHA256 string `json:"verdict_sha256,omitempty"`
@@ -544,7 +575,7 @@ func validateExecutionRecord(m map[string]interface{}, kind string) error {
 	if err := positive("attempt", false); err != nil {
 		return err
 	}
-	if err := in("status", "started", "dispatched", "submitted", "quota_wall", "launch_failed", "malformed"); err != nil {
+	if err := in("status", "started", "dispatched", "submitted", "quota_wall", "launch_failed", "malformed", "no_result"); err != nil {
 		return err
 	}
 	if m["status"] == "submitted" {
@@ -557,7 +588,7 @@ func validateExecutionRecord(m map[string]interface{}, kind string) error {
 			return err
 		}
 	}
-	for _, k := range []string{"argv_sha256", "nonce_sha256", "stdout_sha256", "stderr_sha256", "verdict_sha256"} {
+	for _, k := range []string{"argv_sha256", "nonce_sha256", "token_sha256", "stdout_sha256", "stderr_sha256", "verdict_sha256"} {
 		if err := hash(k, m["status"] == "started" && (k == "argv_sha256" || k == "nonce_sha256")); err != nil {
 			return err
 		}

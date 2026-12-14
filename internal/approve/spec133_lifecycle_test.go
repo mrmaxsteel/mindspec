@@ -280,7 +280,7 @@ func TestS133LifecycleGate_OtherSpecTarget(t *testing.T) {
 				for _, slot := range p.Roster {
 					v := paneltest.Verdict("APPROVE")
 					v.Slot, v.ReviewedSHA = slot.Slot, head
-					if _, err := panel.Submit(panel.SubmitTarget{Dir: dir, Slot: slot.Slot, Round: 1}, paneltest.Bytes(t, v), paneltest.Resolve); err != nil {
+					if _, err := panel.Submit(panel.SubmitTarget{Dir: dir, Slot: slot.Slot, Round: 1, Token: paneltest.Dispatch(t, dir, slot.Slot, "", 0)}, paneltest.Bytes(t, v), paneltest.Resolve); err != nil {
 						t.Fatal(err)
 					}
 				}

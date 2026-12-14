@@ -1426,7 +1426,9 @@ exits non-zero with that report and no brief. A ready item prints the
 brief and then the readiness review: SR-1..SR-5, the `NOT READY: <w>`
 return form, the anti-browbeat and re-derivation rules, each stored
 readiness-attempt reason with its clarification or `(none recorded)`, and
-`mindspec complete <w> --check` before the return. A malformed stored
+the verification commands before the commit. After the agent submits, the kernel
+runs the completion check before it opens the bead panel. A failed check opens
+a fix step; an unverified check is retried. A malformed stored
 attempt exits non-zero and names `mindspec_readiness_attempt`.
 
 Without a selector, an empty scoped set prints the lifecycle child tally,
@@ -1627,6 +1629,12 @@ builder in `internal/mergefollowup`.
 
 ## Verification between merge and close
 
+Completion stores gate results with their commit and tree before the merge.
+A conflict leaves the work item open and in progress.
+A resolution retry reuses those results and the stored architecture override.
+It checks new domain and architecture findings on the resolution diff.
+A closed and merged item with finalized gates needs no further writes.
+
 `complete --merge-only` runs the gates and materializes the bead. It records
 pending mode before the merge, then records the merge SHA. The bead stays
 open. The command retains the branch, worktree, stage marker, and panel ledger.
@@ -1822,8 +1830,12 @@ The record has no unknown fields, duplicate slots, or extra slots.
 An adversary-only round requires an empty lenses list.
 The binary checks record shape, not the quality of the lens text.
 
-Before its receipt, each lens submit replaces the round's complete lenses list.
-Repair repeats this write. A lens has no closing pin. After an interrupted close,
+Each lens submit stores its record once on the lens step.
+The panel round records the lens step key. A lens has no closing pin.
+A closed lens can reopen only before a panel round uses it.
+The repair stores its reason and the prior record digest in step metadata.
+It revokes the prior submission and requires a new lease.
+Panel creation and lens repair share the phase lock. After an interrupted close,
 a new lease generation can replace the draft before it writes the receipt.
 A submit refused after a receipt changes no lens or receipt.
 

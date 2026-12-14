@@ -8,6 +8,7 @@ import (
 	"github.com/mrmaxsteel/mindspec/internal/guard"
 	"github.com/mrmaxsteel/mindspec/internal/idvalidate/idrender"
 	"github.com/mrmaxsteel/mindspec/internal/next"
+	"github.com/mrmaxsteel/mindspec/internal/next/kernel"
 	"github.com/mrmaxsteel/mindspec/internal/termsafe"
 )
 
@@ -63,6 +64,7 @@ func renderReadinessReview(info next.BeadInfo) (string, error) {
 			}
 		}
 	}
-	fmt.Fprintf(&sb, "\nBefore you return, run `mindspec complete %s --check`. Return only when it passes, or return `NOT READY: %s` with zero commits.\n", id, id)
+	fmt.Fprintf(&sb, "\nIf a tool or store call fails, return `UNVERIFIED: %s` with the failure. Do not classify an infrastructure failure as NOT READY.\n", id)
+	fmt.Fprintf(&sb, "\nRun the plan verification commands, then make your commit:\n%s\n", kernel.VerificationText(info.Description))
 	return sb.String(), nil
 }

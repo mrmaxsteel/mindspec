@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"reflect"
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/mrmaxsteel/mindspec/internal/next/kernel"
@@ -29,7 +30,25 @@ func judgeCommit(t *testing.T, f *kerneltest.Fixture, path, content string) stri
 	reducerGit(t, f, "update-ref", "HEAD", oid)
 	return oid
 }
+
+var judgeTemplate struct {
+	sync.Once
+	image         *kerneltest.Template
+	gate, subject string
+}
+
 func judgeFixture(t *testing.T) (*kerneltest.Fixture, string, string) {
+	t.Helper()
+	kerneltest.SetClock(t, fixedTime)
+	judgeTemplate.Do(func() {
+		f, gate, subject := buildJudgeFixture(t)
+		judgeTemplate.image = kerneltest.Capture(f)
+		judgeTemplate.gate, judgeTemplate.subject = gate, subject
+	})
+	return judgeTemplate.image.New(t), judgeTemplate.gate, judgeTemplate.subject
+}
+
+func buildJudgeFixture(t *testing.T) (*kerneltest.Fixture, string, string) {
 	t.Helper()
 	f := reducerFixture(t)
 	branch, err := workspace.BeadBranch(f.Items[0])
@@ -62,10 +81,10 @@ func judgeSubmit(t *testing.T, f *kerneltest.Fixture, gate string, j kernel.Judg
 	t.Helper()
 	id := gate + ".judge.a1"
 	lease := leaseActor(t, f, id, kernel.LeaseDeps{})
-	reg, _, err := kernel.Decode[kernel.RegistrationRecord](f.State().Records[gate].Metadata, kernel.KeyRegistration)
+	reg, _, err := kernel.Decode[kernel.RegistrationRecord](f.Record(gate).Metadata, kernel.KeyRegistration)
 	f.Must(err)
 	artifact := judgeArtifact(t, f, j, reg.Slug)
-	out, err := kernel.Submit(f.State(), kernel.SubmitOptions{Step: id, Lease: lease.Token, Record: artifact})
+	out, err := submitActor(t, f, kernel.SubmitOptions{Step: id, Token: lease.SubmissionToken, Record: artifact})
 	f.Must(err)
 	return out
 }
@@ -79,6 +98,10 @@ func judgeCount(t *testing.T, f *kerneltest.Fixture, gate string, want int) {
 }
 
 func TestS134Judge_CreateSupersedeAndStaleSubmit(t *testing.T) {
+	if kernel.SerialKernelTest(t) {
+		return
+	}
+
 	f, gate, old := judgeFixture(t)
 	newest := judgeChange(t, f)
 	before := kerneltest.Snapshot(t, f)
@@ -105,7 +128,7 @@ func TestS134Judge_CreateSupersedeAndStaleSubmit(t *testing.T) {
 		t.Fatalf("judge attempts: %v subject %+v", s.Steps, sub)
 	}
 	artifact := judgeArtifact(t, f, kernel.Judgement{Value: "carry-over", OldSubject: old, NewSubject: newest, Reason: "same result"})
-	_, err = kernel.Submit(f.State(), kernel.SubmitOptions{Step: id, Lease: lease.Token, Record: artifact})
+	_, err = submitActor(t, f, kernel.SubmitOptions{Step: id, Token: lease.SubmissionToken, Record: artifact})
 	if err == nil {
 		t.Fatal("stale judge submit succeeded")
 	}
@@ -113,6 +136,10 @@ func TestS134Judge_CreateSupersedeAndStaleSubmit(t *testing.T) {
 }
 
 func TestS134Judge_CarryOverAndPanelOnlyCommit(t *testing.T) {
+	if kernel.SerialKernelTest(t) {
+		return
+	}
+
 	f, gate, old := judgeFixture(t)
 	newest := judgeChange(t, f)
 	reduce(t, f, true)
@@ -147,6 +174,10 @@ func TestS134Judge_CarryOverAndPanelOnlyCommit(t *testing.T) {
 }
 
 func TestS134Judge_RePanelValidationAndScope(t *testing.T) {
+	if kernel.SerialKernelTest(t) {
+		return
+	}
+
 	for _, n := range []int{2, 3} {
 		t.Run(fmt.Sprint(n), func(t *testing.T) {
 			f, gate, old := judgeFixture(t)
@@ -228,9 +259,9 @@ func TestS134Judge_RePanelValidationAndScope(t *testing.T) {
 				f.Must(f.Store.WriteReceipt(gate, kernel.Receipt{Kind: "passed"}))
 			}
 			before := kerneltest.Snapshot(t, f)
-			gateBefore := actorRecord(t, f, gate)
-			_, err := kernel.Submit(f.State(), kernel.SubmitOptions{Step: id, Lease: lease.Token, Record: artifact})
-			assertSubmitRefusal(t, err, "", "mindspec next-action")
+			_, err := submitActor(t, f, kernel.SubmitOptions{Step: id, Token: lease.SubmissionToken, Record: artifact})
+			recovery := "correct the record, then run mindspec submit <step> --token <token> --record <file>"
+			assertSubmitRefusal(t, err, "", recovery)
 			if err == nil || actorRecord(t, f, id).Status != "in_progress" {
 				t.Fatalf("invalid judgement accepted: %v", err)
 			}
@@ -240,31 +271,11 @@ func TestS134Judge_RePanelValidationAndScope(t *testing.T) {
 				}
 			}
 			after := kerneltest.Snapshot(t, f)
-			if bad == "bad-receipt" {
-				// The first pass repairs the invalid gate close even when submit refuses.
-				retry := actorRecord(t, f, gate+".a2")
-				want := gateBefore
-				want.ID, want.Status = retry.ID, "open"
-				delete(want.Metadata, kernel.KeyClose)
-				want.Metadata[kernel.KeyID] = gate + ".a2"
-				want.Metadata[kernel.KeyFrom] = gate
-				tuple, _, err := gateBefore.Tuple()
-				f.Must(err)
-				tuple.Attempt = 2
-				want.Metadata[kernel.KeyTuple] = tuple
-				wantData, err := json.Marshal(want)
-				f.Must(err)
-				retryData, err := json.Marshal(retry)
-				f.Must(err)
-				if !jsonEqual(want, retry) {
-					t.Fatalf("invalid close retry: %s, want %s", retryData, wantData)
-				}
-				after = judgeSnapshotWithoutRetry(t, after, retry.ID)
-			} else if r, _ := f.Store.Lookup(gate + ".a2"); r != nil {
-				t.Fatal("invalid judgement made successor")
+			if r, _ := f.Store.Lookup(gate + ".a2"); r != nil {
+				t.Fatal("refused judgement made a successor")
 			}
 			if before != after {
-				t.Fatal("invalid judgement changed state beyond the gate close retry")
+				t.Fatal("invalid judgement changed the store")
 			}
 			judgeCount(t, f, gate, 1)
 		})
@@ -325,6 +336,10 @@ func judgeRebind(t *testing.T, f *kerneltest.Fixture, gate, old, newest string) 
 	f.Must(panel.WriteSnapshot(dir, *p))
 }
 func TestS134Judge_RebindSupersedesAndPrecedence(t *testing.T) {
+	if kernel.SerialKernelTest(t) {
+		return
+	}
+
 	f, gate, old := judgeFixture(t)
 	newest := judgeCommit(t, f, "app.go", "package app\n")
 	reduce(t, f, true)
@@ -354,6 +369,10 @@ func TestS134Judge_RebindSupersedesAndPrecedence(t *testing.T) {
 }
 
 func TestS134Judge_FinalGateAndEndStates(t *testing.T) {
+	if kernel.SerialKernelTest(t) {
+		return
+	}
+
 	t.Run("final-carry", func(t *testing.T) {
 		f, _, _ := judgeFixture(t)
 		branch, err := workspace.SpecBranch(f.SpecID)
@@ -421,6 +440,10 @@ func TestS134Judge_FinalGateAndEndStates(t *testing.T) {
 }
 
 func TestS134SeedMatch_Judge(t *testing.T) {
+	if kernel.SerialKernelTest(t) {
+		return
+	}
+
 	real, gate, _ := judgeFixture(t)
 	seed, _, _ := judgeFixture(t)
 	newest := judgeChange(t, real)
@@ -434,6 +457,10 @@ func TestS134SeedMatch_Judge(t *testing.T) {
 	}
 }
 func TestS134SeedMatch_AuthoriseRepanel(t *testing.T) {
+	if kernel.SerialKernelTest(t) {
+		return
+	}
+
 	real, gate, old := judgeFixture(t)
 	seed, _, _ := judgeFixture(t)
 	newest := judgeChange(t, real)
@@ -456,6 +483,10 @@ func TestS134SeedMatch_AuthoriseRepanel(t *testing.T) {
 }
 
 func TestS134Judge_SubmitPreservesForeignRecords(t *testing.T) {
+	if kernel.SerialKernelTest(t) {
+		return
+	}
+
 	f, gate, old := judgeFixture(t)
 	newest := judgeChange(t, f)
 	reduce(t, f, true)
@@ -472,7 +503,7 @@ func TestS134Judge_SubmitPreservesForeignRecords(t *testing.T) {
 	refsBefore := reducerGit(t, f, "for-each-ref")
 	statusBefore := reducerGit(t, f, "status", "--porcelain")
 	foreignBefore := kerneltest.Snapshot(t, f)
-	_, err := kernel.Submit(before, kernel.SubmitOptions{Step: gate + ".judge.a1", Lease: lease.Token, Record: artifact})
+	_, err := kernel.Submit(before, kernel.SubmitOptions{Step: gate + ".judge.a1", Token: lease.SubmissionToken, Record: artifact})
 	f.Must(err)
 	after := f.State()
 	if !reflect.DeepEqual(before.Refs, after.Refs) || refsBefore != reducerGit(t, f, "for-each-ref") || statusBefore != reducerGit(t, f, "status", "--porcelain") {
@@ -498,6 +529,10 @@ func TestS134Judge_SubmitPreservesForeignRecords(t *testing.T) {
 }
 
 func TestS134Judge_AcceptanceFollowsPassOrder(t *testing.T) {
+	if kernel.SerialKernelTest(t) {
+		return
+	}
+
 	f, gate, old := judgeFixture(t)
 	rebound := judgeCommit(t, f, "app.go", "package app\n")
 	judgeRebind(t, f, gate, old, rebound)
@@ -538,6 +573,10 @@ func TestS134Judge_AcceptanceFollowsPassOrder(t *testing.T) {
 }
 
 func TestS134Judge_ResumeReceiptedSubmit(t *testing.T) {
+	if kernel.SerialKernelTest(t) {
+		return
+	}
+
 	for _, value := range []string{"carry-over", "re-panel"} {
 		t.Run(value, func(t *testing.T) {
 			f, gate, old := judgeFixture(t)
@@ -552,7 +591,7 @@ func TestS134Judge_ResumeReceiptedSubmit(t *testing.T) {
 			}
 			artifact := judgeArtifact(t, f, j)
 			restore := kernel.ReplaceRulesForTest(kernel.NewRegistry())
-			_, err := kernel.Submit(f.State(), kernel.SubmitOptions{Step: id, Lease: lease.Token, Record: artifact})
+			_, err := submitActor(t, f, kernel.SubmitOptions{Step: id, Token: lease.SubmissionToken, Record: artifact})
 			restore()
 			f.Must(err)
 			if actorRecord(t, f, id).Status != "closed" {
@@ -583,6 +622,10 @@ func TestS134Judge_ResumeReceiptedSubmit(t *testing.T) {
 }
 
 func TestS134Judge_HighestGateAndSeparateAttempts(t *testing.T) {
+	if kernel.SerialKernelTest(t) {
+		return
+	}
+
 	f, gate, old := judgeFixture(t)
 	newest := judgeChange(t, f)
 	reduce(t, f, true)
@@ -609,13 +652,17 @@ func TestS134Judge_HighestGateAndSeparateAttempts(t *testing.T) {
 	}
 	lease := leaseActor(t, f, id, kernel.LeaseDeps{})
 	artifact := judgeArtifact(t, f, kernel.Judgement{Value: "re-panel", OldSubject: newest, NewSubject: latest, SlotCount: 3, Paths: []string{".mindspec/config.yaml"}})
-	_, err = kernel.Submit(f.State(), kernel.SubmitOptions{Step: id, Lease: lease.Token, Record: artifact})
+	_, err = submitActor(t, f, kernel.SubmitOptions{Step: id, Token: lease.SubmissionToken, Record: artifact})
 	if err == nil {
 		t.Fatal("successor passing-round ceiling ignored")
 	}
 }
 
 func TestS134Judge_SecondRePanel(t *testing.T) {
+	if kernel.SerialKernelTest(t) {
+		return
+	}
+
 	f, gate, old := judgeFixture(t)
 	newest := judgeChange(t, f)
 	reduce(t, f, true)
@@ -628,7 +675,7 @@ func TestS134Judge_SecondRePanel(t *testing.T) {
 	id := gate + ".judge.a2"
 	lease := leaseActor(t, f, id, kernel.LeaseDeps{})
 	artifact := judgeArtifact(t, f, kernel.Judgement{Value: "re-panel", OldSubject: newest, NewSubject: latest, SlotCount: 2, Paths: []string{".mindspec/config.yaml"}})
-	if _, err := kernel.Submit(f.State(), kernel.SubmitOptions{Step: id, Lease: lease.Token, Record: artifact}); err != nil {
+	if _, err := submitActor(t, f, kernel.SubmitOptions{Step: id, Token: lease.SubmissionToken, Record: artifact}); err != nil {
 		t.Fatalf("second re-panel refused: %v", err)
 	}
 	reduce(t, f, true)
@@ -643,6 +690,10 @@ func TestS134Judge_SecondRePanel(t *testing.T) {
 }
 
 func TestS134Judge_ResumeReceiptBeforeNewCommit(t *testing.T) {
+	if kernel.SerialKernelTest(t) {
+		return
+	}
+
 	f, gate, old := judgeFixture(t)
 	newest := judgeChange(t, f)
 	reduce(t, f, true)
@@ -650,7 +701,7 @@ func TestS134Judge_ResumeReceiptBeforeNewCommit(t *testing.T) {
 	lease := leaseActor(t, f, id, kernel.LeaseDeps{})
 	artifact := judgeArtifact(t, f, kernel.Judgement{Value: "carry-over", OldSubject: old, NewSubject: newest, Reason: "review result"})
 	restore := kernel.ReplaceRulesForTest(kernel.NewRegistry())
-	_, err := kernel.Submit(f.State(), kernel.SubmitOptions{Step: id, Lease: lease.Token, Record: artifact})
+	_, err := submitActor(t, f, kernel.SubmitOptions{Step: id, Token: lease.SubmissionToken, Record: artifact})
 	restore()
 	f.Must(err)
 	later := judgeCommit(t, f, "later.go", "package app\n")
@@ -666,6 +717,10 @@ func TestS134Judge_ResumeReceiptBeforeNewCommit(t *testing.T) {
 }
 
 func TestS134Judge_ParentFromTuple(t *testing.T) {
+	if kernel.SerialKernelTest(t) {
+		return
+	}
+
 	f, gate, _ := judgeFixture(t)
 	// Tracker reads can expose the parent only as a dependency.
 	row := f.Fake.Records[f.ID(gate)]
@@ -680,6 +735,10 @@ func TestS134Judge_ParentFromTuple(t *testing.T) {
 }
 
 func TestS134Judge_OneLiveJudge(t *testing.T) {
+	if kernel.SerialKernelTest(t) {
+		return
+	}
+
 	f, gate, _ := judgeFixture(t)
 	judgeChange(t, f)
 	for i := 0; i < 3; i++ {
@@ -700,6 +759,10 @@ func TestS134Judge_OneLiveJudge(t *testing.T) {
 }
 
 func TestS134Judge_RePanelSubjectBound(t *testing.T) {
+	if kernel.SerialKernelTest(t) {
+		return
+	}
+
 	f, gate, old := judgeFixture(t)
 	newest := judgeChange(t, f)
 	reduce(t, f, true)
@@ -737,6 +800,10 @@ func TestS134Judge_RePanelSubjectBound(t *testing.T) {
 }
 
 func TestS134Judge_RePanelCrashRecovery(t *testing.T) {
+	if kernel.SerialKernelTest(t) {
+		return
+	}
+
 	f, gate, old := judgeFixture(t)
 	newest := judgeChange(t, f)
 	reduce(t, f, true)
@@ -760,7 +827,7 @@ func TestS134Judge_RePanelCrashRecovery(t *testing.T) {
 		}
 		return nil
 	}
-	_, err := kernel.Submit(f.State(), kernel.SubmitOptions{Step: id, Lease: lease.Token, Record: artifact})
+	_, err := submitActor(t, f, kernel.SubmitOptions{Step: id, Token: lease.SubmissionToken, Record: artifact})
 	if !errors.Is(err, crash) {
 		t.Fatalf("crash point not reached: %v", err)
 	}
@@ -781,6 +848,10 @@ func TestS134Judge_RePanelCrashRecovery(t *testing.T) {
 }
 
 func TestS134Judge_WorktreeLayouts(t *testing.T) {
+	if kernel.SerialKernelTest(t) {
+		return
+	}
+
 	for _, layout := range []string{"nested", "external"} {
 		t.Run(layout, func(t *testing.T) {
 			f, _, _ := judgeFixture(t)
@@ -828,6 +899,10 @@ func TestS134Judge_WorktreeLayouts(t *testing.T) {
 }
 
 func TestS134Judge_OutsidePanelLocation(t *testing.T) {
+	if kernel.SerialKernelTest(t) {
+		return
+	}
+
 	f, gate, old := judgeFixture(t)
 	newest := judgeChange(t, f)
 	reduce(t, f, true)
@@ -843,7 +918,7 @@ func TestS134Judge_OutsidePanelLocation(t *testing.T) {
 	judgeCommit(t, f, "other.json", string(data))
 	f.Root = mainRoot
 	before := kerneltest.Snapshot(t, f)
-	_, err = kernel.Submit(f.State(), kernel.SubmitOptions{Step: id, Lease: lease.Token, Record: filepath.Join(wt, "other.json")})
+	_, err = submitActor(t, f, kernel.SubmitOptions{Step: id, Token: lease.SubmissionToken, Record: filepath.Join(wt, "other.json")})
 	if err == nil || !strings.Contains(err.Error(), "outside every worktree") {
 		t.Fatalf("location refusal: %v", err)
 	}
@@ -853,6 +928,10 @@ func TestS134Judge_OutsidePanelLocation(t *testing.T) {
 }
 
 func TestS134Judge_PassingRoundCeiling(t *testing.T) {
+	if kernel.SerialKernelTest(t) {
+		return
+	}
+
 	for _, variant := range []string{"other-round", "edited-snapshot", "absent-snapshot"} {
 		t.Run(variant, func(t *testing.T) {
 			f, gate, old := judgeFixture(t)
@@ -875,19 +954,23 @@ func TestS134Judge_PassingRoundCeiling(t *testing.T) {
 			id := gate + ".judge.a1"
 			lease := leaseActor(t, f, id, kernel.LeaseDeps{})
 			artifact := judgeArtifact(t, f, kernel.Judgement{Value: "re-panel", OldSubject: old, NewSubject: newest, SlotCount: 4, Paths: []string{"app.go"}}, reg.Slug)
-			_, err = kernel.Submit(f.State(), kernel.SubmitOptions{Step: id, Lease: lease.Token, Record: artifact})
+			_, err = submitActor(t, f, kernel.SubmitOptions{Step: id, Token: lease.SubmissionToken, Record: artifact})
 			if err == nil || !strings.Contains(err.Error(), "re-panel slot_count 4 is outside 2..3") || strings.Contains(err.Error(), "subject") {
 				t.Fatalf("passing-round ceiling refusal does not name slot_count: %v", err)
 			}
 			// The gate's frozen roster also allows valid scope without a snapshot.
 			artifact = judgeArtifact(t, f, kernel.Judgement{Value: "re-panel", OldSubject: old, NewSubject: newest, SlotCount: 3, Paths: []string{".mindspec/config.yaml"}}, reg.Slug)
-			_, err = kernel.Submit(f.State(), kernel.SubmitOptions{Step: id, Lease: lease.Token, Record: artifact})
+			_, err = submitActor(t, f, kernel.SubmitOptions{Step: id, Token: lease.SubmissionToken, Record: artifact})
 			f.Must(err)
 		})
 	}
 }
 
 func TestS134Judge_LegacyPanelDirectory(t *testing.T) {
+	if kernel.SerialKernelTest(t) {
+		return
+	}
+
 	f, gate, old := judgeFixture(t)
 	newest := judgeChange(t, f)
 	dir := filepath.Join(f.Root, "review", "panel")
@@ -906,7 +989,7 @@ func TestS134Judge_LegacyPanelDirectory(t *testing.T) {
 	reducerGit(t, f, "add", "--", filepath.Join("review", "panel", "panel.json"), filepath.Join("review", "panel", "dispositions.jsonl"))
 	path := filepath.Join(t.TempDir(), "judgement.json")
 	f.Must(os.WriteFile(path, data, 0600))
-	_, err = kernel.Submit(f.State(), kernel.SubmitOptions{Step: id, Lease: lease.Token, Record: path})
+	_, err = submitActor(t, f, kernel.SubmitOptions{Step: id, Token: lease.SubmissionToken, Record: path})
 	f.Must(err)
 	accepted, err := kernel.AcceptedSubject(f.State(), gate)
 	f.Must(err)
@@ -916,6 +999,10 @@ func TestS134Judge_LegacyPanelDirectory(t *testing.T) {
 }
 
 func TestS134Judge_PreviouslyJudgedSubject(t *testing.T) {
+	if kernel.SerialKernelTest(t) {
+		return
+	}
+
 	f, gate, old := judgeFixture(t)
 	first := judgeChange(t, f)
 	reduce(t, f, true)
@@ -925,7 +1012,7 @@ func TestS134Judge_PreviouslyJudgedSubject(t *testing.T) {
 	id := gate + ".judge.a2"
 	lease := leaseActor(t, f, id, kernel.LeaseDeps{})
 	artifact := judgeArtifact(t, f, kernel.Judgement{Value: "carry-over", OldSubject: first, NewSubject: second, Reason: "checked second subject"})
-	_, err := kernel.Submit(f.State(), kernel.SubmitOptions{Step: id, Lease: lease.Token, Record: artifact})
+	_, err := submitActor(t, f, kernel.SubmitOptions{Step: id, Token: lease.SubmissionToken, Record: artifact})
 	f.Must(err)
 	// A branch can return to a commit whose judgement is already durable.
 	reducerGit(t, f, "update-ref", "refs/heads/bead/"+f.Items[0], first)

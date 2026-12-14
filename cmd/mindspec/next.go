@@ -44,8 +44,8 @@ var nextCmd = &cobra.Command{
 and emits mode-appropriate guidance — going from "what should I do?"
 to "here's your bead, here's the mode, here are your rules" in one step.
 
-Use --spec to filter ready work to a specific spec. If multiple active specs
-exist and no --spec is given, the command fails with a list of candidates.
+Use --spec to select a spec. If omitted, use the current spec worktree.
+Outside a spec worktree, use --spec to select kernel work.
 
 An optional positional bead ID is honored on BOTH paths:
   - claim path (default): claim that bead — or error clearly if it is not
@@ -504,7 +504,7 @@ func runEmitOnly(root, specFlag string, pick int, args []string) error {
 			// refuses first), so idrender.Bead — not termsafe.Escape — is
 			// the matching convention: a clean full ID renders
 			// byte-identical, a malformed/hostile one is force-quoted.
-			return fmt.Errorf("fetching bead %s: %w", idrender.Bead(args[0]), err)
+			return fmt.Errorf("UNVERIFIED: fetching work item %s: %w", idrender.Bead(args[0]), err)
 		}
 		// The read-only check of `bead ready-check` runs before any brief.
 		// An item that is not ready, or not plan-form, exits non-zero with
@@ -840,7 +840,7 @@ func init() { registerNextFlags(nextCmd) }
 // production flag types and NoOptDefVal behavior.
 func registerNextFlags(cmd *cobra.Command) {
 	cmd.Flags().Int("pick", 0, "Pick a specific item by number (1-based) when multiple are ready; 0 (default) means unset — defaults to item 1; negative values are rejected")
-	cmd.Flags().String("spec", "", "Target spec ID to filter ready work (auto-detected if exactly one active spec)")
+	cmd.Flags().String("spec", "", "Target spec ID (use the current spec worktree if omitted)")
 	cmd.Flags().Bool("force", false, "Bypass the context clear gate (use when you know your context is clean)")
 	cmd.Flags().Bool("emit-only", false, "Emit bead primer without claiming, creating worktree, or updating state (for multi-agent mode)")
 	cmd.Flags().String("allow-not-ready", "", "Override named readiness signals: --allow-not-ready=MF-1,MF-2,MF-3,MF-4; requires --evidence when recording failures")

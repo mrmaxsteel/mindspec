@@ -1,15 +1,18 @@
 package workspace
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
+	"os/exec"
 	"path"
 	"path/filepath"
 	"sort"
 	"strings"
 	"syscall"
+	"time"
 
 	"github.com/mrmaxsteel/mindspec/internal/idvalidate"
 	"github.com/mrmaxsteel/mindspec/internal/termsafe"
@@ -151,6 +154,38 @@ func FindLocalRoot(startDir string) (string, error) {
 	}
 
 	return "", ErrNoRoot
+}
+
+// ConfigRoot redirects only a main root to an enclosing spec worktree with config.
+// An explicit linked-worktree root is kept.
+func ConfigRoot(root, startDir string) string {
+	canonical := func(dir string) string {
+		dir, _ = filepath.Abs(dir)
+		if resolved, err := filepath.EvalSymlinks(dir); err == nil {
+			dir = resolved
+		}
+		return dir
+	}
+	want := canonical(root)
+	if canonical(MainWorktreeRoot(want)) != want {
+		return root
+	}
+	for local := canonical(startDir); ; local = filepath.Dir(local) {
+		main := canonical(MainWorktreeRoot(local))
+		if main == want && main != local {
+			ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+			cmd := exec.CommandContext(ctx, "git", "-C", local, "symbolic-ref", "--quiet", "--short", "HEAD")
+			branch, err := cmd.Output()
+			cancel()
+			info, statErr := os.Stat(filepath.Join(local, ".mindspec", "config.yaml"))
+			if err == nil && strings.HasPrefix(strings.TrimSpace(string(branch)), SpecBranchPrefix) && statErr == nil && info.Mode().IsRegular() {
+				return local
+			}
+		}
+		if filepath.Dir(local) == local {
+			return root
+		}
+	}
 }
 
 // DocsDir returns the path to the docs directory under root.

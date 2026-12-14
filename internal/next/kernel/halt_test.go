@@ -28,7 +28,7 @@ func haltFixture(t *testing.T) (*kerneltest.Fixture, string) {
 func seedHalt(t *testing.T, f *kerneltest.Fixture, d string) {
 	t.Helper()
 	answer := kernel.DecisionAnswer{Option: "halt", At: kernel.Now().UTC()}
-	f.Must(f.Store.WriteMetadata(d, map[string]any{kernel.KeyAnswer: answer, kernel.KeyClose: kernel.Receipt{Kind: "passed", Answer: &answer}}))
+	f.Must(f.Store.WriteMetadata(d, map[string]any{kernel.KeyPending: nil, kernel.KeyAnswer: answer, kernel.KeyClose: kernel.Receipt{Kind: "passed", Answer: &answer}}))
 }
 func assertHaltWrites(t *testing.T, before, after kernel.State, answerID string) {
 	t.Helper()
@@ -68,6 +68,10 @@ func assertHaltedRead(t *testing.T, f *kerneltest.Fixture) {
 	}
 }
 func TestS134Halt_ReceiptKillAndRetry(t *testing.T) {
+	if kernel.SerialKernelTest(t) {
+		return
+	}
+
 	for _, retry := range []string{"apply", "submit"} {
 		t.Run(retry, func(t *testing.T) {
 			control, _ := haltFixture(t)
@@ -90,7 +94,7 @@ func TestS134Halt_ReceiptKillAndRetry(t *testing.T) {
 				out = reduce(t, f, true)
 			} else {
 				var err error
-				out, err = kernel.Submit(f.State(), kernel.SubmitOptions{Step: d, Answer: "halt"})
+				out, err = submitActor(t, f, kernel.SubmitOptions{Step: d, Answer: "halt"})
 				f.Must(err)
 			}
 			if kernel.OutputExitCode(out) != 4 {
@@ -120,7 +124,7 @@ func TestS134Halt_ReceiptKillAndRetry(t *testing.T) {
 			_, err := f.Store.Run("update", foreign.ID, "--status", "closed")
 			f.Must(err)
 			before = f.State()
-			out, err = kernel.Submit(f.State(), kernel.SubmitOptions{Step: d, Answer: "halt"})
+			out, err = submitActor(t, f, kernel.SubmitOptions{Step: d, Answer: "halt"})
 			f.Must(err)
 			if kernel.OutputExitCode(out) != 4 || record(t, f, f.Items[1]+".review").Status != "closed" {
 				t.Fatal("same halt answer did not finish remaining closes with exit 4")
@@ -137,6 +141,10 @@ func TestS134Halt_ReceiptKillAndRetry(t *testing.T) {
 	}
 }
 func TestS134Halt_LocalRejectAndForeignDescendant(t *testing.T) {
+	if kernel.SerialKernelTest(t) {
+		return
+	}
+
 	f := reducerFixture(t)
 	doneItem(t, f, f.Items[0])
 	gate := f.Items[1] + ".review"
@@ -145,7 +153,7 @@ func TestS134Halt_LocalRejectAndForeignDescendant(t *testing.T) {
 	reduce(t, f, true)
 	d := gate + ".decide.reject.r1"
 	// A first fix answer allows a later rejected round on the same gate.
-	_, err := kernel.Submit(f.State(), kernel.SubmitOptions{Step: d, Answer: "fix"})
+	_, err := submitActor(t, f, kernel.SubmitOptions{Step: d, Answer: "fix"})
 	f.Must(err)
 	fix := gate + ".r2.fix"
 	f.Must(f.Store.WriteReceipt(fix, kernel.Receipt{Kind: "passed", Retally: "seeded-fix"}))
@@ -161,7 +169,7 @@ func TestS134Halt_LocalRejectAndForeignDescendant(t *testing.T) {
 	f.Must(f.Store.SetStatusIf(slot, "closed", "open"))
 	slotChild := foreignChild(t, f, slot)
 	before := f.State()
-	out, err := kernel.Submit(f.State(), kernel.SubmitOptions{Step: d, Answer: "halt"})
+	out, err := submitActor(t, f, kernel.SubmitOptions{Step: d, Answer: "halt"})
 	f.Must(err)
 	if kernel.OutputExitCode(out) != 4 || !hasFlag(out, "foreign-child-open") {
 		t.Fatalf("halt output: %+v", out)
