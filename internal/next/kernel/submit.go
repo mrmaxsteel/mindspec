@@ -251,7 +251,7 @@ func submitOnce(state State, options SubmitOptions) (Output, error) {
 				if !stored {
 					raw, _ = json.Marshal(map[string]string{"step": r.Key(), "commit": options.Commit})
 				}
-				if err := panel.HygienePredicate(raw); err != nil {
+				if err := submissionHygiene(s, tuple.Kind, raw); err != nil {
 					return err
 				}
 			}

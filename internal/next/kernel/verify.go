@@ -364,6 +364,25 @@ func verifyPrior(s State, round GateRound) GateRound {
 	return round
 }
 
+func relativeVerifyEvidence(root, evidence string) (string, error) {
+	if !filepath.IsAbs(evidence) {
+		return evidence, nil
+	}
+	resolved, err := filepath.EvalSymlinks(evidence)
+	if err != nil {
+		return "", pathFailure(err, "cannot resolve verify evidence: ", "give a resolving repository path, commit or HTTPS URL")
+	}
+	root, err = filepath.EvalSymlinks(root)
+	if err != nil {
+		return "", pathFailure(err, "cannot resolve verify repository: ", "restore access to the repository and retry submit")
+	}
+	relative, err := filepath.Rel(root, resolved)
+	if err != nil {
+		return "", pathFailure(err, "cannot locate verify evidence: ", "give a resolving repository path, commit or HTTPS URL")
+	}
+	return filepath.ToSlash(relative), nil
+}
+
 func verifyCloseWrites(s State, r Record, receipt Receipt) ([]Write, error) {
 	data, err := recordBytes(r)
 	if err != nil {
@@ -435,21 +454,9 @@ func verifyCloseWrites(s State, r Record, receipt Receipt) ([]Write, error) {
 		row := panel.DispositionRow{Record: panel.RecordDisposition, Spec: panel.RecordSpec(p), Gate: p.Gate, Panel: registration.Slug, Reviewer: ret.Slot, Model: res.ReviewerModel(ret.Slot), Severity: "blocking", Summary: termsafe.Escape(text), ConvergentWith: []string{}, CreatedAt: receipt.At, Round: &ret.Round}
 		var event any
 		if ret.Return == "refuted" {
-			evidence := ret.Evidence
-			if filepath.IsAbs(evidence) {
-				resolved, err := filepath.EvalSymlinks(evidence)
-				if err != nil {
-					return nil, pathFailure(err, "cannot resolve verify evidence: ", "give a resolving repository path, commit or HTTPS URL")
-				}
-				root, err := filepath.EvalSymlinks(s.Root)
-				if err != nil {
-					return nil, pathFailure(err, "cannot resolve verify repository: ", "restore access to the repository and retry submit")
-				}
-				relative, err := filepath.Rel(root, resolved)
-				if err != nil {
-					return nil, pathFailure(err, "cannot locate verify evidence: ", "give a resolving repository path, commit or HTTPS URL")
-				}
-				evidence = filepath.ToSlash(relative)
+			evidence, err := relativeVerifyEvidence(s.Root, ret.Evidence)
+			if err != nil {
+				return nil, err
 			}
 			ref := panel.Refutation{Slot: ret.Slot, Round: ret.Round, Finding: ret.Finding, FindingSHA256: ret.FindingSHA256, FindingText: text, Ground: ret.Ground, AC: ret.AC, Reason: ret.Reason, Evidence: evidence, By: r.Key(), CreatedAt: receipt.At, VerifyStep: r.Key(), Enrolled: true}
 			event = panel.RefutationRecord{Record: panel.RecordRefutation, Spec: panel.RecordSpec(p), Panel: registration.Slug, Refutation: ref}

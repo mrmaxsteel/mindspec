@@ -104,7 +104,7 @@ func prepareSubmission(s State, o SubmitOptions) (SubmitOptions, func(), error) 
 		if _, err := strictRecord[json.RawMessage](o.Payload); err != nil {
 			return o, noop, err
 		}
-		if err := panel.HygienePredicate(o.Payload); err != nil {
+		if err := submissionHygiene(s, t.Kind, o.Payload); err != nil {
 			return o, noop, err
 		}
 	}
@@ -235,6 +235,31 @@ func prepareSubmission(s State, o SubmitOptions) (SubmitOptions, func(), error) 
 	return o, func() {
 		s.Store.submitCheck, s.Store.submitStore, s.Store.submitKeys, s.Store.submitView = oldCheck, oldStore, oldKeys, oldView
 	}, nil
+}
+
+// submissionHygiene checks the form used by the disposition store.
+// Keep the submitted bytes unchanged for receipt identity.
+func submissionHygiene(s State, kind string, data []byte) error {
+	if kind == "verify" {
+		v, err := strictRecord[VerifyRecord](data)
+		if err != nil {
+			return err
+		}
+		for i := range v.Returns {
+			ret := &v.Returns[i]
+			if ret.Return == "refuted" {
+				ret.Evidence, err = relativeVerifyEvidence(s.Root, ret.Evidence)
+				if err != nil {
+					return err
+				}
+			}
+		}
+		data, err = json.Marshal(v)
+		if err != nil {
+			return err
+		}
+	}
+	return panel.HygienePredicate(data)
 }
 
 func prepareSlotPublication(s State, r Record, o SubmitOptions, data []byte) (*panel.PreparedSubmission, error) {
