@@ -21,6 +21,10 @@ import (
 )
 
 func TestS134Verify_Schema1SlotRedaction(t *testing.T) {
+	if kernel.SerialKernelTest(t) {
+		return
+	}
+
 	f := reducerFixture(t)
 	item := f.Items[0]
 	gate := item + ".review"
@@ -100,6 +104,10 @@ func TestS134Verify_Schema1SlotRedaction(t *testing.T) {
 }
 
 func TestS134Verify_AbsoluteEvidenceStoredRelative(t *testing.T) {
+	if kernel.SerialKernelTest(t) {
+		return
+	}
+
 	f := reducerFixture(t)
 	gate := f.Items[0] + ".review"
 	refusedPanel(t, f, gate, "review", 1, panel.VerdictRequestChanges)
@@ -146,6 +154,10 @@ func TestS134Verify_AbsoluteEvidenceStoredRelative(t *testing.T) {
 }
 
 func TestS134Verify_DeferralAttemptHistory(t *testing.T) {
+	if kernel.SerialKernelTest(t) {
+		return
+	}
+
 	if runtime.GOOS == "windows" {
 		t.Skip("follow-up fixture uses a POSIX shell script")
 	}

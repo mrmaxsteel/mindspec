@@ -62,6 +62,10 @@ func reproduceVerify(t *testing.T, f *kerneltest.Fixture, gate string) kernel.Ou
 }
 
 func TestS134Verify_Outcomes(t *testing.T) {
+	if kernel.SerialKernelTest(t) {
+		return
+	}
+
 	for _, final := range []bool{false, true} {
 		for _, verdict := range []string{panel.VerdictRequestChanges, panel.VerdictReject} {
 			for _, reproduced := range []int{0, 1} {
@@ -127,6 +131,10 @@ func TestS134Verify_Outcomes(t *testing.T) {
 }
 
 func TestS134Verify_VetoFiles(t *testing.T) {
+	if kernel.SerialKernelTest(t) {
+		return
+	}
+
 	for _, unexpected := range []bool{false, true} {
 		t.Run(fmt.Sprint(unexpected), func(t *testing.T) {
 			f := reducerFixture(t)
@@ -280,6 +288,10 @@ func TestS134Verify_VetoFiles(t *testing.T) {
 }
 
 func TestS134Verify_CrashAndConflict(t *testing.T) {
+	if kernel.SerialKernelTest(t) {
+		return
+	}
+
 	for _, conflict := range []string{"none", "bytes", "take"} {
 		t.Run(conflict, func(t *testing.T) {
 			t.Cleanup(kernel.ReplaceCloseWriteHookForTest("verify", func(s kernel.State, r kernel.Record, receipt kernel.Receipt) ([]kernel.Write, error) {
@@ -436,6 +448,10 @@ func TestS134Verify_CrashAndConflict(t *testing.T) {
 }
 
 func TestS134Verify_FilterTimesAndCopy(t *testing.T) {
+	if kernel.SerialKernelTest(t) {
+		return
+	}
+
 	f := reducerFixture(t)
 	gate := f.Items[0] + ".review"
 	refusedPanel(t, f, gate, "review", 1, panel.VerdictRequestChanges)
@@ -472,6 +488,10 @@ func TestS134Verify_FilterTimesAndCopy(t *testing.T) {
 }
 
 func TestS134Verify_Incomplete(t *testing.T) {
+	if kernel.SerialKernelTest(t) {
+		return
+	}
+
 	for _, bad := range []string{"VOID", "INVALID", "edited"} {
 		t.Run(bad, func(t *testing.T) {
 			f := reducerFixture(t)
@@ -525,6 +545,10 @@ func TestS134Verify_Incomplete(t *testing.T) {
 }
 
 func TestS134Verify_ChangedBeforeApply(t *testing.T) {
+	if kernel.SerialKernelTest(t) {
+		return
+	}
+
 	f := reducerFixture(t)
 	gate := f.Items[0] + ".review"
 	refusedPanel(t, f, gate, "review", 1, panel.VerdictRequestChanges)
@@ -561,6 +585,10 @@ func TestS134Verify_ChangedBeforeApply(t *testing.T) {
 }
 
 func TestS134Verify_Frozen(t *testing.T) {
+	if kernel.SerialKernelTest(t) {
+		return
+	}
+
 	f := reducerFixture(t)
 	gate := f.Items[0] + ".review"
 	refusedPanel(t, f, gate, "review", 1, panel.VerdictRequestChanges)
@@ -591,6 +619,10 @@ func TestS134Verify_Frozen(t *testing.T) {
 }
 
 func TestS134Verify_RetiredAttempt(t *testing.T) {
+	if kernel.SerialKernelTest(t) {
+		return
+	}
+
 	f := reducerFixture(t)
 	gate := f.Items[0] + ".review"
 	refusedPanel(t, f, gate, "review", 1, panel.VerdictRequestChanges)
@@ -648,6 +680,10 @@ func TestS134Verify_RetiredAttempt(t *testing.T) {
 }
 
 func TestS134Verify_MetadataBound(t *testing.T) {
+	if kernel.SerialKernelTest(t) {
+		return
+	}
+
 	f := reducerFixture(t)
 	put(t, filepath.Join(f.Root, ".mindspec", "config.yaml"), "panel:\n  reviewers:\n    - family: harness\n      count: 9\n")
 	gate := f.Items[0] + ".review"
@@ -718,6 +754,10 @@ func TestS134Verify_MetadataBound(t *testing.T) {
 }
 
 func TestS134SeedMatch_Verify(t *testing.T) {
+	if kernel.SerialKernelTest(t) {
+		return
+	}
+
 	real, seed := reducerFixture(t), reducerFixture(t)
 	gate := real.Items[0] + ".review"
 	for _, f := range []*kerneltest.Fixture{real, seed} {
@@ -749,6 +789,9 @@ func TestS134SeedMatch_Verify(t *testing.T) {
 }
 
 func TestS134Verify_RetallyReadSet(t *testing.T) {
+	if kernel.SerialKernelTest(t) {
+		return
+	}
 
 	t.Run("added-non-veto-file", func(t *testing.T) {
 		f := reducerFixture(t)
@@ -821,6 +864,10 @@ func TestS134Verify_RetallyReadSet(t *testing.T) {
 }
 
 func TestS134Verify_ExcludedOutcome(t *testing.T) {
+	if kernel.SerialKernelTest(t) {
+		return
+	}
+
 	f := reducerFixture(t)
 	gate := f.Items[0] + ".review"
 	refusedPanel(t, f, gate, "review", 1, panel.VerdictRequestChanges)
@@ -849,6 +896,10 @@ func TestS134Verify_ExcludedOutcome(t *testing.T) {
 
 // A crashed verify's deferrals are history until that attempt has a valid receipt.
 func TestS134Verify_CrashRetiredDeferrals(t *testing.T) {
+	if kernel.SerialKernelTest(t) {
+		return
+	}
+
 	if runtime.GOOS == "windows" {
 		t.Skip("follow-up fixture uses a POSIX shell script")
 	}
@@ -942,6 +993,10 @@ func TestS134Verify_CrashRetiredDeferrals(t *testing.T) {
 }
 
 func TestS134Verify_CrashMatchingDeferrals(t *testing.T) {
+	if kernel.SerialKernelTest(t) {
+		return
+	}
+
 	if runtime.GOOS == "windows" {
 		t.Skip("follow-up fixture uses a POSIX shell script")
 	}

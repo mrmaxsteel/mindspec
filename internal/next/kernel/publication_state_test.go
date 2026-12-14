@@ -10,6 +10,10 @@ import (
 )
 
 func TestS134Submit_RefreshesPublicationState(t *testing.T) {
+	if kernel.SerialKernelTest(t) {
+		return
+	}
+
 	f, id, lease, subject := slotFixture(t)
 	stale := f.State()
 	gate := f.Items[0] + ".review"

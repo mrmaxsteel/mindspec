@@ -98,6 +98,10 @@ func judgeCount(t *testing.T, f *kerneltest.Fixture, gate string, want int) {
 }
 
 func TestS134Judge_CreateSupersedeAndStaleSubmit(t *testing.T) {
+	if kernel.SerialKernelTest(t) {
+		return
+	}
+
 	f, gate, old := judgeFixture(t)
 	newest := judgeChange(t, f)
 	before := kerneltest.Snapshot(t, f)
@@ -132,6 +136,10 @@ func TestS134Judge_CreateSupersedeAndStaleSubmit(t *testing.T) {
 }
 
 func TestS134Judge_CarryOverAndPanelOnlyCommit(t *testing.T) {
+	if kernel.SerialKernelTest(t) {
+		return
+	}
+
 	f, gate, old := judgeFixture(t)
 	newest := judgeChange(t, f)
 	reduce(t, f, true)
@@ -166,6 +174,10 @@ func TestS134Judge_CarryOverAndPanelOnlyCommit(t *testing.T) {
 }
 
 func TestS134Judge_RePanelValidationAndScope(t *testing.T) {
+	if kernel.SerialKernelTest(t) {
+		return
+	}
+
 	for _, n := range []int{2, 3} {
 		t.Run(fmt.Sprint(n), func(t *testing.T) {
 			f, gate, old := judgeFixture(t)
@@ -324,6 +336,10 @@ func judgeRebind(t *testing.T, f *kerneltest.Fixture, gate, old, newest string) 
 	f.Must(panel.WriteSnapshot(dir, *p))
 }
 func TestS134Judge_RebindSupersedesAndPrecedence(t *testing.T) {
+	if kernel.SerialKernelTest(t) {
+		return
+	}
+
 	f, gate, old := judgeFixture(t)
 	newest := judgeCommit(t, f, "app.go", "package app\n")
 	reduce(t, f, true)
@@ -353,6 +369,10 @@ func TestS134Judge_RebindSupersedesAndPrecedence(t *testing.T) {
 }
 
 func TestS134Judge_FinalGateAndEndStates(t *testing.T) {
+	if kernel.SerialKernelTest(t) {
+		return
+	}
+
 	t.Run("final-carry", func(t *testing.T) {
 		f, _, _ := judgeFixture(t)
 		branch, err := workspace.SpecBranch(f.SpecID)
@@ -420,6 +440,10 @@ func TestS134Judge_FinalGateAndEndStates(t *testing.T) {
 }
 
 func TestS134SeedMatch_Judge(t *testing.T) {
+	if kernel.SerialKernelTest(t) {
+		return
+	}
+
 	real, gate, _ := judgeFixture(t)
 	seed, _, _ := judgeFixture(t)
 	newest := judgeChange(t, real)
@@ -433,6 +457,10 @@ func TestS134SeedMatch_Judge(t *testing.T) {
 	}
 }
 func TestS134SeedMatch_AuthoriseRepanel(t *testing.T) {
+	if kernel.SerialKernelTest(t) {
+		return
+	}
+
 	real, gate, old := judgeFixture(t)
 	seed, _, _ := judgeFixture(t)
 	newest := judgeChange(t, real)
@@ -455,6 +483,10 @@ func TestS134SeedMatch_AuthoriseRepanel(t *testing.T) {
 }
 
 func TestS134Judge_SubmitPreservesForeignRecords(t *testing.T) {
+	if kernel.SerialKernelTest(t) {
+		return
+	}
+
 	f, gate, old := judgeFixture(t)
 	newest := judgeChange(t, f)
 	reduce(t, f, true)
@@ -497,6 +529,10 @@ func TestS134Judge_SubmitPreservesForeignRecords(t *testing.T) {
 }
 
 func TestS134Judge_AcceptanceFollowsPassOrder(t *testing.T) {
+	if kernel.SerialKernelTest(t) {
+		return
+	}
+
 	f, gate, old := judgeFixture(t)
 	rebound := judgeCommit(t, f, "app.go", "package app\n")
 	judgeRebind(t, f, gate, old, rebound)
@@ -537,6 +573,10 @@ func TestS134Judge_AcceptanceFollowsPassOrder(t *testing.T) {
 }
 
 func TestS134Judge_ResumeReceiptedSubmit(t *testing.T) {
+	if kernel.SerialKernelTest(t) {
+		return
+	}
+
 	for _, value := range []string{"carry-over", "re-panel"} {
 		t.Run(value, func(t *testing.T) {
 			f, gate, old := judgeFixture(t)
@@ -582,6 +622,10 @@ func TestS134Judge_ResumeReceiptedSubmit(t *testing.T) {
 }
 
 func TestS134Judge_HighestGateAndSeparateAttempts(t *testing.T) {
+	if kernel.SerialKernelTest(t) {
+		return
+	}
+
 	f, gate, old := judgeFixture(t)
 	newest := judgeChange(t, f)
 	reduce(t, f, true)
@@ -615,6 +659,10 @@ func TestS134Judge_HighestGateAndSeparateAttempts(t *testing.T) {
 }
 
 func TestS134Judge_SecondRePanel(t *testing.T) {
+	if kernel.SerialKernelTest(t) {
+		return
+	}
+
 	f, gate, old := judgeFixture(t)
 	newest := judgeChange(t, f)
 	reduce(t, f, true)
@@ -642,6 +690,10 @@ func TestS134Judge_SecondRePanel(t *testing.T) {
 }
 
 func TestS134Judge_ResumeReceiptBeforeNewCommit(t *testing.T) {
+	if kernel.SerialKernelTest(t) {
+		return
+	}
+
 	f, gate, old := judgeFixture(t)
 	newest := judgeChange(t, f)
 	reduce(t, f, true)
@@ -665,6 +717,10 @@ func TestS134Judge_ResumeReceiptBeforeNewCommit(t *testing.T) {
 }
 
 func TestS134Judge_ParentFromTuple(t *testing.T) {
+	if kernel.SerialKernelTest(t) {
+		return
+	}
+
 	f, gate, _ := judgeFixture(t)
 	// Tracker reads can expose the parent only as a dependency.
 	row := f.Fake.Records[f.ID(gate)]
@@ -679,6 +735,10 @@ func TestS134Judge_ParentFromTuple(t *testing.T) {
 }
 
 func TestS134Judge_OneLiveJudge(t *testing.T) {
+	if kernel.SerialKernelTest(t) {
+		return
+	}
+
 	f, gate, _ := judgeFixture(t)
 	judgeChange(t, f)
 	for i := 0; i < 3; i++ {
@@ -699,6 +759,10 @@ func TestS134Judge_OneLiveJudge(t *testing.T) {
 }
 
 func TestS134Judge_RePanelSubjectBound(t *testing.T) {
+	if kernel.SerialKernelTest(t) {
+		return
+	}
+
 	f, gate, old := judgeFixture(t)
 	newest := judgeChange(t, f)
 	reduce(t, f, true)
@@ -736,6 +800,10 @@ func TestS134Judge_RePanelSubjectBound(t *testing.T) {
 }
 
 func TestS134Judge_RePanelCrashRecovery(t *testing.T) {
+	if kernel.SerialKernelTest(t) {
+		return
+	}
+
 	f, gate, old := judgeFixture(t)
 	newest := judgeChange(t, f)
 	reduce(t, f, true)
@@ -780,6 +848,10 @@ func TestS134Judge_RePanelCrashRecovery(t *testing.T) {
 }
 
 func TestS134Judge_WorktreeLayouts(t *testing.T) {
+	if kernel.SerialKernelTest(t) {
+		return
+	}
+
 	for _, layout := range []string{"nested", "external"} {
 		t.Run(layout, func(t *testing.T) {
 			f, _, _ := judgeFixture(t)
@@ -827,6 +899,10 @@ func TestS134Judge_WorktreeLayouts(t *testing.T) {
 }
 
 func TestS134Judge_OutsidePanelLocation(t *testing.T) {
+	if kernel.SerialKernelTest(t) {
+		return
+	}
+
 	f, gate, old := judgeFixture(t)
 	newest := judgeChange(t, f)
 	reduce(t, f, true)
@@ -852,6 +928,10 @@ func TestS134Judge_OutsidePanelLocation(t *testing.T) {
 }
 
 func TestS134Judge_PassingRoundCeiling(t *testing.T) {
+	if kernel.SerialKernelTest(t) {
+		return
+	}
+
 	for _, variant := range []string{"other-round", "edited-snapshot", "absent-snapshot"} {
 		t.Run(variant, func(t *testing.T) {
 			f, gate, old := judgeFixture(t)
@@ -887,6 +967,10 @@ func TestS134Judge_PassingRoundCeiling(t *testing.T) {
 }
 
 func TestS134Judge_LegacyPanelDirectory(t *testing.T) {
+	if kernel.SerialKernelTest(t) {
+		return
+	}
+
 	f, gate, old := judgeFixture(t)
 	newest := judgeChange(t, f)
 	dir := filepath.Join(f.Root, "review", "panel")
@@ -915,6 +999,10 @@ func TestS134Judge_LegacyPanelDirectory(t *testing.T) {
 }
 
 func TestS134Judge_PreviouslyJudgedSubject(t *testing.T) {
+	if kernel.SerialKernelTest(t) {
+		return
+	}
+
 	f, gate, old := judgeFixture(t)
 	first := judgeChange(t, f)
 	reduce(t, f, true)

@@ -63,6 +63,10 @@ func recoverySuperseded(t *testing.T, f *kerneltest.Fixture, id string) {
 }
 
 func TestS134Closes_StaleSlotHasNoRetry(t *testing.T) {
+	if kernel.SerialKernelTest(t) {
+		return
+	}
+
 	for _, mode := range []string{"round", "subject"} {
 		t.Run(mode, func(t *testing.T) {
 			f, gate, slot, _, _, head := recoveryMovedHead(t)
@@ -86,6 +90,10 @@ func TestS134Closes_StaleSlotHasNoRetry(t *testing.T) {
 }
 
 func TestS134Halt_OpenBlockersKeepRecordsOpen(t *testing.T) {
+	if kernel.SerialKernelTest(t) {
+		return
+	}
+
 	for _, field := range []string{"final-only", "id", "depends_on_id"} {
 		t.Run(field, func(t *testing.T) {
 			f, d := haltFixture(t)
@@ -145,6 +153,10 @@ func TestS134Halt_OpenBlockersKeepRecordsOpen(t *testing.T) {
 }
 
 func TestS134Reducer_SweepsOlderSlotsAndRetries(t *testing.T) {
+	if kernel.SerialKernelTest(t) {
+		return
+	}
+
 	f, gate, slot, _, _, head := recoveryMovedHead(t)
 	// Model a store left by an interrupted older controller, two rounds behind.
 	retry := slot + ".a2"

@@ -11,6 +11,10 @@ import (
 )
 
 func TestS134Closes_ForgedSubjectCannotPassGate(t *testing.T) {
+	if kernel.SerialKernelTest(t) {
+		return
+	}
+
 	f := reducerFixture(t)
 	gate := f.Items[0] + ".review"
 	registerGate(t, f, gate, "review", 1)

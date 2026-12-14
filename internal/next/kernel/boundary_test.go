@@ -61,6 +61,8 @@ func boundary(root string) ([]string, error) {
 	return failures, err
 }
 func TestS134Boundary_Imports(t *testing.T) {
+	t.Parallel()
+
 	file := filepath.Join(testroot.Dir(t), "boundary_test.go")
 	failures, err := boundary(filepath.Dir(file))
 	if err != nil {
@@ -71,6 +73,8 @@ func TestS134Boundary_Imports(t *testing.T) {
 	}
 }
 func TestS134Boundary_PlantedImports(t *testing.T) {
+	t.Parallel()
+
 	for _, c := range []struct{ path, imp string }{{"planted.go", module + "internal/next"}, {"kernelid/planted.go", module + "internal/phase"}} {
 		t.Run(c.path, func(t *testing.T) {
 			root := t.TempDir()
@@ -89,6 +93,8 @@ func TestS134Boundary_PlantedImports(t *testing.T) {
 	}
 }
 func TestS134Boundary_CIInstall(t *testing.T) {
+	t.Parallel()
+
 	file := filepath.Join(testroot.Dir(t), "boundary_test.go")
 	root := filepath.Join(filepath.Dir(file), "..", "..", "..")
 	ci, err := os.ReadFile(filepath.Join(root, ".github", "workflows", "ci.yml"))

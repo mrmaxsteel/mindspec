@@ -75,6 +75,10 @@ func tallyRound(t *testing.T, f *kerneltest.Fixture, gate string) kernel.GateRou
 }
 
 func TestS134Judge_TallyCarryAndPanelExemption(t *testing.T) {
+	if kernel.SerialKernelTest(t) {
+		return
+	}
+
 	for _, panelOnly := range []bool{false, true} {
 		t.Run(fmt.Sprint(panelOnly), func(t *testing.T) {
 			f, gate, old := tallyJudgeFixture(t, false)
@@ -114,6 +118,10 @@ func TestS134Judge_TallyCarryAndPanelExemption(t *testing.T) {
 }
 
 func TestS134Judge_OpenRePanelOutcomes(t *testing.T) {
+	if kernel.SerialKernelTest(t) {
+		return
+	}
+
 	for _, refused := range []bool{false, true} {
 		t.Run(fmt.Sprint(refused), func(t *testing.T) {
 			f, gate, old := tallyJudgeFixture(t, refused)
@@ -164,6 +172,10 @@ func TestS134Judge_OpenRePanelOutcomes(t *testing.T) {
 }
 
 func TestS134Judge_VerifyAcrossJudgement(t *testing.T) {
+	if kernel.SerialKernelTest(t) {
+		return
+	}
+
 	for _, receipted := range []bool{false, true} {
 		t.Run(fmt.Sprint(receipted), func(t *testing.T) {
 			f, gate, old := tallyJudgeFixture(t, true)
@@ -206,6 +218,10 @@ func TestS134Judge_VerifyAcrossJudgement(t *testing.T) {
 }
 
 func TestS134Judge_WithdrawAuthorisedRound(t *testing.T) {
+	if kernel.SerialKernelTest(t) {
+		return
+	}
+
 	f, gate, old := tallyJudgeFixture(t, true)
 	j := judgeCommit(t, f, "changed.txt", "J")
 	reduce(t, f, true)
@@ -278,6 +294,10 @@ func TestS134Judge_WithdrawAuthorisedRound(t *testing.T) {
 }
 
 func TestS134Judge_RejudgeFrozenSuccessor(t *testing.T) {
+	if kernel.SerialKernelTest(t) {
+		return
+	}
+
 	f, gate, old := judgeFixture(t)
 	j := judgeChange(t, f)
 	reduce(t, f, true)
@@ -300,6 +320,10 @@ func TestS134Judge_RejudgeFrozenSuccessor(t *testing.T) {
 }
 
 func TestS134Judge_PathCover(t *testing.T) {
+	if kernel.SerialKernelTest(t) {
+		return
+	}
+
 	f, gate, old := tallyJudgeFixture(t, false)
 	judgeCommit(t, f, "one.txt", "one")
 	newest := judgeCommit(t, f, "two.txt", "two")
@@ -314,6 +338,10 @@ func TestS134Judge_PathCover(t *testing.T) {
 }
 
 func TestS134Judge_PriorFromPinnedVerify(t *testing.T) {
+	if kernel.SerialKernelTest(t) {
+		return
+	}
+
 	f, gate, _ := tallyJudgeFixture(t, true)
 	reproduceVerify(t, f, gate)
 	prior := tallyRound(t, f, gate)
@@ -358,6 +386,10 @@ func TestS134Judge_PriorFromPinnedVerify(t *testing.T) {
 }
 
 func TestS134Judge_RefusedCarryFixSubject(t *testing.T) {
+	if kernel.SerialKernelTest(t) {
+		return
+	}
+
 	f, gate, old := tallyJudgeFixture(t, true)
 	newest := judgeCommit(t, f, "changed.txt", "J")
 	reduce(t, f, true)
@@ -378,6 +410,10 @@ func TestS134Judge_RefusedCarryFixSubject(t *testing.T) {
 }
 
 func TestS134SeedMatch_JudgeOpenGate(t *testing.T) {
+	if kernel.SerialKernelTest(t) {
+		return
+	}
+
 	a, gate, _ := tallyJudgeFixture(t, false)
 	b, _, _ := tallyJudgeFixture(t, false)
 	newest := judgeCommit(t, a, "changed.txt", "J")
@@ -392,6 +428,10 @@ func TestS134SeedMatch_JudgeOpenGate(t *testing.T) {
 }
 
 func TestS134SeedMatch_AuthoriseVerifyRepanel(t *testing.T) {
+	if kernel.SerialKernelTest(t) {
+		return
+	}
+
 	a, gate, old := tallyJudgeFixture(t, true)
 	b, _, _ := tallyJudgeFixture(t, true)
 	for _, f := range []*kerneltest.Fixture{a, b} {
@@ -425,6 +465,10 @@ func TestS134SeedMatch_AuthoriseVerifyRepanel(t *testing.T) {
 }
 
 func TestS134Judge_RawCloseRetriesProceed(t *testing.T) {
+	if kernel.SerialKernelTest(t) {
+		return
+	}
+
 	for _, kind := range []string{"verify", "fix"} {
 		t.Run(kind, func(t *testing.T) {
 			f, gate, _ := tallyJudgeFixture(t, true)
@@ -462,6 +506,10 @@ func TestS134Judge_RawCloseRetriesProceed(t *testing.T) {
 }
 
 func TestS134Judge_RepairVerifyRetallies(t *testing.T) {
+	if kernel.SerialKernelTest(t) {
+		return
+	}
+
 	f, gate, _ := tallyJudgeFixture(t, true)
 	reduce(t, f, true)
 	id, v := verifyRecord(t, f, gate, 0)
@@ -492,6 +540,10 @@ func TestS134Judge_RepairVerifyRetallies(t *testing.T) {
 }
 
 func TestS134Judge_IncompleteRetirementCreatesNoVerify(t *testing.T) {
+	if kernel.SerialKernelTest(t) {
+		return
+	}
+
 	f, gate, old := tallyJudgeFixture(t, true)
 	reduce(t, f, true)
 	prior := tallyRound(t, f, gate).Verify
@@ -512,6 +564,10 @@ func TestS134Judge_IncompleteRetirementCreatesNoVerify(t *testing.T) {
 
 // P1: the path cover excludes the gate's panel directories (plan Bead 16 step 5).
 func TestS134Judge_CoverExcludesPanelDir(t *testing.T) {
+	if kernel.SerialKernelTest(t) {
+		return
+	}
+
 	f, gate, old := tallyJudgeFixture(t, false)
 	put(t, filepath.Join(f.SpecDir, "reviews/panel/note.txt"), "evidence")
 	reducerGit(t, f, "add", "--", filepath.ToSlash(filepath.Join(".mindspec/specs", f.SpecID, "reviews/panel/note.txt")))
@@ -527,6 +583,10 @@ func TestS134Judge_CoverExcludesPanelDir(t *testing.T) {
 
 // P2: a re-panel after a superseded successor gets a fresh attempt id.
 func TestS134Judge_RepanelAfterSupersededSuccessor(t *testing.T) {
+	if kernel.SerialKernelTest(t) {
+		return
+	}
+
 	f, gate, old := judgeFixture(t)
 	j := judgeChange(t, f)
 	reduce(t, f, true)
@@ -562,6 +622,10 @@ func TestS134Judge_RepanelAfterSupersededSuccessor(t *testing.T) {
 // Persist every prefix of the replacement transition, then resume with the
 // normal reducer. A new attempt must never remain open without a round pointer.
 func TestS134Judge_VerifyReplacementCrashPrefixes(t *testing.T) {
+	if kernel.SerialKernelTest(t) {
+		return
+	}
+
 	const maxCuts = 100
 	for cut := 0; cut < maxCuts; cut++ {
 		finished := false
@@ -625,6 +689,10 @@ func TestS134Judge_VerifyReplacementCrashPrefixes(t *testing.T) {
 }
 
 func TestS134Verify_ReproducedRejectCrashPrefixes(t *testing.T) {
+	if kernel.SerialKernelTest(t) {
+		return
+	}
+
 	const maxCuts = 100
 	for cut := 0; cut < maxCuts; cut++ {
 		finished := false

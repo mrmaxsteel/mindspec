@@ -15,6 +15,10 @@ import (
 )
 
 func TestS135RepairPrintedRun(t *testing.T) {
+	if kernel.SerialKernelTest(t) {
+		return
+	}
+
 	for _, kind := range []string{"implement", "review-slot"} {
 		t.Run(kind, func(t *testing.T) {
 			f, id, deps := actorFixture(t)
@@ -59,6 +63,10 @@ func TestS135RepairPrintedRun(t *testing.T) {
 }
 
 func TestS135RepairOpenRefused(t *testing.T) {
+	if kernel.SerialKernelTest(t) {
+		return
+	}
+
 	f, id, deps := actorFixture(t)
 	leaseActor(t, f, id, deps)
 	changeActorMetadata(t, f, id, "open")
@@ -69,6 +77,10 @@ func TestS135RepairOpenRefused(t *testing.T) {
 }
 
 func TestS135RepairDispatchBinding(t *testing.T) {
+	if kernel.SerialKernelTest(t) {
+		return
+	}
+
 	for _, row := range []string{"attempt-999", "attempt-2", "no-dispatch", "other-step", "latest", "new-lease"} {
 		t.Run(row, func(t *testing.T) {
 			f, id, _, subject := slotFixture(t)

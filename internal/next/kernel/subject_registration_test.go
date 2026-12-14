@@ -36,6 +36,10 @@ func subjectFilesCommit(t *testing.T, f *kerneltest.Fixture, branch string, file
 }
 
 func TestS134Subject_RegistrationBoundary(t *testing.T) {
+	if kernel.SerialKernelTest(t) {
+		return
+	}
+
 	for _, final := range []bool{false, true} {
 		var image *kerneltest.Template
 		for _, mode := range []string{"untracked-panel", "untracked-ledger", "untracked-same-slug", "untracked-link-panel", "untracked-link-ledger", "ignored-panel", "leaf-physical", "leaf-lexical", "parent-lexical", "tracked-panel", "tracked-ledger", "same-commit-panel", "same-commit-ledger", "stored-panel"} {
@@ -157,6 +161,10 @@ func TestS134Subject_RegistrationBoundary(t *testing.T) {
 }
 
 func TestS134Subject_StoredRegistrationGateIdentity(t *testing.T) {
+	if kernel.SerialKernelTest(t) {
+		return
+	}
+
 	for _, other := range []string{"other-bead", "other-spec"} {
 		t.Run(other, func(t *testing.T) {
 			f := reducerFixture(t)
@@ -184,6 +192,10 @@ func TestS134Subject_StoredRegistrationGateIdentity(t *testing.T) {
 }
 
 func TestS134Subject_StoredRegistrationSymlink(t *testing.T) {
+	if kernel.SerialKernelTest(t) {
+		return
+	}
+
 	for _, parent := range []bool{false, true} {
 		t.Run(fmt.Sprintf("parent=%t", parent), func(t *testing.T) {
 			f := reducerFixture(t)

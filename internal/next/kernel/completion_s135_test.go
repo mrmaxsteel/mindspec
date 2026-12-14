@@ -44,6 +44,10 @@ func s135CheckRecord(t *testing.T, f *kerneltest.Fixture, id string) kernel.Comp
 	return check
 }
 func TestS135KernelCheckOpensFix(t *testing.T) {
+	if kernel.SerialKernelTest(t) {
+		return
+	}
+
 	f, id, _ := s135Completion(t, "internal/core/change.go")
 	_, err := kernel.NextAction(f.State(), true)
 	f.Must(err)
@@ -91,6 +95,10 @@ func TestS135KernelCheckOpensFix(t *testing.T) {
 
 }
 func TestS135KernelCheckUnverified(t *testing.T) {
+	if kernel.SerialKernelTest(t) {
+		return
+	}
+
 	for _, kind := range []string{"tool", "store"} {
 		t.Run(kind, func(t *testing.T) {
 			f, id, _ := s135Completion(t, "note.txt")
@@ -147,6 +155,10 @@ func TestS135KernelCheckUnverified(t *testing.T) {
 }
 
 func TestS135KernelCheckDraftPrior(t *testing.T) {
+	if kernel.SerialKernelTest(t) {
+		return
+	}
+
 	f, gate, _ := tallyJudgeFixture(t, true)
 	reproduceVerify(t, f, gate)
 	fix := gate + ".r2.fix"
@@ -181,6 +193,10 @@ func TestS135KernelCheckDraftPrior(t *testing.T) {
 }
 
 func TestS135KernelCheckLease(t *testing.T) {
+	if kernel.SerialKernelTest(t) {
+		return
+	}
+
 	for _, route := range []string{"current", "absent", "zero", "unrelated", "superseded"} {
 		t.Run(route, func(t *testing.T) {
 			f, id, _ := s135Completion(t, "note.txt")
@@ -216,6 +232,10 @@ func TestS135KernelCheckLease(t *testing.T) {
 }
 
 func TestS135KernelCheckOverride(t *testing.T) {
+	if kernel.SerialKernelTest(t) {
+		return
+	}
+
 	f, id, _ := s135Completion(t, "feature.txt")
 	s := f.State()
 	output, err := kernel.CheckCompletion(s, f.Items[0], actorReceipt(t, f, id).Commit)
@@ -231,6 +251,10 @@ func TestS135KernelCheckOverride(t *testing.T) {
 	}
 }
 func TestS135KernelCheckLockScope(t *testing.T) {
+	if kernel.SerialKernelTest(t) {
+		return
+	}
+
 	f, id, _ := s135Completion(t, "internal/core/change.go")
 	seen := map[string]int{}
 	writes := 0
@@ -262,6 +286,10 @@ func TestS135KernelCheckLockScope(t *testing.T) {
 	}
 }
 func TestS135BriefNoCompleteCheck(t *testing.T) {
+	if kernel.SerialKernelTest(t) {
+		return
+	}
+
 	f, id, _ := s135Completion(t, "internal/core/change.go")
 	r := f.Fake.Records[f.Items[0]]
 	r.Description = "**Steps**\nBuild.\n\n**Verification**\n- [ ] `go test ./internal/core/ -run TestWorks -v`\n\n**Acceptance Criteria**\nWorks."
@@ -284,6 +312,10 @@ func TestS135BriefNoCompleteCheck(t *testing.T) {
 	}
 }
 func TestS135ClosedBeadNoComplete(t *testing.T) {
+	if kernel.SerialKernelTest(t) {
+		return
+	}
+
 	for _, route := range []string{"override", "resolve"} {
 		t.Run(route, func(t *testing.T) {
 			f := kerneltest.Enrolled(t, kerneltest.WithFake(true))
@@ -309,6 +341,10 @@ func TestS135ClosedBeadNoComplete(t *testing.T) {
 }
 
 func TestS135KernelCheckFinalFix(t *testing.T) {
+	if kernel.SerialKernelTest(t) {
+		return
+	}
+
 	f, _, _ := actorFixture(t)
 	s135Write(t, filepath.Join(f.Root, ".beads/config.yaml"), "types.custom: gate,step\n")
 	for _, item := range f.Items {
@@ -340,6 +376,10 @@ func TestS135KernelCheckFinalFix(t *testing.T) {
 }
 
 func TestS135KernelCheckStartedRound(t *testing.T) {
+	if kernel.SerialKernelTest(t) {
+		return
+	}
+
 	for _, started := range []string{"registered", "slots", "reviewed"} {
 		t.Run(started, func(t *testing.T) {
 			f, id, commit := s135Completion(t, "note.txt")
@@ -380,6 +420,10 @@ func TestS135KernelCheckStartedRound(t *testing.T) {
 }
 
 func TestS135KernelCheckHoldsPassingRound(t *testing.T) {
+	if kernel.SerialKernelTest(t) {
+		return
+	}
+
 	for _, route := range []string{"tally", "verify"} {
 		for _, status := range []string{"UNVERIFIED", "FAIL"} {
 			t.Run(route+"/"+status, func(t *testing.T) {
@@ -459,6 +503,10 @@ func TestS135KernelCheckHoldsPassingRound(t *testing.T) {
 }
 
 func TestS135KernelCheckMissingResult(t *testing.T) {
+	if kernel.SerialKernelTest(t) {
+		return
+	}
+
 	for _, kind := range []string{"implement", "fix", "verify"} {
 		t.Run(kind, func(t *testing.T) {
 			f, id, commit := s135Completion(t, "note.txt")
@@ -524,6 +572,10 @@ func TestS135KernelCheckMissingResult(t *testing.T) {
 }
 
 func TestS135KernelCheckRawClosedFixRetry(t *testing.T) {
+	if kernel.SerialKernelTest(t) {
+		return
+	}
+
 	f, id, commit := s135Completion(t, "note.txt")
 	gate := f.Items[0] + ".review"
 	kerneltest.PassGate(f, gate, commit)
@@ -554,6 +606,10 @@ func TestS135KernelCheckRawClosedFixRetry(t *testing.T) {
 }
 
 func TestS135KernelCheckRegisteredRoundKeepsAsks(t *testing.T) {
+	if kernel.SerialKernelTest(t) {
+		return
+	}
+
 	for _, number := range []int{1, 2, 3} {
 		t.Run(fmt.Sprint(number), func(t *testing.T) {
 			f, id, commit := s135Completion(t, "note.txt")
@@ -599,6 +655,10 @@ func TestS135KernelCheckRegisteredRoundKeepsAsks(t *testing.T) {
 }
 
 func TestS135KernelCheckStoreFailureKeepsPass(t *testing.T) {
+	if kernel.SerialKernelTest(t) {
+		return
+	}
+
 	f, id, commit := s135Completion(t, "note.txt")
 	calls := 0
 	f.Store.CompletionChecker = func(kernel.State, string, string) (string, error) { calls++; return "", nil }
@@ -631,6 +691,10 @@ func TestS135KernelCheckStoreFailureKeepsPass(t *testing.T) {
 }
 
 func TestS135KernelCheckStoreFailureKeepsFix(t *testing.T) {
+	if kernel.SerialKernelTest(t) {
+		return
+	}
+
 	for _, rawClosed := range []bool{false, true} {
 		t.Run(fmt.Sprint(rawClosed), func(t *testing.T) {
 			f, id, commit := s135Completion(t, "note.txt")
@@ -690,6 +754,10 @@ func TestS135KernelCheckStoreFailureKeepsFix(t *testing.T) {
 }
 
 func TestS135KernelCheckStoreFailureMarksOnlyRun(t *testing.T) {
+	if kernel.SerialKernelTest(t) {
+		return
+	}
+
 	f, id, _ := s135Completion(t, "note.txt")
 	calls := 0
 	f.Store.CompletionChecker = func(kernel.State, string, string) (string, error) { calls++; return "update the content", nil }
@@ -721,10 +789,18 @@ func TestS135KernelCheckStoreFailureMarksOnlyRun(t *testing.T) {
 }
 
 func TestS135KernelCheckPartialWriteKeepsLink(t *testing.T) {
+	if kernel.SerialKernelTest(t) {
+		return
+	}
+
 	s135PartialLink(t, 2, false)
 }
 
 func TestS135KernelCheckFailedCreateConverges(t *testing.T) {
+	if kernel.SerialKernelTest(t) {
+		return
+	}
+
 	for _, bound := range []bool{false, true} {
 		t.Run(fmt.Sprint(bound), func(t *testing.T) { s135PartialLink(t, 1, bound) })
 	}
@@ -815,6 +891,10 @@ func s135PartialLink(t *testing.T, write int, bound bool) {
 }
 
 func TestS135KernelCheckSameStoreApplyKeepsOpenFix(t *testing.T) {
+	if kernel.SerialKernelTest(t) {
+		return
+	}
+
 	f, id, _ := s135Completion(t, "note.txt")
 	nested := false
 	var before kernel.CompletionCheck

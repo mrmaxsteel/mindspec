@@ -10,6 +10,10 @@ import (
 )
 
 func TestS134Finalize_RecordedPanelPaths(t *testing.T) {
+	if kernel.SerialKernelTest(t) {
+		return
+	}
+
 	f := reducerFixture(t)
 	for gate, dir := range map[string]string{f.Items[0] + ".review": "review/bead", f.Epic + ".final": "reviews/final", "other-1.final": "reviews/other-spec-panel"} {
 		f.Must(os.MkdirAll(filepath.Join(f.Root, dir), 0755))
@@ -36,6 +40,10 @@ func TestS134Finalize_RecordedPanelPaths(t *testing.T) {
 }
 
 func TestS134Finalize_PanelPathFilters(t *testing.T) {
+	if kernel.SerialKernelTest(t) {
+		return
+	}
+
 	for _, mode := range []string{"unenrolled-item", "unowned-gate"} {
 		t.Run(mode, func(t *testing.T) {
 			f := reducerFixture(t)
@@ -60,6 +68,10 @@ func TestS134Finalize_PanelPathFilters(t *testing.T) {
 }
 
 func TestS134Finalize_MissingRecordedPanelDirectory(t *testing.T) {
+	if kernel.SerialKernelTest(t) {
+		return
+	}
+
 	f := reducerFixture(t)
 	gate := f.Epic + ".final"
 	f.Must(f.Store.WriteMetadata(gate, kernel.Metadata(kernel.KeyRegistration, kernel.RegistrationRecord{Slug: "panel", Directories: []string{"review/panel"}})))

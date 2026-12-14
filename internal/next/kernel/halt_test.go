@@ -68,6 +68,10 @@ func assertHaltedRead(t *testing.T, f *kerneltest.Fixture) {
 	}
 }
 func TestS134Halt_ReceiptKillAndRetry(t *testing.T) {
+	if kernel.SerialKernelTest(t) {
+		return
+	}
+
 	for _, retry := range []string{"apply", "submit"} {
 		t.Run(retry, func(t *testing.T) {
 			control, _ := haltFixture(t)
@@ -137,6 +141,10 @@ func TestS134Halt_ReceiptKillAndRetry(t *testing.T) {
 	}
 }
 func TestS134Halt_LocalRejectAndForeignDescendant(t *testing.T) {
+	if kernel.SerialKernelTest(t) {
+		return
+	}
+
 	f := reducerFixture(t)
 	doneItem(t, f, f.Items[0])
 	gate := f.Items[1] + ".review"

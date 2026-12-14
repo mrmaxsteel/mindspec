@@ -10,6 +10,10 @@ import (
 )
 
 func TestS134Judge_MissingArtifactRefusal(t *testing.T) {
+	if SerialKernelTest(t) {
+		return
+	}
+
 	root := t.TempDir()
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()

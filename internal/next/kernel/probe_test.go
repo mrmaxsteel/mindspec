@@ -11,7 +11,10 @@ import (
 )
 
 func TestS134Probe_CustomIDs(t *testing.T) {
-	t.Parallel()
+	if kernel.SerialKernelTest(t) {
+		return
+	}
+
 	root := kerneltest.NewRepo(t)
 	run := kerneltest.Runner(t, root)
 	create := func(args ...string) kernel.Record {

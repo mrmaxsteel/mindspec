@@ -3,11 +3,16 @@ package kernel_test
 import (
 	"testing"
 
+	"github.com/mrmaxsteel/mindspec/internal/next/kernel"
 	"github.com/mrmaxsteel/mindspec/internal/next/kernel/kerneltest"
 	"github.com/mrmaxsteel/mindspec/internal/phase"
 )
 
 func TestReadStateChecksEachCommitPairOnce(t *testing.T) {
+	if kernel.SerialKernelTest(t) {
+		return
+	}
+
 	f := kerneltest.Enrolled(t, kerneltest.WithFake(false))
 	actorCommand(t, f, "branch", "spec/"+f.SpecID)
 	for _, item := range f.Items {

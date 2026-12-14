@@ -48,6 +48,10 @@ func subjectEvidenceCommit(t *testing.T, f *kerneltest.Fixture, branch, artifact
 }
 
 func TestS134Subject_PanelCommitsOnSubjectBranch(t *testing.T) {
+	if kernel.SerialKernelTest(t) {
+		return
+	}
+
 	for _, final := range []bool{false, true} {
 		for _, mode := range []string{"panel-only", "mixed", "panel-merge", "mixed-merge", "empty"} {
 			t.Run(fmt.Sprintf("final=%t/%s", final, mode), func(t *testing.T) {

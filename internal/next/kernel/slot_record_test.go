@@ -84,6 +84,10 @@ func digestOf(data string) string {
 // writes no ref and no commit, and a worktree on the spec branch keeps its
 // index and files.
 func TestS134Submit_SlotVerdictStoredAsRecord(t *testing.T) {
+	if kernel.SerialKernelTest(t) {
+		return
+	}
+
 	f, id, lease, subject := slotRecordFixture(t)
 	tree := filepath.Join(t.TempDir(), "spec")
 	actorCommand(t, f, "worktree", "add", tree, "spec/"+f.SpecID)
@@ -122,6 +126,10 @@ func TestS134Submit_SlotVerdictStoredAsRecord(t *testing.T) {
 // A reader takes the verdict bytes from the stored record alone: the
 // verdict file and every git object of it can be gone.
 func TestS134Submit_SlotReceiptBytesComeFromRecord(t *testing.T) {
+	if kernel.SerialKernelTest(t) {
+		return
+	}
+
 	f, id, lease, subject := slotRecordFixture(t)
 	data := verdictBytes(subject, "R1")
 	file := attemptVerdict(t, f, "R1", data)
@@ -148,6 +156,10 @@ func actorHashObject(t *testing.T, f *kerneltest.Fixture, data string) string {
 
 // A changed mindspec_record does not pass: the receipt hash must match it.
 func TestS134Submit_SlotReceiptHashCheckedAgainstRecord(t *testing.T) {
+	if kernel.SerialKernelTest(t) {
+		return
+	}
+
 	f, id, lease, subject := slotRecordFixture(t)
 	data := verdictBytes(subject, "R1")
 	if _, err := submitActor(t, f, kernel.SubmitOptions{Step: id, Token: lease.SubmissionToken, Artifact: attemptVerdict(t, f, "R1", data)}); err != nil {
@@ -171,6 +183,10 @@ func TestS134Submit_SlotReceiptHashCheckedAgainstRecord(t *testing.T) {
 
 // A retry with the same bytes changes nothing; other bytes are refused.
 func TestS134Submit_SlotRecordRetryIsIdempotent(t *testing.T) {
+	if kernel.SerialKernelTest(t) {
+		return
+	}
+
 	f, id, lease, subject := slotRecordFixture(t)
 	data := verdictBytes(subject, "R1")
 	file := attemptVerdict(t, f, "R1", data)
@@ -192,6 +208,10 @@ func TestS134Submit_SlotRecordRetryIsIdempotent(t *testing.T) {
 
 // A refused slot submit writes no record, ref or commit.
 func TestS134Submit_RefusedSlotVerdictWritesNothing(t *testing.T) {
+	if kernel.SerialKernelTest(t) {
+		return
+	}
+
 	for _, name := range []string{"draft", "wrong-reviewed-sha", "other-slot-attempt", "outside-panel"} {
 		t.Run(name, func(t *testing.T) {
 			f, id, lease, subject := slotRecordFixture(t)
@@ -228,6 +248,10 @@ func TestS134Submit_RefusedSlotVerdictWritesNothing(t *testing.T) {
 // A verdict in the registered panel directory is accepted, as the printed
 // recovery path.
 func TestS134Submit_SlotVerdictInRegisteredPanelDirectory(t *testing.T) {
+	if kernel.SerialKernelTest(t) {
+		return
+	}
+
 	f, id, lease, subject := slotRecordFixture(t)
 	path, err := kernel.SlotVerdictPath(f.State(), id)
 	f.Must(err)
@@ -246,6 +270,10 @@ func TestS134Submit_SlotVerdictInRegisteredPanelDirectory(t *testing.T) {
 // A verdict larger than the verdict bound is refused with one recovery that
 // names the cause.
 func TestS134Submit_SlotVerdictSizeBound(t *testing.T) {
+	if kernel.SerialKernelTest(t) {
+		return
+	}
+
 	f, id, lease, subject := slotRecordFixture(t)
 	data := strings.Replace(verdictBytes(subject, "R1"), `"reviewed"`, `"`+strings.Repeat("x", panel.MaxVerdictBytes)+`"`, 1)
 	file := attemptVerdict(t, f, "R1", data)
@@ -318,6 +346,10 @@ func failAfterSlotRecord(t *testing.T, f *kerneltest.Fixture, id string, lease k
 // must have its hash. A step with no stored record takes its verdict file,
 // named or at the registered path, with the plain submit checks.
 func TestS134Submit_SlotRepairUsesStoredRecord(t *testing.T) {
+	if kernel.SerialKernelTest(t) {
+		return
+	}
+
 	for _, name := range []string{"stored", "same-record", "same-artifact", "other-record", "other-artifact", "no-record", "no-record-artifact", "no-record-record", "no-record-registered", "no-record-wrong-round"} {
 		t.Run(name, func(t *testing.T) {
 			f, id, lease, subject := slotRecordFixture(t)
@@ -413,6 +445,10 @@ func slotTally(t *testing.T, f *kerneltest.Fixture, slot string) string {
 // the record, or the slot is not counted and names that cause. A verdict
 // file that differs from the record does not count.
 func TestS134Submit_TallyReadsStoredSlotRecord(t *testing.T) {
+	if kernel.SerialKernelTest(t) {
+		return
+	}
+
 	f, id, lease, subject := slotRecordFixture(t)
 	data := verdictBytes(subject, "R1")
 	if _, err := submitActor(t, f, kernel.SubmitOptions{Step: id, Token: lease.SubmissionToken, Artifact: attemptVerdict(t, f, "R1", data)}); err != nil {
@@ -440,6 +476,10 @@ func TestS134Submit_TallyReadsStoredSlotRecord(t *testing.T) {
 }
 
 func TestS135RegisterKeepsPublishedRound(t *testing.T) {
+	if kernel.SerialKernelTest(t) {
+		return
+	}
+
 	f, _, _, subject := slotRecordFixture(t)
 	dir := filepath.Join(f.SpecDir, "reviews", "panel")
 	ledger := filepath.Join(dir, "dispositions.jsonl")

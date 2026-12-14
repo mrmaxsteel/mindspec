@@ -12,6 +12,10 @@ import (
 )
 
 func TestS134Submit_RecordedPanelDirectory(t *testing.T) {
+	if kernel.SerialKernelTest(t) {
+		return
+	}
+
 	for _, mode := range []string{"recorded-root", "recorded-flat", "old-flat", "unrecorded-root", "unrecorded-flat", "unrecorded-prefix-sibling"} {
 		t.Run(mode, func(t *testing.T) {
 			f, id, lease, subject := slotFixture(t)
@@ -62,6 +66,10 @@ func TestS134Submit_RecordedPanelDirectory(t *testing.T) {
 }
 
 func TestS134Judge_RecordedPanelDirectory(t *testing.T) {
+	if kernel.SerialKernelTest(t) {
+		return
+	}
+
 	for _, mode := range []string{"external-record", "worktree-record", "linked-worktree-record"} {
 		t.Run(mode, func(t *testing.T) {
 			f, gate, old := judgeFixture(t)

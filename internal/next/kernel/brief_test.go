@@ -32,6 +32,10 @@ func briefContains(t *testing.T, body string, values ...string) {
 }
 
 func TestS134Brief_ActorsAndArgv(t *testing.T) {
+	if kernel.SerialKernelTest(t) {
+		return
+	}
+
 	f := reducerFixture(t)
 	gate := f.Items[0] + ".review"
 	base := gateHead(t, f, gate)
@@ -86,6 +90,10 @@ func TestS134Brief_ActorsAndArgv(t *testing.T) {
 }
 
 func TestS134Brief_FrozenPrior(t *testing.T) {
+	if kernel.SerialKernelTest(t) {
+		return
+	}
+
 	f := reducerFixture(t)
 	gate := f.Items[0] + ".review"
 	base := gateHead(t, f, gate)
@@ -159,6 +167,10 @@ func TestS134Brief_FrozenPrior(t *testing.T) {
 }
 
 func TestS134Brief_PriorAsksAloneAndHostileText(t *testing.T) {
+	if kernel.SerialKernelTest(t) {
+		return
+	}
+
 	f := reducerFixture(t)
 	gate := f.Items[0] + ".review"
 	subject := gateHead(t, f, gate)
@@ -176,6 +188,10 @@ func TestS134Brief_PriorAsksAloneAndHostileText(t *testing.T) {
 }
 
 func TestS134Brief_FinalAndJudge(t *testing.T) {
+	if kernel.SerialKernelTest(t) {
+		return
+	}
+
 	f := reducerFixture(t)
 	gate := f.Epic + ".final"
 	base := gateHead(t, f, gate)
@@ -210,6 +226,10 @@ func TestS134Brief_FinalAndJudge(t *testing.T) {
 }
 
 func TestS134Brief_RefusesNonActors(t *testing.T) {
+	if kernel.SerialKernelTest(t) {
+		return
+	}
+
 	f := reducerFixture(t)
 	for _, id := range []string{f.Epic, f.Items[0], f.Items[0] + ".review", "missing"} {
 		before := kerneltest.Snapshot(t, f)
@@ -224,6 +244,10 @@ func TestS134Brief_RefusesNonActors(t *testing.T) {
 }
 
 func TestS134Brief_VetoFix(t *testing.T) {
+	if kernel.SerialKernelTest(t) {
+		return
+	}
+
 	f := reducerFixture(t)
 	gate := f.Items[0] + ".review"
 	refusedPanel(t, f, gate, "review", 1, panel.VerdictReject)
@@ -245,6 +269,10 @@ func TestS134Brief_VetoFix(t *testing.T) {
 }
 
 func TestS134Brief_ActionArgv(t *testing.T) {
+	if kernel.SerialKernelTest(t) {
+		return
+	}
+
 	for _, kind := range []string{"implement", "lens", "verify", "fix", "change-judge", "review-slot"} {
 		t.Run(kind, func(t *testing.T) {
 			f := reducerFixture(t)
@@ -293,6 +321,10 @@ func TestS134Brief_ActionArgv(t *testing.T) {
 }
 
 func TestS134Brief_RecordPathReadOnly(t *testing.T) {
+	if kernel.SerialKernelTest(t) {
+		return
+	}
+
 	f := reducerFixture(t)
 	gate := f.Items[0] + ".review"
 	refusedPanel(t, f, gate, "review", 1, panel.VerdictRequestChanges)
@@ -314,6 +346,10 @@ func TestS134Brief_RecordPathReadOnly(t *testing.T) {
 }
 
 func TestS134Brief_FinalFixVerification(t *testing.T) {
+	if kernel.SerialKernelTest(t) {
+		return
+	}
+
 	f := reducerFixture(t)
 	gate := f.Epic + ".final"
 	id := gate + ".r2.fix"
@@ -345,6 +381,10 @@ func briefSection(t *testing.T, body, title string) string {
 // before that round registers, the judge brief starts at the gate's accepted
 // subject, not at the scoped round's subject, so its diff holds both changes.
 func TestS134Brief_JudgeAfterPendingRepanel(t *testing.T) {
+	if kernel.SerialKernelTest(t) {
+		return
+	}
+
 	f, gate, accepted := judgeFixture(t)
 	scoped := judgeChange(t, f)
 	reduce(t, f, true)

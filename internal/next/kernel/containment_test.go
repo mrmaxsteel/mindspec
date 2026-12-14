@@ -13,6 +13,10 @@ import (
 )
 
 func TestS134Submit_RecordContainment(t *testing.T) {
+	if kernel.SerialKernelTest(t) {
+		return
+	}
+
 	for _, mode := range []string{"moved", "locked-absent", "not-directory", "loop-error", "link-in-tree", "link-parent-target", "link-parent-hardlink", "link-parent-spelling", "relative-link-parent", "case-alias", "data-volume", "separate-git-dir", "name-prefix", "absolute-up", "relative-up"} {
 		t.Run(mode, func(t *testing.T) {
 			f, id, lease, data := recordFixture(t, "lens")
@@ -137,6 +141,10 @@ func TestS134Submit_RecordContainment(t *testing.T) {
 }
 
 func TestS134Submit_RecordReadBound(t *testing.T) {
+	if kernel.SerialKernelTest(t) {
+		return
+	}
+
 	f, id, lease, _ := recordFixture(t, "verify")
 	path := filepath.Join(t.TempDir(), "large.json")
 	file, err := os.Create(path)

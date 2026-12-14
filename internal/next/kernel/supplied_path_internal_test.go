@@ -172,6 +172,10 @@ func TestS134Paths_EscapedFailures(t *testing.T) {
 }
 
 func TestS134Paths_ListedWorktreeEscaped(t *testing.T) {
+	if SerialKernelTest(t) {
+		return
+	}
+
 	root := t.TempDir()
 	pathGit(t, root, "init", "-q")
 	pathGit(t, root, "-c", "user.name=Path Test", "-c", "user.email=path@example.invalid", "commit", "--allow-empty", "-qm", "seed")

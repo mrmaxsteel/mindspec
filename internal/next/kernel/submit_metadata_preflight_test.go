@@ -14,6 +14,10 @@ import (
 )
 
 func TestS134Submit_RepairFinalMetadataBound(t *testing.T) {
+	if kernel.SerialKernelTest(t) {
+		return
+	}
+
 	for _, kind := range []string{"verify", "lens", "slot"} {
 		t.Run(kind, func(t *testing.T) {
 			var f *kerneltest.Fixture
@@ -62,6 +66,10 @@ func TestS134Submit_RepairFinalMetadataBound(t *testing.T) {
 }
 
 func TestS134Submit_LateLeaseFinalMetadataBound(t *testing.T) {
+	if kernel.SerialKernelTest(t) {
+		return
+	}
+
 	f, id, data := seededRecordActor(t, "verify")
 	changeActorMetadata(t, f, id, "open", kernel.KeyClose, kernel.KeyClosing, kernel.KeyReturns)
 	first := leaseActor(t, f, id, kernel.LeaseDeps{})
@@ -108,6 +116,10 @@ func assertMetadataSizeRefusal(t *testing.T, err error) {
 }
 
 func TestS134Submit_RepairEventAndReceiptTogether(t *testing.T) {
+	if kernel.SerialKernelTest(t) {
+		return
+	}
+
 	f, id, _, subject := slotFixture(t)
 	data := verdictBytes(subject, "R1")
 	actorCommit(t, f, "verdict.json", data, "")
@@ -153,6 +165,10 @@ func TestS134Submit_RepairEventAndReceiptTogether(t *testing.T) {
 
 // A halt first stores an answer, then adds halt_answer to its final receipt.
 func TestS134Submit_HaltFinalMetadataBound(t *testing.T) {
+	if kernel.SerialKernelTest(t) {
+		return
+	}
+
 	f, _, _ := actorFixture(t)
 	id := kerneltest.OpenDecision(f, f.Items[0]+".review", "reject", 1, "halt")
 	answer := kernel.DecisionAnswer{Option: "halt", At: f.State().At}

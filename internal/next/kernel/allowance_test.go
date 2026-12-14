@@ -12,6 +12,10 @@ import (
 )
 
 func TestS134Allowance_LimitAndContinue(t *testing.T) {
+	if kernel.SerialKernelTest(t) {
+		return
+	}
+
 	f := reducerFixture(t)
 	gate := f.Items[0] + ".review"
 	counted(t, f, 5)
@@ -45,6 +49,10 @@ func TestS134Allowance_LimitAndContinue(t *testing.T) {
 	}
 }
 func TestS134Allowance_LedgerOnlyAndMalformed(t *testing.T) {
+	if kernel.SerialKernelTest(t) {
+		return
+	}
+
 	t.Run("ledger-only", func(t *testing.T) {
 		f := reducerFixture(t)
 		gate := f.Items[0] + ".review"
@@ -83,6 +91,10 @@ func TestS134Allowance_LedgerOnlyAndMalformed(t *testing.T) {
 	})
 }
 func TestS134Allowance_AcrossRegistrations(t *testing.T) {
+	if kernel.SerialKernelTest(t) {
+		return
+	}
+
 	f := reducerFixture(t)
 	gate := f.Items[0] + ".review"
 	for i := 1; i <= 5; i++ {
@@ -102,6 +114,10 @@ func TestS134Allowance_AcrossRegistrations(t *testing.T) {
 }
 
 func TestS134Allowance_WorktreeRootLedger(t *testing.T) {
+	if kernel.SerialKernelTest(t) {
+		return
+	}
+
 	for _, segment := range []string{"review", ".mindspec/reviews"} {
 		t.Run(segment, func(t *testing.T) {
 			f := reducerFixture(t)

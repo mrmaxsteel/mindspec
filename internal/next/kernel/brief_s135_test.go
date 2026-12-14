@@ -96,6 +96,10 @@ func s135Final(t *testing.T, stale int, content string) (*kerneltest.Fixture, st
 	return f, base, subject
 }
 func TestS135FinalBriefBase(t *testing.T) {
+	if kernel.SerialKernelTest(t) {
+		return
+	}
+
 	f, base, subject := s135Final(t, 99, "only-spec-change\n")
 	if got := s135Git(t, f, "rev-list", "--count", "main..origin/main"); got != "100" {
 		t.Fatal(got)
@@ -117,6 +121,10 @@ func TestS135FinalBriefBase(t *testing.T) {
 	}
 }
 func TestS135FinalBriefBaseEqualsSubject(t *testing.T) {
+	if kernel.SerialKernelTest(t) {
+		return
+	}
+
 	f, base, subject := s135Final(t, 0, "feature\n")
 	s135RefuseFork(t, f, strings.ToUpper(subject), "recorded fork commit equals the reviewed subject")
 	f.Must(f.Store.WriteMetadata(f.Epic, map[string]any{"mindspec_fork_sha": base}))
@@ -126,6 +134,10 @@ func TestS135FinalBriefBaseEqualsSubject(t *testing.T) {
 }
 
 func TestS135FinalBriefBaseNotAncestor(t *testing.T) {
+	if kernel.SerialKernelTest(t) {
+		return
+	}
+
 	f, base, _ := s135Final(t, 0, "feature\n")
 	side := s135Git(t, f, "-c", "user.name=Kernel Test", "-c", "user.email=kernel@example.invalid", "commit-tree", base+"^{tree}", "-p", base, "-m", "side branch")
 	s135RefuseFork(t, f, side, "recorded fork commit is not an ancestor of the reviewed subject")
@@ -155,6 +167,10 @@ func s135RefuseFork(t *testing.T, f *kerneltest.Fixture, base, reason string) {
 }
 
 func TestS135FinalBriefFallback(t *testing.T) {
+	if kernel.SerialKernelTest(t) {
+		return
+	}
+
 	f, base, _ := s135Final(t, 0, "feature\n")
 	r := f.Fake.Records[f.Epic]
 	delete(r.Metadata, "mindspec_fork_sha")
@@ -168,6 +184,10 @@ func TestS135FinalBriefFallback(t *testing.T) {
 	}
 }
 func TestS135FinalBriefNoRef(t *testing.T) {
+	if kernel.SerialKernelTest(t) {
+		return
+	}
+
 	for _, branch := range []string{"main", "develop"} {
 		t.Run(branch, func(t *testing.T) { s135MissingRef(t, branch) })
 	}
@@ -196,6 +216,10 @@ func s135MissingRef(t *testing.T, branch string) {
 }
 
 func TestS135FinalBriefShallowRecovery(t *testing.T) {
+	if kernel.SerialKernelTest(t) {
+		return
+	}
+
 	f, base, _ := s135Final(t, 0, "feature\n")
 	clone := filepath.Join(t.TempDir(), "shallow")
 	s135Git(t, f, "update-ref", "refs/heads/main", base)
@@ -224,6 +248,10 @@ func TestS135FinalBriefShallowRecovery(t *testing.T) {
 }
 
 func TestS135FinalBriefUnrelatedRecovery(t *testing.T) {
+	if kernel.SerialKernelTest(t) {
+		return
+	}
+
 	f, base, subject := s135Final(t, 0, "feature\n")
 	s135Git(t, f, "switch", "--orphan", "unrelated")
 	s135Write(t, filepath.Join(f.Root, "unrelated.txt"), "other history\n")
@@ -259,6 +287,10 @@ func s135ApplyForkRecovery(t *testing.T, f *kerneltest.Fixture, recovery, base s
 	f.Must(f.Store.WriteMetadata(f.Epic, map[string]any{"mindspec_fork_sha": strings.TrimSuffix(value, "'")}))
 }
 func TestS135FinalBriefFallbackContainsSubject(t *testing.T) {
+	if kernel.SerialKernelTest(t) {
+		return
+	}
+
 	f, _, subject := s135Final(t, 0, "feature\n")
 	r := f.Fake.Records[f.Epic]
 	delete(r.Metadata, "mindspec_fork_sha")
@@ -277,6 +309,10 @@ func TestS135FinalBriefFallbackContainsSubject(t *testing.T) {
 }
 
 func TestS135FinalBriefRecovery(t *testing.T) {
+	if kernel.SerialKernelTest(t) {
+		return
+	}
+
 	f, base, subject := s135Final(t, 0, "feature\n")
 	for _, contains := range []bool{false, true} {
 		if contains {
@@ -310,6 +346,10 @@ func TestS135FinalBriefRecovery(t *testing.T) {
 }
 
 func TestS135FinalBriefCap(t *testing.T) {
+	if kernel.SerialKernelTest(t) {
+		return
+	}
+
 	f, base, subject := s135Final(t, 0, strings.Repeat("LARGE-DIFF-SENTINEL\n", 16000))
 	for _, render := range []func() (string, error){func() (string, error) { return kernel.Brief(f.State(), f.Epic+".final.r1.lens") }, func() (string, error) { return kernel.ReviewSlotBody(f.State(), f.Epic+".final") }} {
 		body, err := render()
@@ -320,6 +360,10 @@ func TestS135FinalBriefCap(t *testing.T) {
 	}
 }
 func TestS135FinalBriefNoInline(t *testing.T) {
+	if kernel.SerialKernelTest(t) {
+		return
+	}
+
 	f, _, _ := s135Final(t, 0, "feature\n")
 	for _, id := range f.Items {
 		r := f.Fake.Records[id]
@@ -338,6 +382,10 @@ func TestS135FinalBriefNoInline(t *testing.T) {
 	}
 }
 func TestS135DescriptionFence(t *testing.T) {
+	if kernel.SerialKernelTest(t) {
+		return
+	}
+
 	f, _, _ := s135Final(t, 0, "feature\n")
 	id := f.Items[0]
 	r := f.Fake.Records[id]
@@ -353,6 +401,10 @@ func TestS135DescriptionFence(t *testing.T) {
 	}
 }
 func TestS135RequirementsDigest(t *testing.T) {
+	if kernel.SerialKernelTest(t) {
+		return
+	}
+
 	f, _, _ := s135Final(t, 0, "feature\n")
 	requirements := strings.Repeat("requirement at tip\n", 6000)
 	s135Write(t, filepath.Join(f.SpecDir, "spec.md"), "## Requirements\n\n"+requirements+"\n## Acceptance Criteria\n- Works.\n")
@@ -415,6 +467,10 @@ func s135CheckCappedBriefs(t *testing.T, f *kerneltest.Fixture, base, subject st
 }
 
 func TestS135FinalBriefCapEscaped(t *testing.T) {
+	if kernel.SerialKernelTest(t) {
+		return
+	}
+
 	f, base, subject := s135Final(t, 0, strings.Repeat("\t\"\\", 80000)+"\n")
 	raw, err := f.Command("git", "diff", "--no-ext-diff", "--no-textconv", "--no-renames", base+".."+subject, "--", "feature.txt")
 	f.Must(err)
@@ -425,6 +481,10 @@ func TestS135FinalBriefCapEscaped(t *testing.T) {
 }
 
 func TestS135FinalBriefCapPaths(t *testing.T) {
+	if kernel.SerialKernelTest(t) {
+		return
+	}
+
 	f, base, _ := s135Final(t, 0, "feature\n")
 	for i := 0; i < 1500; i++ {
 		name := fmt.Sprintf("%04d-%s.txt", i, strings.Repeat("p", 210))
@@ -458,6 +518,10 @@ func TestS135FinalBriefCapPaths(t *testing.T) {
 
 // Each candidate must resolve to a commit before the brief uses it.
 func TestS135FinalBriefDefaultCandidates(t *testing.T) {
+	if kernel.SerialKernelTest(t) {
+		return
+	}
+
 	for _, state := range []string{"dangling-head", "no-head-trunk", "tree-head", "master-only", "tree-main-recovery"} {
 		t.Run(state, func(t *testing.T) {
 			f, base, _ := s135Final(t, 0, "feature\n")
@@ -519,6 +583,10 @@ func TestS135FinalBriefDefaultCandidates(t *testing.T) {
 }
 
 func TestS135BriefClaimRecovery(t *testing.T) {
+	if kernel.SerialKernelTest(t) {
+		return
+	}
+
 	for _, state := range []string{"invalid-lease", "empty-lease", "no-passed-claim"} {
 		t.Run(state, func(t *testing.T) {
 			f, base, subject := s135Final(t, 0, "feature\n")
@@ -554,6 +622,10 @@ func TestS135BriefClaimRecovery(t *testing.T) {
 }
 
 func TestS135RequirementsLegacyKernel(t *testing.T) {
+	if kernel.SerialKernelTest(t) {
+		return
+	}
+
 	for _, branch := range []bool{false, true} {
 		for _, design := range []string{"", "## Requirements\nLegacy text"} {
 			t.Run(fmt.Sprintf("branch=%t/empty=%t", branch, design == ""), func(t *testing.T) {
@@ -580,6 +652,10 @@ func TestS135RequirementsLegacyKernel(t *testing.T) {
 }
 
 func TestS135FinalBriefNoOriginRecovery(t *testing.T) {
+	if kernel.SerialKernelTest(t) {
+		return
+	}
+
 	for _, remote := range []string{"absent", "empty"} {
 		t.Run(remote, func(t *testing.T) {
 			f, base, _ := s135Final(t, 0, "feature\n")
@@ -609,6 +685,10 @@ func TestS135FinalBriefNoOriginRecovery(t *testing.T) {
 }
 
 func TestS135RequirementsBranchTagCollision(t *testing.T) {
+	if kernel.SerialKernelTest(t) {
+		return
+	}
+
 	f, _, _ := s135Final(t, 0, "feature\n")
 	s135Git(t, f, "tag", "spec/"+f.SpecID)
 	s135Write(t, filepath.Join(f.SpecDir, "spec.md"), "## Requirements\nCHANGED-BRANCH-REQUIREMENT\n")
@@ -630,6 +710,10 @@ func TestS135RequirementsBranchTagCollision(t *testing.T) {
 }
 
 func TestS135FinalBriefRemoteTagCollision(t *testing.T) {
+	if kernel.SerialKernelTest(t) {
+		return
+	}
+
 	for _, branch := range []string{"main", "master", "develop"} {
 		t.Run(branch, func(t *testing.T) {
 			f, base, subject := s135Final(t, 0, "feature\n")

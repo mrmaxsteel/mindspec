@@ -65,6 +65,10 @@ func assertSubmitRefusal(t *testing.T, err error, message, recovery string) {
 
 // Each row names the producer at a Submit boundary, including extension points.
 func TestS134Submit_RefusalProducers(t *testing.T) {
+	if kernel.SerialKernelTest(t) {
+		return
+	}
+
 	for _, producer := range []string{
 		"pre-kernel", "withActorLock.store", "Submit.answer-flags", "actorRecord.foreign", "Submit.token", "Submit.evidence-count", "Submit.evidence-kind", "Submit.expired",
 		"readRecordFile.missing", "readRecordFile.worktree", "readRecordBytes.utf8", "strictRecord.decode", "strictRecord.trailing", "checkLens.shape", "checkLens.slot", "checkLens.missing-slot",
@@ -590,6 +594,10 @@ func lateRepairRefusal(t *testing.T, producer string) {
 }
 
 func TestS134Submit_OpenChildCause(t *testing.T) {
+	if kernel.SerialKernelTest(t) {
+		return
+	}
+
 	// The concrete child type is private; its errors.As contract is also checked in
 	// TestS134Paths_ClosedFailureTypes and by the existing durable-answer tests.
 	f, id, deps := actorFixture(t)
@@ -611,6 +619,10 @@ func TestS134Submit_OpenChildCause(t *testing.T) {
 }
 
 func TestS134Submit_VerifyRefusalProducers(t *testing.T) {
+	if kernel.SerialKernelTest(t) {
+		return
+	}
+
 	for _, producer := range []string{"checkVerify.shape", "checkVerify.findings", "checkVerify.identity", "checkVerify.unknown", "checkVerify.repeated", "checkVerify.ground", "checkVerify.ac", "checkVerify.evidence", "checkVerify.veto", "checkVerify.target", "checkVerify.return", "checkVerify.missing", "checkVerify.deferral"} {
 		t.Run(producer, func(t *testing.T) {
 			f, id, lease, data := recordFixture(t, "verify")
@@ -694,6 +706,10 @@ func TestS134Submit_VerifyRefusalProducers(t *testing.T) {
 // These rows reuse the established evidence fixtures with stricter invariant
 // assertions in actorRefusal, so they also exercise Git and verdict producers.
 func TestS134Submit_ArtifactRefusalProducers(t *testing.T) {
+	if kernel.SerialKernelTest(t) {
+		return
+	}
+
 	for _, tc := range []struct {
 		name string
 		run  func(*testing.T)
@@ -709,6 +725,10 @@ func TestS134Submit_ArtifactRefusalProducers(t *testing.T) {
 }
 
 func TestS134Submit_AnswerRefusalProducers(t *testing.T) {
+	if kernel.SerialKernelTest(t) {
+		return
+	}
+
 	for _, producer := range []string{"store-read", "store-update", "typed", "guard", "pre-kernel", "no-store"} {
 		t.Run(producer, func(t *testing.T) {
 			f, _, _, _ := recordFixture(t, "lens")

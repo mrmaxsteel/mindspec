@@ -62,6 +62,10 @@ func useDefaultRules(t *testing.T) {
 }
 
 func TestS134Submit_LateGeneration(t *testing.T) {
+	if kernel.SerialKernelTest(t) {
+		return
+	}
+
 	for _, kind := range []string{"slot", "verify"} {
 		t.Run(kind, func(t *testing.T) {
 			var f *kerneltest.Fixture
@@ -116,6 +120,10 @@ func TestS134Submit_LateGeneration(t *testing.T) {
 }
 
 func TestS134Submit_LateImplementAfterCommit(t *testing.T) {
+	if kernel.SerialKernelTest(t) {
+		return
+	}
+
 	f, id, deps := actorFixture(t)
 	first := leaseActor(t, f, id, deps)
 	commit := actorCommit(t, f, "implementation.txt", "finished before the takeover", "bead/"+f.Items[0])
@@ -138,6 +146,10 @@ func TestS134Submit_LateImplementAfterCommit(t *testing.T) {
 }
 
 func TestS134Submit_RevokedCannotConflict(t *testing.T) {
+	if kernel.SerialKernelTest(t) {
+		return
+	}
+
 	for _, mode := range []string{"receipt", "pin", "closed-without-receipt", "changed-subject"} {
 		t.Run(mode, func(t *testing.T) {
 			f, id, data := seededRecordActor(t, "verify")
@@ -188,6 +200,10 @@ func TestS134Submit_RevokedCannotConflict(t *testing.T) {
 }
 
 func TestS134Submit_AbsentRevokedHashMatchesNoToken(t *testing.T) {
+	if kernel.SerialKernelTest(t) {
+		return
+	}
+
 	for _, token := range []string{"foreign", "1." + strings.Repeat("a", 64), ""} {
 		t.Run(fmt.Sprintf("token=%q", token), func(t *testing.T) {
 			f, id, data := seededRecordActor(t, "verify")
@@ -208,6 +224,10 @@ func TestS134Submit_AbsentRevokedHashMatchesNoToken(t *testing.T) {
 }
 
 func TestS134Closes_RepairSlot(t *testing.T) {
+	if kernel.SerialKernelTest(t) {
+		return
+	}
+
 	for _, mode := range []string{"fitting", "file", "missing", "another-subject"} {
 		t.Run(mode, func(t *testing.T) {
 			f, id, lease, subject := slotFixture(t)
@@ -286,6 +306,10 @@ func TestS134Closes_RepairSlot(t *testing.T) {
 }
 
 func TestS134Submit_RepairRecordHooks(t *testing.T) {
+	if kernel.SerialKernelTest(t) {
+		return
+	}
+
 	for _, kind := range []string{"lens", "verify"} {
 		for _, tokened := range []bool{false, true} {
 			t.Run(fmt.Sprintf("%s/tokened=%v", kind, tokened), func(t *testing.T) {
@@ -327,6 +351,10 @@ func TestS134Submit_RepairRecordHooks(t *testing.T) {
 }
 
 func TestS134Closes_RetryKindContext(t *testing.T) {
+	if kernel.SerialKernelTest(t) {
+		return
+	}
+
 	for _, kind := range []string{"lens", "verify", "fix"} {
 		t.Run(kind, func(t *testing.T) {
 			var f *kerneltest.Fixture
@@ -372,6 +400,10 @@ func TestS134Closes_RetryKindContext(t *testing.T) {
 }
 
 func TestS134Closes_LargeVerifyRetryMetadataFile(t *testing.T) {
+	if kernel.SerialKernelTest(t) {
+		return
+	}
+
 	f, id, _ := seededRecordActor(t, "verify")
 	changeActorMetadata(t, f, id, "closed", kernel.KeyClose, kernel.KeyRecord, kernel.KeyClosing, kernel.KeyReturns)
 	findings := []kernel.Finding{{Slot: "R1", Finding: "veto", Text: strings.Repeat("full text ", 20000)}}
@@ -403,6 +435,10 @@ func TestS134Closes_LargeVerifyRetryMetadataFile(t *testing.T) {
 }
 
 func TestS134Submit_RepairStoredVerify(t *testing.T) {
+	if kernel.SerialKernelTest(t) {
+		return
+	}
+
 	for _, supplied := range []bool{false, true} {
 		t.Run(fmt.Sprintf("supplied=%v", supplied), func(t *testing.T) {
 			f, id, data := seededRecordActor(t, "verify")
@@ -438,6 +474,10 @@ func TestS134Submit_RepairStoredVerify(t *testing.T) {
 }
 
 func TestS134Closes_NeverLeasedVerify(t *testing.T) {
+	if kernel.SerialKernelTest(t) {
+		return
+	}
+
 	f, id, _ := seededRecordActor(t, "verify")
 	changeActorMetadata(t, f, id, "closed", kernel.KeyClose)
 	useDefaultRules(t)
@@ -453,6 +493,10 @@ func TestS134Closes_NeverLeasedVerify(t *testing.T) {
 }
 
 func TestS134Submit_ClosedSlotRevokedDifferentResult(t *testing.T) {
+	if kernel.SerialKernelTest(t) {
+		return
+	}
+
 	f, id, first, subject := slotFixture(t)
 	second, err := testLease(t, f, kernel.LeaseOptions{Step: id, Take: true, Reason: "replace"}, kernel.LeaseDeps{})
 	f.Must(err)
@@ -475,6 +519,10 @@ func TestS134Submit_ClosedSlotRevokedDifferentResult(t *testing.T) {
 }
 
 func TestS134Closes_RetryRoundPointerResume(t *testing.T) {
+	if kernel.SerialKernelTest(t) {
+		return
+	}
+
 	for _, kind := range []string{"lens", "verify"} {
 		t.Run(kind, func(t *testing.T) {
 			f, id, _ := seededRecordActor(t, kind)
@@ -497,6 +545,10 @@ func TestS134Closes_RetryRoundPointerResume(t *testing.T) {
 }
 
 func TestS134Closes_RetryPointerRejectsForeign(t *testing.T) {
+	if kernel.SerialKernelTest(t) {
+		return
+	}
+
 	f, id, _ := seededRecordActor(t, "verify")
 	changeActorMetadata(t, f, id, "closed", kernel.KeyClose, kernel.KeyRecord, kernel.KeyClosing, kernel.KeyReturns)
 	retry := f.Create(id+".a2", f.Items[0]+".review")
@@ -514,6 +566,10 @@ func TestS134Closes_RetryPointerRejectsForeign(t *testing.T) {
 }
 
 func TestS134Closes_RepairCommit(t *testing.T) {
+	if kernel.SerialKernelTest(t) {
+		return
+	}
+
 	for _, kind := range []string{"implement", "fix"} {
 		t.Run(kind, func(t *testing.T) {
 			f, id, deps := actorFixture(t)

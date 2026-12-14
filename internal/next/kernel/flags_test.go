@@ -10,6 +10,10 @@ import (
 )
 
 func TestS134Flags_MissingLinkAndForeignCycle(t *testing.T) {
+	if kernel.SerialKernelTest(t) {
+		return
+	}
+
 	f := reducerFixture(t)
 	final := f.Epic + ".final"
 	physical := f.ID(final)
@@ -56,6 +60,10 @@ func TestS134Flags_MissingLinkAndForeignCycle(t *testing.T) {
 	}
 }
 func TestS134Flags_ParentCycleAndForeignIsolation(t *testing.T) {
+	if kernel.SerialKernelTest(t) {
+		return
+	}
+
 	f := reducerFixture(t)
 	final := f.Epic + ".final"
 	r := f.Fake.Records[f.ID(final)]
@@ -98,6 +106,10 @@ func TestS134Flags_ParentCycleAndForeignIsolation(t *testing.T) {
 	_ = out
 }
 func TestS134Flags_MarkerAndCollision(t *testing.T) {
+	if kernel.SerialKernelTest(t) {
+		return
+	}
+
 	f := reducerFixture(t)
 	for id, r := range f.Fake.Records {
 		if _, ok, _ := r.Tuple(); ok {
@@ -123,6 +135,10 @@ func TestS134Flags_MarkerAndCollision(t *testing.T) {
 }
 
 func TestS134Flags_ApplyDiffOnlyComputedWrites(t *testing.T) {
+	if kernel.SerialKernelTest(t) {
+		return
+	}
+
 	f := reducerFixture(t)
 	for _, r := range []kernel.Record{
 		{ID: "foreign-note", Parent: f.Epic, Type: "task", Status: "open", Title: "note"},
@@ -185,6 +201,10 @@ func TestS134Flags_ApplyDiffOnlyComputedWrites(t *testing.T) {
 }
 
 func TestS134Flags_RawClaimAncestor(t *testing.T) {
+	if kernel.SerialKernelTest(t) {
+		return
+	}
+
 	for _, ancestor := range []string{"epic", "item", "gate"} {
 		t.Run(ancestor, func(t *testing.T) {
 			f := reducerFixture(t)
@@ -221,6 +241,10 @@ func TestS134Flags_RawClaimAncestor(t *testing.T) {
 }
 
 func TestS134Flags_ForeignInProgressParentHoldsWork(t *testing.T) {
+	if kernel.SerialKernelTest(t) {
+		return
+	}
+
 	f := reducerFixture(t)
 	foreign := "foreign-parent"
 	f.Fake.Records[foreign] = kernel.Record{ID: foreign, Type: "epic", Status: "open"}

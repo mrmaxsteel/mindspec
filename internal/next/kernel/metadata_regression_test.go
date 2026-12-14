@@ -14,6 +14,10 @@ import (
 )
 
 func TestS134Store_MergedMetadataBound(t *testing.T) {
+	if kernel.SerialKernelTest(t) {
+		return
+	}
+
 	for _, cas := range []bool{false, true} {
 		t.Run(fmt.Sprintf("cas=%t", cas), func(t *testing.T) {
 			f := kerneltest.Enrolled(t, kerneltest.WithFake(false))
@@ -59,6 +63,10 @@ func TestS134Store_MergedMetadataBound(t *testing.T) {
 }
 
 func TestS134Store_TempDirectory(t *testing.T) {
+	if kernel.SerialKernelTest(t) {
+		return
+	}
+
 	for _, mode := range []string{"symlink", "permissions", "file", "inside", "case-alias", "data-volume", "link-in-tree", "link-parent-spelling", "link-target", "missing"} {
 		t.Run(mode, func(t *testing.T) {
 			root := filepath.Join(t.TempDir(), "repo")
@@ -152,6 +160,10 @@ func TestS134Store_TempDirectory(t *testing.T) {
 }
 
 func TestS134Store_SweepFailureAllowsPass(t *testing.T) {
+	if kernel.SerialKernelTest(t) {
+		return
+	}
+
 	f := kerneltest.Enrolled(t, kerneltest.WithFake(false))
 	dir, err := kernel.KernelTempDir(f.Root)
 	f.Must(err)

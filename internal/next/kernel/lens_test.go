@@ -84,6 +84,10 @@ func closeDraftLens(t *testing.T, f *kerneltest.Fixture, gate string) {
 	f.Must(err)
 }
 func TestS134Lens_PassedThenSubjectMove(t *testing.T) {
+	if kernel.SerialKernelTest(t) {
+		return
+	}
+
 	f, gate, id := lensFixture(t)
 	closeDraftLens(t, f, gate)
 	f.Must(kernel.CheckRoundLens(f.State(), tallyRound(t, f, gate)))
@@ -99,6 +103,10 @@ func TestS134Lens_PassedThenSubjectMove(t *testing.T) {
 	}
 }
 func TestS134Lens_RoundRebindWithoutLens(t *testing.T) {
+	if kernel.SerialKernelTest(t) {
+		return
+	}
+
 	f, gate, id := lensFixture(t)
 	closeDraftLens(t, f, gate)
 	lensSubject, _, err := kernel.Decode[kernel.Subject](f.State().Records[id].Metadata, kernel.KeySubject)
@@ -121,6 +129,10 @@ func TestS134Lens_RoundRebindWithoutLens(t *testing.T) {
 	}
 }
 func TestS134Lens_AuthorizationAndSubjectMove(t *testing.T) {
+	if kernel.SerialKernelTest(t) {
+		return
+	}
+
 	f, gate, id := lensFixture(t)
 	first := leaseActor(t, f, id, kernel.LeaseDeps{})
 	_, err := testLease(t, f, kernel.LeaseOptions{Step: id, Take: true, Reason: "replace actor"}, kernel.LeaseDeps{})
@@ -149,6 +161,10 @@ func TestS134Lens_AuthorizationAndSubjectMove(t *testing.T) {
 	}
 }
 func TestS134Lens_BadRecords(t *testing.T) {
+	if kernel.SerialKernelTest(t) {
+		return
+	}
+
 	for _, mode := range []string{"unknown", "nested-unknown", "missing", "extra", "empty", "repeated", "adversarial", "two-missing", "two-bad", "nil", "wrong-step"} {
 		t.Run(mode, func(t *testing.T) {
 			f, gate, id := lensFixture(t)
@@ -252,6 +268,10 @@ func lensAdversarySlot(t *testing.T, f *kerneltest.Fixture, gate string) string 
 	return ""
 }
 func TestS134Lens_RepairAndRetry(t *testing.T) {
+	if kernel.SerialKernelTest(t) {
+		return
+	}
+
 	for _, stored := range []bool{true, false} {
 		t.Run(fmt.Sprint(stored), func(t *testing.T) {
 			f, gate, id := lensFixture(t)
@@ -303,6 +323,10 @@ func hasRepairRun(out kernel.Output, id string) bool {
 	return false
 }
 func TestS134Lens_CrashTakeAndClosedRefusal(t *testing.T) {
+	if kernel.SerialKernelTest(t) {
+		return
+	}
+
 	f, gate, id := lensFixture(t)
 	first := leaseActor(t, f, id, kernel.LeaseDeps{})
 	l1 := lensRecordFor(t, f, gate, id, "L1")
@@ -333,6 +357,10 @@ func TestS134Lens_CrashTakeAndClosedRefusal(t *testing.T) {
 	assertRetry(t, f, id, id+".a2", false)
 }
 func TestS134Lens_ScopedRoster(t *testing.T) {
+	if kernel.SerialKernelTest(t) {
+		return
+	}
+
 	for _, mode := range []string{"default", "none", "two"} {
 		t.Run(mode, func(t *testing.T) {
 			f := reducerFixture(t)
@@ -404,6 +432,10 @@ func TestS134Lens_ScopedRoster(t *testing.T) {
 	}
 }
 func TestS134SeedMatch_Lens(t *testing.T) {
+	if kernel.SerialKernelTest(t) {
+		return
+	}
+
 	real, gate, id := lensFixture(t)
 	seed, _, _ := lensFixture(t)
 	record := lensRecordFor(t, real, gate, id, "drafted")
@@ -429,6 +461,10 @@ func TestS134SeedMatch_Lens(t *testing.T) {
 }
 
 func TestS134Lens_RejudgeRetiresAttempt(t *testing.T) {
+	if kernel.SerialKernelTest(t) {
+		return
+	}
+
 	for _, closed := range []bool{false, true} {
 		t.Run(fmt.Sprint(closed), func(t *testing.T) {
 			f, base, old := judgeFixture(t)
@@ -488,6 +524,10 @@ func panelAfterDraft(t *testing.T, f *kerneltest.Fixture, gate string, out kerne
 }
 
 func TestS134Lens_ImplementationSubmitAuthorizesLens(t *testing.T) {
+	if kernel.SerialKernelTest(t) {
+		return
+	}
+
 	f, id, deps := actorFixture(t)
 	put(t, filepath.Join(f.Root, ".beads/config.yaml"), "types.custom: gate,step\n")
 	lease := leaseActor(t, f, id, deps)

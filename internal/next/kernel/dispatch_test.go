@@ -18,6 +18,10 @@ func register(t *testing.T, r *kernel.Registry, name string, mode kernel.Mode, f
 	}
 }
 func TestS134Dispatch_EmptyAndHalted(t *testing.T) {
+	if kernel.SerialKernelTest(t) {
+		return
+	}
+
 	f := kerneltest.Enrolled(t, kerneltest.WithFake(false))
 	reg := kernel.NewRegistry()
 	for _, halted := range []bool{false, true} {
@@ -41,6 +45,10 @@ func TestS134Dispatch_EmptyAndHalted(t *testing.T) {
 	}
 }
 func TestS134Dispatch_OrderVisibilityAndParity(t *testing.T) {
+	if kernel.SerialKernelTest(t) {
+		return
+	}
+
 	for _, native := range []bool{false, true} {
 		t.Run(fmt.Sprint(native), func(t *testing.T) {
 			dry := kerneltest.Enrolled(t, kerneltest.WithFake(native))
@@ -147,6 +155,10 @@ func TestS134Dispatch_OrderVisibilityAndParity(t *testing.T) {
 	}
 }
 func TestS134Dispatch_Errors(t *testing.T) {
+	if kernel.SerialKernelTest(t) {
+		return
+	}
+
 	f := kerneltest.Enrolled(t, kerneltest.WithFake(false))
 	want := errors.New("rule failed")
 	reg := kernel.NewRegistry("test")
@@ -171,6 +183,10 @@ func TestS134Dispatch_Errors(t *testing.T) {
 	}
 }
 func TestS134Dispatch_HaltModes(t *testing.T) {
+	if kernel.SerialKernelTest(t) {
+		return
+	}
+
 	for _, halted := range []bool{false, true} {
 		for _, apply := range []bool{false, true} {
 			t.Run(fmt.Sprintf("halted=%t/apply=%t", halted, apply), func(t *testing.T) {
@@ -233,6 +249,10 @@ func TestS134Dispatch_HaltModes(t *testing.T) {
 	}
 }
 func TestS134Dispatch_FlagWriteRefusesBeforeWrites(t *testing.T) {
+	if kernel.SerialKernelTest(t) {
+		return
+	}
+
 	f := kerneltest.Enrolled(t, kerneltest.WithFake(false))
 	reg := kernel.NewRegistry("create", "bad-flag")
 	id := f.Items[0] + ".impl.a1"
@@ -255,6 +275,10 @@ func TestS134Dispatch_FlagWriteRefusesBeforeWrites(t *testing.T) {
 }
 
 func TestS134Dispatch_CASCloseRetry(t *testing.T) {
+	if kernel.SerialKernelTest(t) {
+		return
+	}
+
 	for _, mismatches := range []int{1, 2} {
 		t.Run(fmt.Sprint(mismatches), func(t *testing.T) {
 			f := kerneltest.Enrolled(t, kerneltest.WithFake(false))

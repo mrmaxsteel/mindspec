@@ -8,6 +8,10 @@ import (
 )
 
 func TestS134Reducer_FinalApprovalEntry(t *testing.T) {
+	if kernel.SerialKernelTest(t) {
+		return
+	}
+
 	for _, hold := range []string{"none", "foreign-child", "foreign-blocker", "judge", "item-incomplete", "item-link-missing", "raw-close", "decision", "halted", "final-open", "epic-closed"} {
 		t.Run(hold, func(t *testing.T) {
 			f := reducerFixture(t)

@@ -9,6 +9,10 @@ import (
 // TestS134Audit_LeaseKeepsRawClaim drives the real lease writer over a tracker
 // claim. The audit row must survive the close of the step.
 func TestS134Audit_LeaseKeepsRawClaim(t *testing.T) {
+	if kernel.SerialKernelTest(t) {
+		return
+	}
+
 	f, id, deps := actorFixture(t)
 	f.Must(f.Store.SetStatusIf(id, "open", "in_progress"))
 	leaseActor(t, f, id, deps)

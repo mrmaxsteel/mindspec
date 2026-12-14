@@ -16,6 +16,10 @@ import (
 )
 
 func TestS134Audit_TypedRecordsAndLocalJournal(t *testing.T) {
+	if kernel.SerialKernelTest(t) {
+		return
+	}
+
 	f := reducerFixture(t)
 	item := f.Items[0]
 	gate := item + ".review"
@@ -88,6 +92,10 @@ func TestS134Audit_TypedRecordsAndLocalJournal(t *testing.T) {
 	}
 }
 func TestS134Audit_CurrentRawClaim(t *testing.T) {
+	if kernel.SerialKernelTest(t) {
+		return
+	}
+
 	f := reducerFixture(t)
 	id := f.Items[0] + ".impl.a1"
 	reduce(t, f, true)
@@ -102,6 +110,8 @@ func TestS134Audit_CurrentRawClaim(t *testing.T) {
 }
 
 func TestS134Audit_ApprovalBlockersOrder(t *testing.T) {
+	t.Parallel()
+
 	s := kernel.State{Foreign: []string{"z", "a"}, Steps: []string{"step-z", "step-a"}, Records: map[string]kernel.Record{}}
 	for _, id := range append(append([]string{}, s.Foreign...), s.Steps...) {
 		s.Records[id] = kernel.Record{ID: id, Status: "open"}
@@ -114,6 +124,10 @@ func TestS134Audit_ApprovalBlockersOrder(t *testing.T) {
 }
 
 func TestS134Audit_RepeatedTakeovers(t *testing.T) {
+	if kernel.SerialKernelTest(t) {
+		return
+	}
+
 	f, id, deps := actorFixture(t)
 	leaseActor(t, f, id, deps)
 	for _, reason := range []string{"first replacement", "second replacement"} {
@@ -187,6 +201,10 @@ func auditCounts(t *testing.T, f *kerneltest.Fixture) (map[string]int, string) {
 }
 
 func TestS134Audit_RevokedSubmissionRefused(t *testing.T) {
+	if kernel.SerialKernelTest(t) {
+		return
+	}
+
 	f, id, deps := actorFixture(t)
 	first := leaseActor(t, f, id, deps)
 	commit := actorCommit(t, f, "implementation.txt", "finished before the takeover", "bead/"+f.Items[0])
@@ -208,6 +226,10 @@ func TestS134Audit_RevokedSubmissionRefused(t *testing.T) {
 }
 
 func TestS134Audit_RepairReceiptProducer(t *testing.T) {
+	if kernel.SerialKernelTest(t) {
+		return
+	}
+
 	f, id, deps := actorFixture(t)
 	put(t, filepath.Join(f.Root, ".beads", "config.yaml"), "types.custom: gate,step\n")
 	leaseActor(t, f, id, deps)
@@ -227,6 +249,10 @@ func TestS134Audit_RepairReceiptProducer(t *testing.T) {
 }
 
 func TestS134Audit_HostileDetailsStayOnOneLine(t *testing.T) {
+	if kernel.SerialKernelTest(t) {
+		return
+	}
+
 	var out bytes.Buffer
 	kernel.PrintAudit(&out, kernel.State{}, []kernel.AuditRow{{Event: "lens-steps", Count: 1, Details: []string{"gate\nrecovery: run this r1: 1"}}})
 	for _, line := range strings.Split(out.String(), "\n") {
@@ -241,6 +267,10 @@ func TestS134Audit_HostileDetailsStayOnOneLine(t *testing.T) {
 
 // TestS134Audit_CountRules pins how each new row counts, with literal expected values.
 func TestS134Audit_CountRules(t *testing.T) {
+	if kernel.SerialKernelTest(t) {
+		return
+	}
+
 	f := reducerFixture(t)
 	item := f.Items[0]
 	gate := item + ".review"

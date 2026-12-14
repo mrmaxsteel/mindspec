@@ -48,6 +48,10 @@ func recordFixture(t *testing.T, kind string) (*kerneltest.Fixture, string, kern
 }
 
 func TestS134Submit_RecordBytesAndReceipt(t *testing.T) {
+	if kernel.SerialKernelTest(t) {
+		return
+	}
+
 	f, id, lease, data := recordFixture(t, "lens")
 	path := recordFile(t, data)
 	status := reducerGit(t, f, "status", "--porcelain")
@@ -97,6 +101,10 @@ func TestS134Submit_RecordBytesAndReceipt(t *testing.T) {
 }
 
 func TestS134Submit_FixPanelOnlyCommit(t *testing.T) {
+	if kernel.SerialKernelTest(t) {
+		return
+	}
+
 	f := reducerFixture(t)
 	reducerGit(t, f, "switch", "bead/"+f.Items[0])
 	gate := f.Items[0] + ".review"
@@ -117,6 +125,10 @@ func TestS134Submit_FixPanelOnlyCommit(t *testing.T) {
 func digest(s string) string { sum := sha256.Sum256([]byte(s)); return hex.EncodeToString(sum[:]) }
 
 func TestS134Submit_RecordRefusals(t *testing.T) {
+	if kernel.SerialKernelTest(t) {
+		return
+	}
+
 	for _, mode := range []string{"worktree", "symlink-worktree", "unknown", "invalid-utf8", "artifact", "slot-record", "implement-record", "fix-record"} {
 		t.Run(mode, func(t *testing.T) {
 			f, id, lease, data := recordFixture(t, "lens")
@@ -170,6 +182,10 @@ func TestS134Submit_RecordRefusals(t *testing.T) {
 }
 
 func TestS134Store_MetadataFiles(t *testing.T) {
+	if kernel.SerialKernelTest(t) {
+		return
+	}
+
 	f := kerneltest.Enrolled(t, kerneltest.WithFake(false))
 	gate := f.Items[0] + ".review"
 	id := gate + ".r1.verify"
@@ -232,6 +248,10 @@ func TestS134Store_MetadataFiles(t *testing.T) {
 }
 
 func TestS134Store_MetadataBound(t *testing.T) {
+	if kernel.SerialKernelTest(t) {
+		return
+	}
+
 	for _, mode := range []string{"create", "update", "cas"} {
 		t.Run(mode, func(t *testing.T) {
 			f := kerneltest.Enrolled(t, kerneltest.WithFake(false))
@@ -281,6 +301,10 @@ func TestS134Store_MetadataBound(t *testing.T) {
 }
 
 func TestS134Store_MetadataSweep(t *testing.T) {
+	if kernel.SerialKernelTest(t) {
+		return
+	}
+
 	f := kerneltest.Enrolled(t, kerneltest.WithFake(false))
 	dir, err := kernel.KernelTempDir(f.Root)
 	f.Must(err)
@@ -314,6 +338,10 @@ func TestS134Store_MetadataSweep(t *testing.T) {
 }
 
 func TestS134Submit_ClosingPin(t *testing.T) {
+	if kernel.SerialKernelTest(t) {
+		return
+	}
+
 	for _, mode := range []string{"matching-rerun", "different-record", "different-generation", "receipted-record", "receipted-generation", "bad-record", "bad-token", "oversized-record", "oversized-hook"} {
 		t.Run(mode, func(t *testing.T) {
 			f, id, lease, data := recordFixture(t, "verify")
@@ -490,6 +518,10 @@ func TestS134Submit_ClosingPin(t *testing.T) {
 }
 
 func TestS134Submit_RoundSubjectAfterCommit(t *testing.T) {
+	if kernel.SerialKernelTest(t) {
+		return
+	}
+
 	f := reducerFixture(t)
 	doneItem(t, f, f.Items[0])
 	gate := f.Items[1] + ".review"
@@ -522,6 +554,10 @@ func TestS134Submit_RoundSubjectAfterCommit(t *testing.T) {
 }
 
 func TestS134Submit_ClosingConflictBeforeReceipt(t *testing.T) {
+	if kernel.SerialKernelTest(t) {
+		return
+	}
+
 	f, id, lease, data := recordFixture(t, "verify")
 	before := kerneltest.Snapshot(t, f)
 	_, err := submitActor(t, f, kernel.SubmitOptions{Step: id, Token: lease.SubmissionToken, Record: recordFile(t, data), BeforeClose: func(s kernel.State, _ kernel.Receipt) error {

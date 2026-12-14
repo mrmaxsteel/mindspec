@@ -38,6 +38,10 @@ func s135Payload(t *testing.T, value any) []byte {
 }
 
 func TestS135LeaseToken(t *testing.T) {
+	if kernel.SerialKernelTest(t) {
+		return
+	}
+
 	for _, kind := range []string{"implement", "fix", "lens", "verify", "change-judge"} {
 		t.Run(kind, func(t *testing.T) {
 			f, id, lease := s135Actor(t, kind)
@@ -53,6 +57,10 @@ func TestS135LeaseToken(t *testing.T) {
 }
 
 func TestS135SubmitToken(t *testing.T) {
+	if kernel.SerialKernelTest(t) {
+		return
+	}
+
 	for _, bad := range []string{"missing", "other", "no-lease"} {
 		t.Run(bad, func(t *testing.T) {
 			f, id, lease := s135Actor(t, "implement")
@@ -85,6 +93,10 @@ func TestS135SubmitToken(t *testing.T) {
 }
 
 func TestS135AgentKindLeaseRefused(t *testing.T) {
+	if kernel.SerialKernelTest(t) {
+		return
+	}
+
 	for _, kind := range []string{"implement", "fix", "lens", "verify", "change-judge", "review-slot"} {
 		t.Run(kind, func(t *testing.T) {
 			var f *kerneltest.Fixture
@@ -104,6 +116,10 @@ func TestS135AgentKindLeaseRefused(t *testing.T) {
 }
 
 func TestS135DecisionUnchanged(t *testing.T) {
+	if kernel.SerialKernelTest(t) {
+		return
+	}
+
 	for _, route := range []string{"lease", "next-action", "tool"} {
 		t.Run(route, func(t *testing.T) {
 			f, _, _ := actorFixture(t)
@@ -145,6 +161,10 @@ func TestS135DecisionUnchanged(t *testing.T) {
 }
 
 func TestS135SubmitHygiene(t *testing.T) {
+	if kernel.SerialKernelTest(t) {
+		return
+	}
+
 	for _, kind := range []string{"implement", "fix", "lens", "verify", "change-judge", "decision"} {
 		t.Run(kind, func(t *testing.T) {
 			var f *kerneltest.Fixture
@@ -173,6 +193,10 @@ func TestS135SubmitHygiene(t *testing.T) {
 }
 
 func TestS135LensBriefHygiene(t *testing.T) {
+	if kernel.SerialKernelTest(t) {
+		return
+	}
+
 	f, _, id := lensFixture(t)
 	f.Must(f.Store.WriteMetadata(f.Items[0]+".impl.a1", kernel.Metadata(kernel.KeyLease, kernel.LeaseRecord{Generation: 1, ClaimBase: actorCommand(t, f, "rev-parse", "HEAD")})))
 	text, err := kernel.Brief(f.State(), id)
@@ -183,6 +207,10 @@ func TestS135LensBriefHygiene(t *testing.T) {
 }
 
 func TestS135KernelGateSlot(t *testing.T) {
+	if kernel.SerialKernelTest(t) {
+		return
+	}
+
 	f, id, lease, subject := slotRecordFixture(t)
 	payload := s135SlotPayload(t, subject)
 	file := attemptVerdict(t, f, "R1", string(payload))
@@ -202,6 +230,10 @@ func TestS135KernelGateSlot(t *testing.T) {
 }
 
 func TestS135RedispatchSameLease(t *testing.T) {
+	if kernel.SerialKernelTest(t) {
+		return
+	}
+
 	for _, route := range []string{"artifact", "tool"} {
 		t.Run(route, func(t *testing.T) {
 			f, id, lease, subject := slotRecordFixture(t)
@@ -229,6 +261,10 @@ func TestS135RedispatchSameLease(t *testing.T) {
 }
 
 func TestS135LaunchNoLease(t *testing.T) {
+	if kernel.SerialKernelTest(t) {
+		return
+	}
+
 	f, id, lease, _ := slotRecordFixture(t)
 	if lease.Lease.SubmissionSHA256 != "" {
 		t.Fatal("slot lease minted submission token")
@@ -239,6 +275,10 @@ func TestS135LaunchNoLease(t *testing.T) {
 }
 
 func TestS135ActionLaunchOrder(t *testing.T) {
+	if kernel.SerialKernelTest(t) {
+		return
+	}
+
 	t.Run("implement", func(t *testing.T) {
 		f, id, _ := actorFixture(t)
 		out, err := kernel.NextAction(f.State(), false)
@@ -275,6 +315,10 @@ func TestS135ActionLaunchOrder(t *testing.T) {
 }
 
 func TestS135ToolBinding(t *testing.T) {
+	if kernel.SerialKernelTest(t) {
+		return
+	}
+
 	for _, kind := range []string{"harness", "process", "missing", "codex"} {
 		t.Run(kind, func(t *testing.T) {
 			f, id, deps := actorFixture(t)
@@ -319,6 +363,10 @@ func TestS135ToolBinding(t *testing.T) {
 }
 
 func TestS135BriefMode(t *testing.T) {
+	if kernel.SerialKernelTest(t) {
+		return
+	}
+
 	for _, kind := range []string{"implement", "lens"} {
 		t.Run(kind, func(t *testing.T) {
 			var f *kerneltest.Fixture
@@ -345,9 +393,18 @@ func TestS135BriefMode(t *testing.T) {
 		})
 	}
 }
-func TestS135SubmitArgvMode(t *testing.T) { TestS135ActionLaunchOrder(t) }
+func TestS135SubmitArgvMode(t *testing.T) {
+	if kernel.SerialKernelTest(t) {
+		return
+	}
+	TestS135ActionLaunchOrder(t)
+}
 
 func TestS135TokenLockScope(t *testing.T) {
+	if kernel.SerialKernelTest(t) {
+		return
+	}
+
 	for _, route := range []string{"kernel-gate-slot", "panel-verb", "slot-tool", "step-tool", "step-verb"} {
 		t.Run(route, func(t *testing.T) {
 			slotOnly := route == "panel-verb" || route == "slot-tool"
@@ -479,6 +536,10 @@ func s135ScopeTool(server panel.ToolServer, payload []byte) error {
 }
 
 func TestS135StepTokenStale(t *testing.T) {
+	if kernel.SerialKernelTest(t) {
+		return
+	}
+
 	for _, state := range []string{"d-released", "e-generation", "f-expired"} {
 		for _, route := range []string{"verb", "tool"} {
 			t.Run(state+"/"+route, func(t *testing.T) {
@@ -508,6 +569,10 @@ func TestS135StepTokenStale(t *testing.T) {
 }
 
 func TestS135StepTokenCrossTarget(t *testing.T) {
+	if kernel.SerialKernelTest(t) {
+		return
+	}
+
 	_, _, tokenA := s135Actor(t, "implement")
 	f, gate, other := lensFixture(t)
 	leaseActor(t, f, other, kernel.LeaseDeps{})
@@ -527,6 +592,10 @@ func TestS135StepTokenCrossTarget(t *testing.T) {
 }
 
 func TestS135IdenticalStepRetry(t *testing.T) {
+	if kernel.SerialKernelTest(t) {
+		return
+	}
+
 	f, id, lease, subject := slotRecordFixture(t)
 	v := paneltest.Verdict("APPROVE")
 	v.Model = "test-model"
@@ -555,6 +624,10 @@ func s135SlotPayload(t *testing.T, subject string) []byte {
 }
 
 func TestS135StepPayloadCredential(t *testing.T) {
+	if kernel.SerialKernelTest(t) {
+		return
+	}
+
 	for _, route := range []string{"submit", "tool"} {
 		t.Run(route, func(t *testing.T) {
 			f, gate, id := lensFixture(t)
@@ -577,6 +650,10 @@ func TestS135StepPayloadCredential(t *testing.T) {
 }
 
 func TestS135KernelPanelRetry(t *testing.T) {
+	if kernel.SerialKernelTest(t) {
+		return
+	}
+
 	for _, changes := range []int{1, 16} {
 		t.Run(fmt.Sprint(changes), func(t *testing.T) {
 			f, id, lease, subject := slotRecordFixture(t)
@@ -628,6 +705,10 @@ func TestS135KernelPanelRetry(t *testing.T) {
 }
 
 func TestS135NoWriteRetryAuthority(t *testing.T) {
+	if kernel.SerialKernelTest(t) {
+		return
+	}
+
 	for _, route := range []string{"submit", "tool"} {
 		t.Run(route, func(t *testing.T) {
 			f, id, lease := s135Actor(t, "implement")
@@ -647,6 +728,10 @@ func TestS135NoWriteRetryAuthority(t *testing.T) {
 }
 
 func TestS135SubmissionTargetAuthority(t *testing.T) {
+	if kernel.SerialKernelTest(t) {
+		return
+	}
+
 	for _, field := range []string{"step", "generation"} {
 		t.Run(field, func(t *testing.T) {
 			f, id, lease := s135Actor(t, "implement")

@@ -17,6 +17,10 @@ import (
 )
 
 func TestS135ReceiptMatchesRecord(t *testing.T) {
+	if kernel.SerialKernelTest(t) {
+		return
+	}
+
 	for _, kind := range []string{"APPROVE", "VOID", "REQUEST_CHANGES", "REJECT", "hard_block"} {
 		t.Run(kind, func(t *testing.T) {
 			f, id, lease, subject := slotRecordFixture(t)
@@ -67,6 +71,10 @@ func TestS135ReceiptMatchesRecord(t *testing.T) {
 }
 
 func TestS135VetoIdentity(t *testing.T) {
+	if kernel.SerialKernelTest(t) {
+		return
+	}
+
 	for _, kind := range []string{"REJECT", "REQUEST_CHANGES", "APPROVE", "unparseable"} {
 		t.Run(kind, func(t *testing.T) {
 			f := reducerFixture(t)
@@ -127,6 +135,10 @@ func TestS135VetoIdentity(t *testing.T) {
 }
 
 func TestS135LensStoredOnce(t *testing.T) {
+	if kernel.SerialKernelTest(t) {
+		return
+	}
+
 	f, gate, id := lensFixture(t)
 	lease := leaseActor(t, f, id, kernel.LeaseDeps{})
 	lens := lensRecordFor(t, f, gate, id, "inspect this exact focus")
@@ -176,6 +188,10 @@ func TestS135LensStoredOnce(t *testing.T) {
 }
 
 func TestS135NormaliseGrowth(t *testing.T) {
+	if kernel.SerialKernelTest(t) {
+		return
+	}
+
 	f, id, lease, subject := slotRecordFixture(t)
 	v := paneltest.Verdict("REQUEST_CHANGES")
 	v.Model, v.ReviewedSHA, v.Rationale = "test-model", subject, ""
@@ -207,6 +223,10 @@ func TestS135NormaliseGrowth(t *testing.T) {
 }
 
 func TestS135RepairStoredGrowth(t *testing.T) {
+	if kernel.SerialKernelTest(t) {
+		return
+	}
+
 	for _, artifact := range []string{"implicit", "explicit", "attempt-alias", "changed", "stale"} {
 		t.Run(artifact, func(t *testing.T) {
 			f, id, _, subject := slotRecordFixture(t)
@@ -287,6 +307,10 @@ func TestS135RepairStoredGrowth(t *testing.T) {
 }
 
 func TestS135RepairIncomingLimit(t *testing.T) {
+	if kernel.SerialKernelTest(t) {
+		return
+	}
+
 	for _, artifact := range []string{"implicit", "explicit"} {
 		t.Run(artifact, func(t *testing.T) {
 			f, id, lease, subject := slotRecordFixture(t)
@@ -324,6 +348,10 @@ func TestS135RepairIncomingLimit(t *testing.T) {
 }
 
 func TestS135RepairStoredNormalise(t *testing.T) {
+	if kernel.SerialKernelTest(t) {
+		return
+	}
+
 	for _, kind := range []string{"APPROVE", "REQUEST_CHANGES"} {
 		for _, artifact := range []string{"implicit", "explicit", "metadata"} {
 			t.Run(kind+"/"+artifact, func(t *testing.T) {
@@ -383,6 +411,10 @@ func TestS135RepairStoredNormalise(t *testing.T) {
 }
 
 func TestS135StateOversizeSlotRecovery(t *testing.T) {
+	if kernel.SerialKernelTest(t) {
+		return
+	}
+
 	for _, slot := range []string{"R1", "R2"} {
 		for _, size := range []int{2 * panel.MaxVerdictBytes, panel.MaxStoredVerdictBytes + 1} {
 			t.Run(fmt.Sprintf("%s/%d", slot, size), func(t *testing.T) {
@@ -419,6 +451,10 @@ func TestS135StateOversizeSlotRecovery(t *testing.T) {
 }
 
 func TestS135StateGrownResubmitRecovery(t *testing.T) {
+	if kernel.SerialKernelTest(t) {
+		return
+	}
+
 	f, id, _, subject := slotRecordFixture(t)
 	path, err := kernel.SlotVerdictPath(f.State(), id)
 	f.Must(err)

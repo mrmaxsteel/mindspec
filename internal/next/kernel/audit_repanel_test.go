@@ -9,6 +9,10 @@ import (
 // TestS134Audit_RePanelCountsEachJudgement: the judge writes its scope on the new
 // gate attempt and the lens step copies it. One judgement is one re-panel.
 func TestS134Audit_RePanelCountsEachJudgement(t *testing.T) {
+	if kernel.SerialKernelTest(t) {
+		return
+	}
+
 	f := reducerFixture(t)
 	item := f.Items[0]
 	gate := item + ".review"

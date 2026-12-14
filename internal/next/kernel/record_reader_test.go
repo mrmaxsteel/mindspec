@@ -54,6 +54,10 @@ func refusedRoundVerify(t *testing.T, fresh bool) ([]kernel.Finding, map[string]
 // set in the publishing checkout and in a fresh clone. Each veto hash is the
 // hash of the stored record and its text is the reason in that record.
 func TestVerify_FreshCloneReadsStoredRecords(t *testing.T) {
+	if kernel.SerialKernelTest(t) {
+		return
+	}
+
 	published, publishedRead := refusedRoundVerify(t, false)
 	fresh, freshRead := refusedRoundVerify(t, true)
 	if len(published) != 3 {
@@ -76,6 +80,10 @@ func TestVerify_FreshCloneReadsStoredRecords(t *testing.T) {
 // A hand edit replaces the verdict file and appends a matching ledger line.
 // The stored record stays the verdict, so the edited file does not count.
 func TestTally_EditedVerdictWithLedgerLineDoesNotCount(t *testing.T) {
+	if kernel.SerialKernelTest(t) {
+		return
+	}
+
 	f, id, lease, subject := slotRecordFixture(t)
 	rc := strings.Replace(verdictBytes(subject, "R1"), `"verdict":"APPROVE"`, `"verdict":"REQUEST_CHANGES"`, 1)
 	rc = strings.Replace(rc, `"concrete_changes_required":[]`, `"concrete_changes_required":[{"text":"defect","basis":"traced"}]`, 1)
@@ -125,6 +133,10 @@ func requestChanges(subject, slot, finding string) string {
 // record no longer matches the receipt hash. The slot is not counted, and the
 // APPROVE file on disk does not count in its place.
 func TestTally_CorruptStoredRecordDoesNotCountDiskVerdict(t *testing.T) {
+	if kernel.SerialKernelTest(t) {
+		return
+	}
+
 	f, id, lease, subject := slotRecordFixture(t)
 	rc := requestChanges(subject, "R1", "defect")
 	_, err := submitActor(t, f, kernel.SubmitOptions{Step: id, Token: lease.SubmissionToken, Artifact: attemptVerdict(t, f, "R1", rc)})
@@ -167,6 +179,10 @@ func TestTally_CorruptStoredRecordDoesNotCountDiskVerdict(t *testing.T) {
 // APPROVE file does not count while the retry is open or after a raw close of
 // the retry.
 func TestTally_EditedVerdictWithOpenRetryDoesNotCount(t *testing.T) {
+	if kernel.SerialKernelTest(t) {
+		return
+	}
+
 	f, id, lease, subject := slotRecordFixture(t)
 	rc := requestChanges(subject, "R1", "defect")
 	_, err := submitActor(t, f, kernel.SubmitOptions{Step: id, Token: lease.SubmissionToken, Artifact: attemptVerdict(t, f, "R1", rc)})
@@ -197,6 +213,10 @@ func TestTally_EditedVerdictWithOpenRetryDoesNotCount(t *testing.T) {
 // counted verdict, and the edited APPROVE file does not count in its place.
 // A first attempt whose lineage does not verify is not counted either.
 func TestTally_ReceiptWithoutRecordHashDoesNotCountDiskVerdict(t *testing.T) {
+	if kernel.SerialKernelTest(t) {
+		return
+	}
+
 	for _, name := range []string{"empty-hash", "undecodable-receipt", "broken-lineage"} {
 		t.Run(name, func(t *testing.T) {
 			f, id, lease, subject := slotRecordFixture(t)
@@ -233,6 +253,10 @@ func TestTally_ReceiptWithoutRecordHashDoesNotCountDiskVerdict(t *testing.T) {
 // and names the retry. The registered verdict file keeps its bytes, the slot
 // stays uncounted, and the next action opens the retry.
 func TestRepair_RecordChangedAfterReceiptOpensRetry(t *testing.T) {
+	if kernel.SerialKernelTest(t) {
+		return
+	}
+
 	f, id, lease, subject := slotRecordFixture(t)
 	put(t, filepath.Join(f.Root, ".beads", "config.yaml"), "types.custom: gate,step\n")
 	useDefaultRules(t)
@@ -280,6 +304,10 @@ func TestRepair_RecordChangedAfterReceiptOpensRetry(t *testing.T) {
 // pass opens the gate retry and the slot retry, and lists the slot retry, so
 // a loop does not wait with nothing to wait for.
 func TestNextAction_ApplyAfterEditedVerdictListsRetry(t *testing.T) {
+	if kernel.SerialKernelTest(t) {
+		return
+	}
+
 	f := reducerFixture(t)
 	gate := f.Items[0] + ".review"
 	registerGate(t, f, gate, "review", 1)

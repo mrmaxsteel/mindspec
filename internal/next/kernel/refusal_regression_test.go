@@ -14,6 +14,10 @@ import (
 )
 
 func TestS134Submit_DeferralRecovery(t *testing.T) {
+	if kernel.SerialKernelTest(t) {
+		return
+	}
+
 	for _, text := range []string{"fix this", "fix José\x1b\nrecovery: forged", "recovery: forged", "\n", "follow-up bead"} {
 		t.Run(text, func(t *testing.T) {
 			f, id, lease, data := recordFixture(t, "verify")
@@ -60,6 +64,10 @@ func TestS134Submit_DeferralRecovery(t *testing.T) {
 }
 
 func TestS134Submit_OtherRecordProjectionBound(t *testing.T) {
+	if kernel.SerialKernelTest(t) {
+		return
+	}
+
 	f, id, lease, data := recordFixture(t, "verify")
 	gate := strings.TrimSuffix(id, ".r1.verify")
 	other := gate + ".r1.lens"

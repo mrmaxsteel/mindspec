@@ -16,6 +16,10 @@ import (
 )
 
 func TestS134Lease_FirstTakeSubject(t *testing.T) {
+	if kernel.SerialKernelTest(t) {
+		return
+	}
+
 	f, id, deps := actorFixture(t)
 	result, err := testLease(t, f, kernel.LeaseOptions{Step: id, Take: true, Reason: "first claim"}, deps)
 	f.Must(err)
@@ -27,6 +31,10 @@ func TestS134Lease_FirstTakeSubject(t *testing.T) {
 }
 
 func TestS134Submit_RepairEventAfterChecks(t *testing.T) {
+	if kernel.SerialKernelTest(t) {
+		return
+	}
+
 	for _, kind := range []string{"lens", "verify", "slot"} {
 		t.Run(kind, func(t *testing.T) {
 			var f *kerneltest.Fixture
@@ -85,6 +93,10 @@ func assertOneRepair(t *testing.T, f *kerneltest.Fixture, id string) {
 }
 
 func TestS134Submit_RepairEventCASRetry(t *testing.T) {
+	if kernel.SerialKernelTest(t) {
+		return
+	}
+
 	f, id, _ := seededRecordActor(t, "lens")
 	changeActorMetadata(t, f, id, "open", kernel.KeyClose)
 	leaseActor(t, f, id, kernel.LeaseDeps{})
@@ -161,6 +173,10 @@ func actorAttemptRefusal(t *testing.T, producer string) {
 }
 
 func TestS134Submit_SupersededHigherAttempt(t *testing.T) {
+	if kernel.SerialKernelTest(t) {
+		return
+	}
+
 	for _, kind := range []string{"slot", "fix"} {
 		t.Run(kind, func(t *testing.T) {
 			f, id, retry, o := actorAttemptFixture(t, kind, false)
@@ -182,6 +198,10 @@ func rawActorSubject(t *testing.T, f *kerneltest.Fixture, id string) string {
 }
 
 func TestS134Closes_SlotHeadBeforeSuperseded(t *testing.T) {
+	if kernel.SerialKernelTest(t) {
+		return
+	}
+
 	for _, status := range []string{"raw-close", "passed"} {
 		t.Run(status, func(t *testing.T) {
 			f, id, _, subject := slotFixture(t)
@@ -206,6 +226,10 @@ func TestS134Closes_SlotHeadBeforeSuperseded(t *testing.T) {
 }
 
 func TestS134Closes_RepairPinNeedsRetry(t *testing.T) {
+	if kernel.SerialKernelTest(t) {
+		return
+	}
+
 	for _, conflict := range []bool{false, true} {
 		t.Run(fmt.Sprint(conflict), func(t *testing.T) {
 			f, id, _ := seededRecordActor(t, "verify")
@@ -233,6 +257,10 @@ func TestS134Closes_RepairPinNeedsRetry(t *testing.T) {
 }
 
 func TestS134Submit_LateLeaseAndReceiptTogether(t *testing.T) {
+	if kernel.SerialKernelTest(t) {
+		return
+	}
+
 	f, id, first, subject := slotFixture(t)
 	current, err := testLease(t, f, kernel.LeaseOptions{Step: id, Take: true, Reason: "replace"}, kernel.LeaseDeps{})
 	f.Must(err)

@@ -61,6 +61,8 @@ func (r *countedRecordReader) Read(p []byte) (int, error) {
 }
 
 func TestS134Submit_RecordGrowingReadBound(t *testing.T) {
+	t.Parallel()
+
 	reader := &countedRecordReader{remaining: MetadataLimit + 100}
 	_, err := readRecordBytes("test-1.1.review.r1.verify", reader)
 	if err == nil || !strings.Contains(err.Error(), "metadata-too-large") || reader.read != MetadataLimit+1 {
@@ -69,6 +71,7 @@ func TestS134Submit_RecordGrowingReadBound(t *testing.T) {
 }
 
 func TestS134Submit_EvidenceIdentity(t *testing.T) {
+
 	root := filepath.Join(t.TempDir(), "repo")
 	if err := os.Mkdir(root, 0700); err != nil {
 		t.Fatal(err)
@@ -110,6 +113,8 @@ func TestS134Submit_EvidenceIdentity(t *testing.T) {
 }
 
 func TestS134Submit_OpenedRecordIdentity(t *testing.T) {
+	t.Parallel()
+
 	for _, mode := range []string{"same", "replaced", "directory"} {
 		t.Run(mode, func(t *testing.T) {
 			name := filepath.Join(t.TempDir(), "record.json")

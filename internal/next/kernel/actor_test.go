@@ -132,6 +132,10 @@ func actorRefusal(t *testing.T, f *kerneltest.Fixture, call func() error, contai
 }
 
 func TestS134Lease_GenerationsPinnedTTLAndTokens(t *testing.T) {
+	if kernel.SerialKernelTest(t) {
+		return
+	}
+
 	f, id, deps := actorFixture(t)
 	policy := kernel.DefaultPolicy
 	policy.LeaseTTL = "90m"
@@ -195,6 +199,10 @@ func TestS134Lease_GenerationsPinnedTTLAndTokens(t *testing.T) {
 }
 
 func TestS134Lease_ExpiredFirstLease(t *testing.T) {
+	if kernel.SerialKernelTest(t) {
+		return
+	}
+
 	f, id, deps := actorFixture(t)
 	first := leaseActor(t, f, id, deps)
 	kerneltest.SetClock(t, first.Lease.Expires.Add(time.Second))
@@ -203,6 +211,10 @@ func TestS134Lease_ExpiredFirstLease(t *testing.T) {
 	}
 }
 func TestS134Lease_RefusalTable(t *testing.T) {
+	if kernel.SerialKernelTest(t) {
+		return
+	}
+
 	for _, name := range []string{"foreign", "gate", "decision", "pre-kernel", "halted", "held-step", "held-parent", "held-upstream", "unanswered", "foreign-blocker", "take-subject"} {
 		t.Run(name, func(t *testing.T) {
 			f, id, deps := actorFixture(t)
@@ -266,6 +278,10 @@ func TestS134Lease_RefusalTable(t *testing.T) {
 	}
 }
 func TestS134Lease_AtomicCASAndForeignIsolation(t *testing.T) {
+	if kernel.SerialKernelTest(t) {
+		return
+	}
+
 	f, id, deps := actorFixture(t)
 	put(t, filepath.Join(f.Root, ".beads/config.yaml"), "types.custom: gate,step\n")
 	// Isolate actor CAS from the first implementation phase transition.
@@ -394,6 +410,10 @@ func TestS134Lease_AtomicCASAndForeignIsolation(t *testing.T) {
 }
 
 func TestS134Submit_ImplementReceiptGoldenAndRetry(t *testing.T) {
+	if kernel.SerialKernelTest(t) {
+		return
+	}
+
 	f, id, deps := actorFixture(t)
 	lease := leaseActor(t, f, id, deps)
 	commit := actorCommit(t, f, "proof.json", "{}", "bead/"+f.Items[0])
@@ -445,6 +465,10 @@ func TestS134Submit_ImplementReceiptGoldenAndRetry(t *testing.T) {
 	actorRefusal(t, f, func() error { _, err := submitActor(t, f, o); return err }, "different result")
 }
 func TestS134Submit_BadImplement(t *testing.T) {
+	if kernel.SerialKernelTest(t) {
+		return
+	}
+
 	for _, name := range []string{"revoked-after-receipt", "bad-token", "no-token", "pre-lease", "not-descendant", "wrong-branch", "missing-commit", "no-artifact", "verdict-instead", "expired", "forged-kind", "new-blocker"} {
 		t.Run(name, func(t *testing.T) {
 			f, id, deps := actorFixture(t)
@@ -511,6 +535,10 @@ func verdictBytes(subject, slot string) string {
 	return `{"schema":2,"slot":"` + slot + `","round":1,"reviewed_sha":"` + subject + `","status":"final","verdict":"APPROVE","model":"test-model","rationale":"reviewed","concrete_changes_required":[],"commands_run":[]}`
 }
 func TestS134Submit_BadVerdictsAndFix(t *testing.T) {
+	if kernel.SerialKernelTest(t) {
+		return
+	}
+
 	for _, name := range []string{"old-subject", "another-slot", "missing", "stale-round", "stale-step-subject", "draft", "foreign-slot", "verdict-round", "unlisted-slot", "old-token", "bad-token"} {
 		t.Run(name, func(t *testing.T) {
 			f, id, lease, subject := slotFixture(t)
@@ -589,6 +617,10 @@ func TestS134Submit_BadVerdictsAndFix(t *testing.T) {
 }
 
 func TestS134Submit_ReceiptBeforeCloseCrashAndCAS(t *testing.T) {
+	if kernel.SerialKernelTest(t) {
+		return
+	}
+
 	for _, mode := range []string{"crash", "first-conflict", "always-conflict"} {
 		t.Run(mode, func(t *testing.T) {
 			f, id, deps := actorFixture(t)
@@ -668,6 +700,10 @@ func TestS134Submit_ReceiptBeforeCloseCrashAndCAS(t *testing.T) {
 }
 
 func TestS134Submit_PassOnceAfterCloseAndError(t *testing.T) {
+	if kernel.SerialKernelTest(t) {
+		return
+	}
+
 	for _, fail := range []bool{false, true} {
 		t.Run(map[bool]string{false: "spy", true: "error"}[fail], func(t *testing.T) {
 			f, id, deps := actorFixture(t)
@@ -708,6 +744,10 @@ func TestS134Submit_PassOnceAfterCloseAndError(t *testing.T) {
 	}
 }
 func TestS134Submit_HaltedNoWrites(t *testing.T) {
+	if kernel.SerialKernelTest(t) {
+		return
+	}
+
 	for _, kind := range []string{"implement", "verdict", "answer-change", "answer-new", "answer-new-halt", "answer-prior", "answer-foreign"} {
 		for _, native := range []bool{false, true} {
 			t.Run(fmt.Sprintf("%s/native=%t", kind, native), func(t *testing.T) {
@@ -778,6 +818,10 @@ func TestS134Submit_HaltedNoWrites(t *testing.T) {
 	}
 }
 func TestS134Submit_FinalFixBranch(t *testing.T) {
+	if kernel.SerialKernelTest(t) {
+		return
+	}
+
 	for _, final := range []bool{false, true} {
 		t.Run(map[bool]string{false: "bead-fix", true: "final-fix"}[final], func(t *testing.T) {
 			f, _, _ := actorFixture(t)
@@ -818,6 +862,10 @@ func TestS134Submit_FinalFixBranch(t *testing.T) {
 	}
 }
 func TestS134SeedMatch_Answer(t *testing.T) {
+	if kernel.SerialKernelTest(t) {
+		return
+	}
+
 	for _, option := range []string{"fix", "halt", "continue:2"} {
 		t.Run(option, func(t *testing.T) {
 			kerneltest.WithRules(t, kernel.NewRegistry())
@@ -841,6 +889,10 @@ func TestS134SeedMatch_Answer(t *testing.T) {
 	}
 }
 func TestS134SeedMatch_Repaired(t *testing.T) {
+	if kernel.SerialKernelTest(t) {
+		return
+	}
+
 	kerneltest.WithRules(t, kernel.NewRegistry())
 	f, id, lease, subject := slotFixture(t)
 	data := verdictBytes(subject, "R1")
@@ -879,6 +931,10 @@ func TestS134SeedMatch_Repaired(t *testing.T) {
 	}
 }
 func TestS134Submit_AnswerRetryAndForeignChild(t *testing.T) {
+	if kernel.SerialKernelTest(t) {
+		return
+	}
+
 	kerneltest.WithRules(t, kernel.NewRegistry())
 	f, _, _ := actorFixture(t)
 	d := kerneltest.OpenDecision(f, f.Items[0]+".review", "reject", 1, "fix", "halt")
@@ -909,6 +965,10 @@ func TestS134Submit_AnswerRetryAndForeignChild(t *testing.T) {
 }
 
 func TestS134Submit_HaltRetryFinishesPass(t *testing.T) {
+	if kernel.SerialKernelTest(t) {
+		return
+	}
+
 	f, id, _ := actorFixture(t)
 	d := kerneltest.OpenDecision(f, f.Items[0]+".review", "reject", 1, "fix", "halt")
 	reg := kernel.NewRegistry("finish")
@@ -945,6 +1005,10 @@ func TestS134Submit_HaltRetryFinishesPass(t *testing.T) {
 	}
 }
 func TestS134Submit_OpenForeignChildNoWrite(t *testing.T) {
+	if kernel.SerialKernelTest(t) {
+		return
+	}
+
 	f, id, deps := actorFixture(t)
 	lease := leaseActor(t, f, id, deps)
 	commit := actorCommit(t, f, "proof.json", "{}", "bead/"+f.Items[0])
@@ -961,6 +1025,10 @@ func TestS134Submit_OpenForeignChildNoWrite(t *testing.T) {
 	}
 }
 func TestS134Lease_UnrecordedWorkItem(t *testing.T) {
+	if kernel.SerialKernelTest(t) {
+		return
+	}
+
 	f, _, deps := actorFixture(t)
 	raw, err := f.Store.Run("create", "--title", "foreign task", "--type", "task", "--parent", f.Epic, "--json")
 	f.Must(err)
@@ -977,6 +1045,10 @@ func TestS134Lease_UnrecordedWorkItem(t *testing.T) {
 }
 
 func TestS134Submit_SlotReceiptCannotSubstituteRetally(t *testing.T) {
+	if kernel.SerialKernelTest(t) {
+		return
+	}
+
 	f, id, lease, subject := slotFixture(t)
 	actorCommit(t, f, "verdict.json", verdictBytes(subject, "R1"), "")
 	forged := kernel.Receipt{Kind: "passed", Retally: "forged-tally"}
@@ -996,6 +1068,10 @@ func TestS134Submit_SlotReceiptCannotSubstituteRetally(t *testing.T) {
 }
 
 func TestS134Submit_VerdictWorktreeIdentity(t *testing.T) {
+	if kernel.SerialKernelTest(t) {
+		return
+	}
+
 	for _, otherRepo := range []bool{false, true} {
 		t.Run(map[bool]string{false: "linked-worktree", true: "different-repository"}[otherRepo], func(t *testing.T) {
 			f, id, lease, subject := slotFixture(t)
@@ -1033,6 +1109,10 @@ func TestS134Submit_VerdictWorktreeIdentity(t *testing.T) {
 }
 
 func TestS134Submit_PassBeforeRefusal(t *testing.T) {
+	if kernel.SerialKernelTest(t) {
+		return
+	}
+
 	for _, verb := range []string{"submit", "answer"} {
 		for _, native := range []bool{false, true} {
 			t.Run(fmt.Sprintf("%s/native=%t", verb, native), func(t *testing.T) {

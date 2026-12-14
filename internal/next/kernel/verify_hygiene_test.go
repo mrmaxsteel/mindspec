@@ -13,6 +13,10 @@ import (
 )
 
 func TestVerifyAbsoluteEvidenceHygiene(t *testing.T) {
+	if kernel.SerialKernelTest(t) {
+		return
+	}
+
 	// Force a forbidden token into the root on every host.
 	tmp := filepath.Join(t.TempDir(), "tmp")
 	if err := os.MkdirAll(tmp, 0700); err != nil {

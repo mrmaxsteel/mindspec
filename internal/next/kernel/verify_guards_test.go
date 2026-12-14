@@ -18,6 +18,10 @@ import (
 )
 
 func TestS134Verify_CloseRows(t *testing.T) {
+	if kernel.SerialKernelTest(t) {
+		return
+	}
+
 	for _, outcome := range []string{"refuted", "deferred"} {
 		t.Run(outcome, func(t *testing.T) {
 			if outcome == "deferred" && runtime.GOOS == "windows" {
@@ -112,6 +116,10 @@ func TestS134Verify_CloseRows(t *testing.T) {
 }
 
 func TestS134Verify_OpenChildHoldsPassingGate(t *testing.T) {
+	if kernel.SerialKernelTest(t) {
+		return
+	}
+
 	f := reducerFixture(t)
 	gate := f.Items[0] + ".review"
 	refusedPanel(t, f, gate, "review", 1, panel.VerdictRequestChanges)
@@ -140,6 +148,10 @@ func TestS134Verify_OpenChildHoldsPassingGate(t *testing.T) {
 }
 
 func TestS134Verify_RetiredSameSubject(t *testing.T) {
+	if kernel.SerialKernelTest(t) {
+		return
+	}
+
 	f := reducerFixture(t)
 	gate := f.Items[0] + ".review"
 	refusedPanel(t, f, gate, "review", 1, panel.VerdictRequestChanges)
@@ -176,6 +188,10 @@ func TestS134Verify_RetiredSameSubject(t *testing.T) {
 }
 
 func TestS134Verify_UncountedSubmitPrepass(t *testing.T) {
+	if kernel.SerialKernelTest(t) {
+		return
+	}
+
 	f := reducerFixture(t)
 	gate := f.Items[0] + ".review"
 	registerGate(t, f, gate, "review", 1)

@@ -10,6 +10,8 @@ import (
 )
 
 func TestS135RoundReadSetSymlinkPaths(t *testing.T) {
+	t.Parallel()
+
 	root, err := filepath.EvalSymlinks(t.TempDir())
 	if err != nil {
 		t.Fatal(err)

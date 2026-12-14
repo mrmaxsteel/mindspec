@@ -69,6 +69,8 @@ func TestS135BriefBaseAllSources(t *testing.T) {
 }
 
 func TestS135BriefClaimBaseEqualsSubject(t *testing.T) {
+	t.Parallel()
+
 	s := State{Steps: []string{"i"}, Records: map[string]Record{
 		"i": {Status: "closed", Metadata: map[string]any{KeyTuple: Tuple{Kind: "implement", WorkItem: "item"}, KeyClose: Receipt{Kind: "passed", Retally: "fixture"}, KeyLease: LeaseRecord{ClaimBase: "same-subject"}}},
 	}}

@@ -15,6 +15,10 @@ import (
 )
 
 func TestS135RepairLens(t *testing.T) {
+	if kernel.SerialKernelTest(t) {
+		return
+	}
+
 	t.Run("ledger-after-state-read-before-lock", func(t *testing.T) {
 		f, id, lease, data := recordFixture(t, "lens")
 		_, err := submitActor(t, f, kernel.SubmitOptions{Step: id, Token: lease.SubmissionToken, Record: recordFile(t, data)})

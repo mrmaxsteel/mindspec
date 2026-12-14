@@ -8,6 +8,10 @@ import (
 )
 
 func TestS134Output_DoneAfterRawGateRepair(t *testing.T) {
+	if kernel.SerialKernelTest(t) {
+		return
+	}
+
 	f := reducerFixture(t)
 	item := f.Items[0]
 	head := beadCommit(t, f, "bead/"+item)

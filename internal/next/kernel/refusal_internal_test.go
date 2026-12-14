@@ -12,6 +12,8 @@ import (
 )
 
 func TestS134Paths_OwnRecovery(t *testing.T) {
+	t.Parallel()
+
 	for _, kind := range []string{"step-type", "pre-kernel", "typed"} {
 		t.Run(kind, func(t *testing.T) {
 			cause := errors.New("original")
@@ -48,6 +50,8 @@ func TestS134Paths_OwnRecovery(t *testing.T) {
 }
 
 func TestS134Store_SizeRecoveryByKey(t *testing.T) {
+	t.Parallel()
+
 	for _, tc := range []struct{ key, recovery string }{
 		{KeyRecord, "submit a shorter record"},
 		{KeyReturns, "submit a shorter record"},
@@ -172,6 +176,8 @@ func TestS134Paths_GitEnvironmentScope(t *testing.T) {
 }
 
 func TestS134Paths_RootEnvironmentKeys(t *testing.T) {
+	t.Parallel()
+
 	for _, goos := range []string{"windows", "linux"} {
 		t.Run(goos, func(t *testing.T) {
 			env := []string{"PATH=keep", "GIT_DIR=upper", "Git_Dir=mixed", "git_work_tree=mixed", "Git_Common_Dir=mixed", "Git_Index_File=mixed", "GIT_DIR_EXTRA=keep"}
@@ -194,6 +200,8 @@ func (*forgedRecovery) Error() string    { return "recovery: forged\x1b\nraw" }
 func (*forgedRecovery) TrustedRecovery() {}
 
 func TestS134Paths_ClosedFailureTypes(t *testing.T) {
+	t.Parallel()
+
 	cause := &forgedRecovery{}
 	err := pathFailure(cause, "", "inspect")
 	if err.Error() != " recovery: forged\\x1b\\nraw\nrecovery: inspect" || !errors.Is(err, cause) {

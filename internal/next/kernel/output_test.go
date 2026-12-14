@@ -15,6 +15,10 @@ import (
 )
 
 func TestS134Output_RevisionInputs(t *testing.T) {
+	if kernel.SerialKernelTest(t) {
+		return
+	}
+
 	f := reducerFixture(t)
 	reduce(t, f, true)
 	id := f.Items[0] + ".impl.a1"
@@ -76,6 +80,10 @@ func TestS134Output_RevisionInputs(t *testing.T) {
 	}
 }
 func TestS134Output_StatusAndOrdering(t *testing.T) {
+	if kernel.SerialKernelTest(t) {
+		return
+	}
+
 	f := reducerFixture(t)
 	s := f.State()
 	actual, err := kernel.NextAction(s, false)
@@ -107,6 +115,10 @@ func TestS134Output_StatusAndOrdering(t *testing.T) {
 }
 
 func TestS134Output_AnswerRetrySchema(t *testing.T) {
+	if kernel.SerialKernelTest(t) {
+		return
+	}
+
 	kerneltest.WithRules(t, kernel.NewRegistry())
 	f := kerneltest.Enrolled(t, kerneltest.WithFake(false))
 	id := kerneltest.OpenDecision(f, f.Items[0]+".review", "reject", 1, "fix", "halt")
@@ -119,6 +131,10 @@ func TestS134Output_AnswerRetrySchema(t *testing.T) {
 	}
 }
 func TestS134Output_Done(t *testing.T) {
+	if kernel.SerialKernelTest(t) {
+		return
+	}
+
 	f := reducerFixture(t)
 	for _, item := range f.Items {
 		head := reducerGit(t, f, "rev-parse", "bead/"+item)
@@ -149,6 +165,10 @@ func TestS134Output_Done(t *testing.T) {
 }
 
 func TestS134Output_EarliestExpiryAndSafeText(t *testing.T) {
+	if kernel.SerialKernelTest(t) {
+		return
+	}
+
 	f := reducerFixture(t)
 	s := f.State()
 	earlier := fixedTime.Add(time.Hour)
@@ -169,6 +189,10 @@ func TestS134Output_EarliestExpiryAndSafeText(t *testing.T) {
 }
 
 func TestS134Output_RevisionAcrossRoots(t *testing.T) {
+	if kernel.SerialKernelTest(t) {
+		return
+	}
+
 	a, b := reducerFixture(t), reducerFixture(t)
 	if a.Root == b.Root {
 		t.Fatal("fixtures must use different roots")
@@ -190,6 +214,10 @@ func TestS134Output_RevisionAcrossRoots(t *testing.T) {
 // The same panel files read from the spec worktree, at any checkout path, give
 // the revision that they give from the main checkout.
 func TestS134Output_RevisionIgnoresSpecWorktreePath(t *testing.T) {
+	if kernel.SerialKernelTest(t) {
+		return
+	}
+
 	f := reducerFixture(t)
 	registerRound(t, f, 1)
 	put(t, filepath.Join(f.SpecDir, "reviews", "panel", "R1-round-1.json"), `{"schema":2,"verdict":"APPROVE"}`)
@@ -242,6 +270,10 @@ func TestS134Output_RevisionIgnoresSpecWorktreePath(t *testing.T) {
 }
 
 func TestS134Output_RevisionSameBasenameEvidence(t *testing.T) {
+	if kernel.SerialKernelTest(t) {
+		return
+	}
+
 	f := reducerFixture(t)
 	dirs := []string{
 		filepath.Join(f.Root, "review", "panel"),

@@ -19,6 +19,10 @@ import (
 )
 
 func TestS135ScopedIndex(t *testing.T) {
+	if kernel.SerialKernelTest(t) {
+		return
+	}
+
 	f := kerneltest.Enrolled(t, kerneltest.WithFake(false))
 	f.Store.ResetIndex()
 	f.Fake.Calls = nil
@@ -58,6 +62,10 @@ func TestS135ScopedIndex(t *testing.T) {
 }
 
 func TestS135TwoSpecs(t *testing.T) {
+	if kernel.SerialKernelTest(t) {
+		return
+	}
+
 	f := kerneltest.Enrolled(t, kerneltest.WithFake(false))
 	f.Fake.Records["other-abc"] = kernel.Record{ID: "other-abc", Type: "epic", Labels: []string{"mindspec", "spec:002-other"}, Metadata: map[string]any{"spec_id": "002-other"}}
 	f.Store.ResetIndex()
@@ -306,10 +314,24 @@ func s135VerifyFailureCase(t *testing.T, receiptOnly bool) {
 	}
 }
 
-func TestS135ResumeAfterWriteFailure(t *testing.T) { s135FailureCase(t, false) }
-func TestS135ReceiptWriteFailure(t *testing.T)     { s135FailureCase(t, true) }
+func TestS135ResumeAfterWriteFailure(t *testing.T) {
+	if kernel.SerialKernelTest(t) {
+		return
+	}
+	s135FailureCase(t, false)
+}
+func TestS135ReceiptWriteFailure(t *testing.T) {
+	if kernel.SerialKernelTest(t) {
+		return
+	}
+	s135FailureCase(t, true)
+}
 
 func TestS135LockScope(t *testing.T) {
+	if kernel.SerialKernelTest(t) {
+		return
+	}
+
 	for _, name := range []string{"next-action-apply", "lease"} {
 		t.Run(name, func(t *testing.T) {
 			f, id, deps := actorFixture(t)
@@ -348,6 +370,10 @@ func TestS135LockScope(t *testing.T) {
 }
 
 func TestS135LeaseTTLHalt(t *testing.T) {
+	if kernel.SerialKernelTest(t) {
+		return
+	}
+
 	f, id, deps := actorFixture(t)
 	put(t, filepath.Join(f.Root, ".beads", "config.yaml"), "types.custom: gate,step\n")
 	lease := leaseActor(t, f, id, deps)
@@ -386,6 +412,10 @@ func TestS135LeaseTTLHalt(t *testing.T) {
 }
 
 func TestS135ConcurrentWriteRefused(t *testing.T) {
+	if kernel.SerialKernelTest(t) {
+		return
+	}
+
 	f, id, deps := actorFixture(t)
 	deps.EnsureWorktree = func(_, _, _ string) (string, error) {
 		r := f.Fake.Records[f.ID(id)]
@@ -400,6 +430,10 @@ func TestS135ConcurrentWriteRefused(t *testing.T) {
 }
 
 func TestS135LeaseWriteFailure(t *testing.T) {
+	if kernel.SerialKernelTest(t) {
+		return
+	}
+
 	for _, operation := range []string{"grant", "renew", "release", "take"} {
 		t.Run(operation, func(t *testing.T) {
 			f, id, deps := actorFixture(t)
@@ -477,6 +511,10 @@ func TestS135LeaseWriteFailure(t *testing.T) {
 }
 
 func TestS135ConcurrentCreate(t *testing.T) {
+	if kernel.SerialKernelTest(t) {
+		return
+	}
+
 	for _, conflict := range []bool{false, true} {
 		t.Run(fmt.Sprint(conflict), func(t *testing.T) {
 			f := kerneltest.Enrolled(t, kerneltest.WithFake(false))
@@ -520,6 +558,10 @@ func TestS135ConcurrentCreate(t *testing.T) {
 }
 
 func TestS135ConcurrentCreatePartialWrite(t *testing.T) {
+	if kernel.SerialKernelTest(t) {
+		return
+	}
+
 	f := kerneltest.Enrolled(t, kerneltest.WithFake(false))
 	id := f.Items[0] + ".impl.a1"
 	tuple, err := kernelid.Parse(id)
@@ -554,6 +596,10 @@ func TestS135ConcurrentCreatePartialWrite(t *testing.T) {
 }
 
 func TestS135CreateIdentityLabels(t *testing.T) {
+	if kernel.SerialKernelTest(t) {
+		return
+	}
+
 	f := kerneltest.Enrolled(t, kerneltest.WithFake(false))
 	gate := f.Items[0] + ".review"
 	child := f.Create(gate+".r1.lens", gate)
@@ -575,6 +621,10 @@ func TestS135CreateIdentityLabels(t *testing.T) {
 }
 
 func TestS135DependencyShapes(t *testing.T) {
+	if kernel.SerialKernelTest(t) {
+		return
+	}
+
 	f := kerneltest.Enrolled(t, kerneltest.WithFake(false))
 	f.Fake.RealShapes = true
 	f.Store.ResetIndex()
@@ -591,6 +641,10 @@ func TestS135DependencyShapes(t *testing.T) {
 }
 
 func TestS135CommandIndex(t *testing.T) {
+	if kernel.SerialKernelTest(t) {
+		return
+	}
+
 	f := kerneltest.Enrolled(t, kerneltest.WithFake(false))
 	f.State()
 	calls := len(f.Fake.Calls)
@@ -621,6 +675,10 @@ func TestS135CommandIndex(t *testing.T) {
 }
 
 func TestS135ResumeAfterLeaseChange(t *testing.T) {
+	if kernel.SerialKernelTest(t) {
+		return
+	}
+
 	for _, change := range []string{"take", "grant"} {
 		for _, lateFirst := range []bool{false, true} {
 			t.Run(fmt.Sprintf("%s/late-first=%t", change, lateFirst), func(t *testing.T) {

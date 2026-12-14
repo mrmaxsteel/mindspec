@@ -26,6 +26,10 @@ func briefRuleRows(t *testing.T, ids ...string) string {
 
 // The adapters no longer print scope rules, so each actor brief carries them.
 func TestS134Brief_ActorRules(t *testing.T) {
+	if kernel.SerialKernelTest(t) {
+		return
+	}
+
 	fixer := []string{"panel.verbs-only", "panel.scratch-in-slot", "review.no-vote", "review.derive", "lifecycle.complete-by-orchestrator"}
 	implementer := []string{"panel.verbs-only", "review.no-vote", "review.derive", "lifecycle.complete-by-orchestrator"}
 	for _, scope := range []struct {

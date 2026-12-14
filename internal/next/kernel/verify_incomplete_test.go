@@ -13,6 +13,10 @@ import (
 )
 
 func TestS134Verify_UncountedCap(t *testing.T) {
+	if kernel.SerialKernelTest(t) {
+		return
+	}
+
 	for _, mode := range []string{"edit-unlisted", "subject-move"} {
 		t.Run(mode, func(t *testing.T) { verifyUncountedCap(t, mode) })
 	}
@@ -118,6 +122,10 @@ func verifyUncountedCap(t *testing.T, mode string) {
 // before each slot close, as the submit verb does. Two uncounted slots must
 // retry together, and the cap must list both slots.
 func TestS134Verify_UncountedCapInterleavedSubmits(t *testing.T) {
+	if kernel.SerialKernelTest(t) {
+		return
+	}
+
 	f := reducerFixture(t)
 	put(t, filepath.Join(f.Root, ".mindspec", "config.yaml"), "panel:\n  reviewers:\n    - family: harness\n      count: 5\n")
 	gate := f.Items[0] + ".review"

@@ -14,6 +14,10 @@ import (
 )
 
 func TestS134Submit_PathFailureEscapes(t *testing.T) {
+	if kernel.SerialKernelTest(t) {
+		return
+	}
+
 	for _, mode := range []string{"record", "artifact", "TMPDIR"} {
 		t.Run(mode, func(t *testing.T) {
 			kind := "lens"
@@ -54,6 +58,10 @@ func TestS134Submit_PathFailureEscapes(t *testing.T) {
 }
 
 func TestS134Store_TempWorktrees(t *testing.T) {
+	if kernel.SerialKernelTest(t) {
+		return
+	}
+
 	for _, mode := range []string{"linked", "unreadable"} {
 		t.Run(mode, func(t *testing.T) {
 			f := kerneltest.Enrolled(t, kerneltest.WithFake(false))
@@ -78,6 +86,10 @@ func TestS134Store_TempWorktrees(t *testing.T) {
 }
 
 func TestS134Submit_RecordPathRecovery(t *testing.T) {
+	if kernel.SerialKernelTest(t) {
+		return
+	}
+
 	for _, mode := range []string{"missing", "unreadable", "listed-worktree"} {
 		t.Run(mode, func(t *testing.T) {
 			f, id, lease, data := recordFixture(t, "lens")
@@ -113,6 +125,10 @@ func TestS134Submit_RecordPathRecovery(t *testing.T) {
 
 // The projected record fits. Only the receipt and closing pin exceed the bound.
 func TestS134Submit_FinalMetadataBound(t *testing.T) {
+	if kernel.SerialKernelTest(t) {
+		return
+	}
+
 	f, id, lease, data := recordFixture(t, "verify")
 	f.Must(f.Store.WriteMetadata(id, map[string]any{"pad": ""}))
 	projected := map[string]any{}

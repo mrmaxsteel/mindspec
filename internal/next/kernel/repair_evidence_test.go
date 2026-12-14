@@ -8,6 +8,8 @@ import (
 )
 
 func TestS135RepairEvidenceErrors(t *testing.T) {
+	t.Parallel()
+
 	for _, row := range []struct {
 		name string
 		step string

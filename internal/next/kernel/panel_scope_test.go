@@ -11,6 +11,10 @@ import (
 )
 
 func TestS134Allowance_CheckoutCopyRoundCount(t *testing.T) {
+	if kernel.SerialKernelTest(t) {
+		return
+	}
+
 	f := reducerFixture(t)
 	gate := f.Items[0] + ".review"
 	counted(t, f, 2)
@@ -38,6 +42,10 @@ func TestS134Allowance_CheckoutCopyRoundCount(t *testing.T) {
 }
 
 func TestS134Allowance_PanelScope(t *testing.T) {
+	if kernel.SerialKernelTest(t) {
+		return
+	}
+
 	for _, location := range []string{"other-spec", "other-worktree-root", "other-worktree-spec", "own-spec", "own-worktree-root", "shared"} {
 		for _, name := range []string{panel.FileName, "dispositions.jsonl"} {
 			t.Run(location+"/"+name, func(t *testing.T) {
