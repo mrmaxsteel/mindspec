@@ -258,7 +258,7 @@ func prepareSlotPublication(s State, r Record, o SubmitOptions, data []byte) (*p
 	if err != nil {
 		return nil, err
 	}
-	cfg, err := config.Load(s.Root)
+	cfg, err := config.Load(s.configRoot())
 	if err != nil {
 		return nil, err
 	}
@@ -271,7 +271,7 @@ func prepareSlotPublication(s State, r Record, o SubmitOptions, data []byte) (*p
 		target.Attempt, target.Via = a.Attempt, "launch"
 	}
 	if o.Artifact != "" {
-		iso, err := config.IsolationRootFor(s.Root)
+		iso, err := config.IsolationRootFor(s.configRoot())
 		if err != nil {
 			return nil, err
 		}
@@ -345,7 +345,7 @@ func StepToolSubmit(s State, t panel.ToolTarget, token string, payload []byte) (
 }
 
 func slotRunnerKind(s State, slug, slotID string) (string, error) {
-	cfg, err := config.Load(s.Root)
+	cfg, err := config.Load(s.configRoot())
 	if err != nil {
 		return "", err
 	}

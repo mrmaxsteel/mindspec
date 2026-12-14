@@ -78,7 +78,7 @@ func Lease(state State, options LeaseOptions, deps LeaseDeps) (LeaseResult, erro
 				if t.Kind == "review-slot" || options.Renew != "" || options.Release != "" {
 					return actorFailure("tool binding requires a new lease of an agent step other than a review slot", "mindspec lease "+briefQuote(r.Key()))
 				}
-				cfg, err := config.Load(s.Root)
+				cfg, err := config.Load(s.configRoot())
 				if err != nil {
 					return err
 				}

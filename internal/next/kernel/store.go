@@ -14,6 +14,7 @@ import (
 	"github.com/mrmaxsteel/mindspec/internal/panel"
 	"github.com/mrmaxsteel/mindspec/internal/phase"
 	"github.com/mrmaxsteel/mindspec/internal/termsafe"
+	"github.com/mrmaxsteel/mindspec/internal/workspace"
 )
 
 type Runner func(...string) ([]byte, error)
@@ -68,6 +69,7 @@ func (r Record) Tuple() (Tuple, bool, error) { return Decode[Tuple](r.Metadata, 
 type Store struct {
 	CompletionChecker CompletionCheckRunner
 	Root              string
+	configRoot        string
 	Epic              string
 	Run               Runner
 	NativeIDs         bool
@@ -84,6 +86,10 @@ type Store struct {
 }
 
 func NewStore(root, epic string, run Runner) *Store {
+	// Config may come from a linked checkout. Tracker access and all writers
+	// share the main checkout and its phase lock.
+	configRoot := root
+	root = workspace.MainWorktreeRoot(root)
 	if run == nil {
 		run = func(args ...string) ([]byte, error) { return bead.RunBDAt(root, args...) }
 	}
@@ -96,7 +102,7 @@ func NewStore(root, epic string, run Runner) *Store {
 		phase.ObserveOperation(event)
 		return invoke(args...)
 	}
-	return &Store{Root: root, Epic: epic, Run: run, NativeIDs: NativeIDs}
+	return &Store{Root: root, configRoot: configRoot, Epic: epic, Run: run, NativeIDs: NativeIDs}
 }
 
 func (s *Store) All() ([]Record, error) { return s.all(true, false) }

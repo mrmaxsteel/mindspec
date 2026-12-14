@@ -11,6 +11,7 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/mrmaxsteel/mindspec/internal/config"
 	"github.com/mrmaxsteel/mindspec/internal/next/kernel"
@@ -435,5 +436,29 @@ func TestS134Submit_TallyReadsStoredSlotRecord(t *testing.T) {
 	f.Must(f.Store.WriteMetadata(id, kernel.Metadata(kernel.KeyRecord, strings.Replace(data, "reviewed", "changed", 1))))
 	if got := slotTally(t, f, "R1"); got != "stored record does not match its receipt" {
 		t.Fatalf("tally with a record that fails its receipt hash: %q, want the receipt refusal", got)
+	}
+}
+
+func TestS135RegisterKeepsPublishedRound(t *testing.T) {
+	f, _, _, subject := slotRecordFixture(t)
+	dir := filepath.Join(f.SpecDir, "reviews", "panel")
+	ledger := filepath.Join(dir, "dispositions.jsonl")
+	before, err := os.ReadFile(ledger)
+	f.Must(err)
+	lines, err := panel.ReadLedger(dir)
+	f.Must(err)
+	var round panel.RoundRecord
+	f.Must(json.Unmarshal(lines[0], &round))
+	if len(round.CreatedSlots) != 1 || round.CreatedSlots[0] != f.Items[0]+".review.r1.R2" {
+		t.Fatalf("fixture must record the slot it created: %+v", round.CreatedSlots)
+	}
+	// The fixture has now created the slot. A later registration must reuse
+	// the publication fields even when the clock advances.
+	kerneltest.SetClock(t, kernel.Now().Add(time.Hour))
+	kerneltest.Register(f, f.Items[0]+".review", kernel.RegistrationRecord{Slug: "panel", Round: 1, Subject: subject, Slots: []string{"R1", "R2"}})
+	after, err := os.ReadFile(ledger)
+	f.Must(err)
+	if string(after) != string(before) {
+		t.Fatal("repeated registration changed the published ledger")
 	}
 }

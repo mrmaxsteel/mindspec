@@ -165,7 +165,7 @@ func checkLens(s State, r Record, _ Receipt) (err error) {
 	if t.WorkItem == "" {
 		gateKind = "final_review"
 	}
-	cfg, err := config.Load(s.Root)
+	cfg, err := config.Load(s.configRoot())
 	if err != nil {
 		return pathFailure(err, "cannot resolve lens roster: ", "correct the panel reviewer configuration and retry")
 	}

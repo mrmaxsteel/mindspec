@@ -229,9 +229,22 @@ func Register(f *Fixture, gate string, registration kernel.RegistrationRecord) {
 		}
 	}
 	event := panel.RoundRecord{CreatedSlots: createdSlots, Lens: round.Lens, Scope: snapshot.Scope, VerdictSchema: 2, Record: panel.RecordRound, Spec: f.SpecID, Panel: registration.Slug, Round: snapshot.Round, ReviewedHeadSHA: snapshot.ReviewedHeadSHA, SubjectDigest: snapshot.SubjectDigest, Target: snapshot.Target, Gate: snapshot.Gate, BeadID: beadID, Roster: roster, ExpectedReviewers: len(roster), ReviewerCountSource: "explicit", Telemetry: "required", Carried: panel.CarriedEntries{}, CreatedAt: kernel.Now().UTC().Format(time.RFC3339)}
+	dir := filepath.Join(f.SpecDir, "reviews", registration.Slug)
+	// Slot creation changes the current state, not the original round event.
+	// Keep its publication fields on a repeated registration, and let AppendRecords
+	// reject any change to the other fields under the same key.
+	lines, err := panel.ReadLedger(dir)
+	f.Must(err)
+	for _, line := range lines {
+		var prior panel.RoundRecord
+		f.Must(json.Unmarshal(line, &prior))
+		if prior.Record == panel.RecordRound && prior.Round == event.Round {
+			event.CreatedSlots, event.CreatedAt = prior.CreatedSlots, prior.CreatedAt
+			break
+		}
+	}
 	data, err := json.Marshal(event)
 	f.Must(err)
-	dir := filepath.Join(f.SpecDir, "reviews", registration.Slug)
 	f.Must(panel.AppendRecords(dir, data))
 	data, err = json.Marshal(snapshot)
 	f.Must(err)

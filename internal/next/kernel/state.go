@@ -44,6 +44,15 @@ type State struct {
 	Verdicts      map[string]json.RawMessage
 }
 
+// configRoot keeps a host-bound server's selected config separate from the
+// main checkout used for the store, phase lock and tracker markers.
+func (s State) configRoot() string {
+	if s.Store != nil && s.Store.configRoot != "" {
+		return s.Store.configRoot
+	}
+	return s.Root
+}
+
 func ReadState(store *Store, specID, specDir string) (State, error) {
 	s := State{Store: store, Root: store.Root, SpecID: specID, SpecDir: specDir, Epic: store.Epic, At: Now().UTC(), Policy: DefaultPolicy, Records: map[string]Record{}, Refs: map[string]string{}, Ledgers: map[string][][]byte{}, Verdicts: map[string]json.RawMessage{}}
 	store.Spec = specID

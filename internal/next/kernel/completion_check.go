@@ -46,7 +46,7 @@ func CheckCompletion(s State, item, commit string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	cfg, err := config.Load(s.Root)
+	cfg, err := config.Load(s.configRoot())
 	if err != nil {
 		return "", err
 	}

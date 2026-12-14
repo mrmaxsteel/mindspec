@@ -159,7 +159,7 @@ func roundOpen(s State) (Changes, error) {
 			c.Writes = append(c.Writes, Write{Kind: "close", ID: id, Receipt: &Receipt{Kind: "superseded", Subject: round.Subject}})
 		}
 	}
-	cfg, err := config.Load(s.Root)
+	cfg, err := config.Load(s.configRoot())
 	if err != nil {
 		return c, err
 	}

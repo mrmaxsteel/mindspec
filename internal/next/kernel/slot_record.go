@@ -137,7 +137,7 @@ func inSlotAttempt(s State, t Tuple, file string) bool {
 	if err != nil || !has {
 		return false
 	}
-	iso, err := config.IsolationRootFor(s.Root)
+	iso, err := config.IsolationRootFor(s.configRoot())
 	if err != nil {
 		return false
 	}
