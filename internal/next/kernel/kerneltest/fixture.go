@@ -247,7 +247,7 @@ func (f *Fixture) RecordFile(data []byte) (string, error) {
 	return name, os.WriteFile(name, data, 0600)
 }
 
-// Seed creates a labelled row, then applies the foreign or malformed fixture shape.
+// Seed creates a labeled row, then applies the foreign or malformed fixture shape.
 // Tests use this after creation; label-writer checks use Create directly.
 func (f *Fixture) Seed(r kernel.Record) {
 	f.t.Helper()

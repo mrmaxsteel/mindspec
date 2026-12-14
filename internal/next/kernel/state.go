@@ -92,7 +92,7 @@ func ReadState(store *Store, specID, specDir string) (State, error) {
 			if _, seen := s.Graph[id]; id == "" || seen {
 				continue
 			}
-			// Own records must be in the labelled index. Leave absent or
+			// Own records must be in the labeled index. Leave absent or
 			// malformed references for the consuming rule's specific refusal.
 			if id == s.Epic || strings.HasPrefix(id, s.Epic+".") || validRecordID(id) != nil {
 				continue
