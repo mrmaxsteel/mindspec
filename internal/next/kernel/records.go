@@ -241,7 +241,8 @@ func Metadata(key string, value any) map[string]any { return map[string]any{key:
 func Decode[T any](metadata map[string]any, key string) (T, bool, error) {
 	var value T
 	raw, ok := metadata[key]
-	if !ok {
+	// The store merges metadata updates, so a removed key is written as null.
+	if !ok || raw == nil {
 		return value, false, nil
 	}
 	data, err := json.Marshal(raw)

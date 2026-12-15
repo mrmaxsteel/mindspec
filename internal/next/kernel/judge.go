@@ -853,11 +853,11 @@ func judgeApply(s State) (Changes, error) {
 				}
 			}
 			next := fmt.Sprintf("%s.a%d", gt.Gate, attempt+1)
-			count, err := RoundsForGate(s, gate)
+			number, err := NextRound(s, gate)
 			if err != nil {
 				return c, err
 			}
-			round := GateRound{Round: count + 1, Subject: j.NewSubject, SlotCount: j.SlotCount, Paths: j.Paths, Slots: []string{}}
+			round := GateRound{Round: number, Subject: j.NewSubject, SlotCount: j.SlotCount, Paths: j.Paths, Slots: []string{}}
 			for i := 1; i <= j.SlotCount; i++ {
 				round.Slots = append(round.Slots, fmt.Sprintf("%s.r%d.R%d", gt.Gate, round.Round, i))
 			}

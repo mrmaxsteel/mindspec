@@ -18,6 +18,15 @@ import (
 func OutputForPass(result PassResult, input State, apply bool) Output {
 	out := result.Output
 	out.Applied = apply
+	// A later rule of the same pass can close a listed step, for example a
+	// stale retry. Such a step is not work.
+	listed := out.Actions[:0:0]
+	for _, a := range out.Actions {
+		if r, ok := result.State.Records[a.Step]; !ok || r.Status != "closed" {
+			listed = append(listed, a)
+		}
+	}
+	out.Actions = listed
 	for i := range out.Actions {
 		_, out.Actions[i].Exists = input.Records[out.Actions[i].Step]
 		if apply {

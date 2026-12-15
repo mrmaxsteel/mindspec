@@ -5,6 +5,7 @@ import (
 	"reflect"
 
 	"github.com/mrmaxsteel/mindspec/internal/config"
+	"github.com/mrmaxsteel/mindspec/internal/idvalidate/idrender"
 	"github.com/mrmaxsteel/mindspec/internal/next/kernel/kernelid"
 	"github.com/mrmaxsteel/mindspec/internal/termsafe"
 )
@@ -91,7 +92,8 @@ func lensCreate(s State) (Changes, error) {
 		if err != nil {
 			return c, err
 		}
-		if round.Lens != "" && (t.Round < round.Round || t.Round == round.Round && id != round.Lens) {
+		// A lens of an earlier round is stale even before the new round names its lens.
+		if t.Round < round.Round || round.Lens != "" && t.Round == round.Round && id != round.Lens {
 			c.Writes = append(c.Writes, retireLens(s, id)...)
 		}
 	}
@@ -110,6 +112,11 @@ func lensCreate(s State) (Changes, error) {
 			return c, err
 		}
 		if !has || round.Round == 0 || round.Subject == "" || registered && reg.Round >= round.Round {
+			continue
+		}
+		// A completion-check fix moves the subject and opens a later round.
+		// Until that round opens, the lens of this round cannot start a panel.
+		if completionHoldsGate(s, t.WorkItem, true) || completionFixAtOrAfterRound(s, t.Gate, round.Round+1) {
 			continue
 		}
 		count, err := RoundsForGate(s, gate)
@@ -273,7 +280,7 @@ func CheckRoundLens(s State, round GateRound) error {
 	r := s.Records[round.Lens]
 	t, has, err := r.Tuple()
 	if round.Lens == "" || !owned(s, round.Lens) || err != nil || !has || t.Kind != "lens" || t.Round != round.Round || !passed(s, r) {
-		return termsafe.NewFailure("lens step "+id+" must be closed passed before panel create", "mindspec next-action --apply; complete the current lens step, then run panel create again")
+		return termsafe.NewFailure("lens step "+id+" must be closed passed before panel create", lensRecovery(s))
 	}
 	subject, _, err := Decode[Subject](r.Metadata, KeySubject)
 	if err != nil {
@@ -284,10 +291,16 @@ func CheckRoundLens(s State, round GateRound) error {
 		return pathFailure(err, "cannot read authorized subject: ", "mindspec next-action")
 	}
 	if subject.Commit != round.Subject || newest != round.Subject {
-		return termsafe.NewFailure("lens step "+id+" is closed passed, but the authorized subject moved after it", "mindspec next-action --apply; complete the current lens step, then run panel create again")
+		return termsafe.NewFailure("lens step "+id+" is closed passed, but the authorized subject moved after it", lensRecovery(s))
 	}
 	if openGateJudge(s, t.Gate) {
 		return termsafe.NewFailure("lens step "+id+" is closed passed, but a change judge of its gate is open", "mindspec next-action --apply; complete any open change judge, then run panel create again")
 	}
 	return nil
+}
+
+// lensRecovery names the applied pass that retires a stale lens and lists the
+// lens step of the current round.
+func lensRecovery(s State) string {
+	return "mindspec next-action " + briefQuote(idrender.Spec(s.SpecID)) + " --apply; complete the lens step it lists, then run panel create again"
 }
