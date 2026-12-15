@@ -333,7 +333,7 @@ func tryKernelPanelCreate(cmd *cobra.Command, slug, spec, kind string) (bool, er
 		}
 		// An interrupted create must check its original inputs before any
 		// reducer write. In particular, a raw close must not create a retry.
-		countBefore, e := kernel.RoundsForGate(*s, gate)
+		_, publishedBefore, e := kernel.GateRounds(*s, gate)
 		if e != nil {
 			return e
 		}
@@ -345,7 +345,7 @@ func tryKernelPanelCreate(cmd *cobra.Command, slug, spec, kind string) (bool, er
 		if e != nil {
 			return e
 		}
-		interrupted := authorized && countBefore == beforeRound.Round && (!registeredBefore || beforeReg.Round < beforeRound.Round)
+		interrupted := authorized && publishedBefore[beforeRound.Round] && (!registeredBefore || beforeReg.Round < beforeRound.Round)
 		if !interrupted {
 			if _, e = kernel.PassExcept(kernel.Rules(), *s, true, gate); e != nil {
 				return e
@@ -363,11 +363,14 @@ func tryKernelPanelCreate(cmd *cobra.Command, slug, spec, kind string) (bool, er
 		if g.Status == "closed" {
 			return panelVerbFailure(fmt.Errorf("gate %s is closed", gate))
 		}
-		count, e := kernel.RoundsForGate(*s, gate)
+		count, published, e := kernel.GateRounds(*s, gate)
 		if e != nil {
 			return e
 		}
-		n := count + 1
+		next, e := kernel.NextRound(*s, gate)
+		if e != nil {
+			return e
+		}
 		round, ok, e := kernel.Decode[kernel.GateRound](g.Metadata, kernel.KeyRound)
 		if e != nil {
 			return e
@@ -378,11 +381,18 @@ func tryKernelPanelCreate(cmd *cobra.Command, slug, spec, kind string) (bool, er
 		}
 		// A published round without its store receipt is an interrupted create.
 		// Validate its files against this request before completing any writes.
-		resume := ok && count == round.Round && (!has || registered.Round < round.Round)
-		if resume {
+		resume := ok && published[round.Round] && (!has || registered.Round < round.Round)
+		// The authorized round is new when its number is above every published
+		// round. A completion-check fix can skip round numbers, so the number
+		// need not be the count plus one.
+		n, panels := next, count+1
+		if ok && (resume || round.Round >= next) {
 			n = round.Round
 		}
-		if n > kernel.Allowance(*s, gate) {
+		if resume {
+			panels = count
+		}
+		if panels > kernel.Allowance(*s, gate) {
 			return panelVerbFailure(fmt.Errorf("round %d exceeds the allowance for %s", n, gate))
 		}
 		if !ok || round.Round != n || (has && registered.Round >= round.Round) {
@@ -483,7 +493,7 @@ func tryKernelPanelCreate(cmd *cobra.Command, slug, spec, kind string) (bool, er
 			}
 		}
 		if round.Lens == "" {
-			return guard.NewFailure(fmt.Sprintf("lens step %s.r%d.lens must be closed passed before panel create", gateBase(*s, gate), round.Round), "mindspec next-action --apply")
+			return guard.NewFailure(fmt.Sprintf("lens step %s.r%d.lens must be closed passed before panel create", gateBase(*s, gate), round.Round), fmt.Sprintf("mindspec next-action %s --apply", shellQuoteTarget(idrender.Spec(s.SpecID))))
 		}
 		if e = kernel.CheckRoundLens(*s, round); e != nil {
 			return e

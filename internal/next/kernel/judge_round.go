@@ -163,8 +163,12 @@ func scopedRoundWrites(s State, gate string, round GateRound) ([]Write, error) {
 	if err != nil {
 		return nil, err
 	}
+	number, err := NextRound(s, gate)
+	if err != nil {
+		return nil, err
+	}
 	t, _, _ := s.Records[gate].Tuple()
-	next := GateRound{Round: count + 1, Subject: reviewSubject(round), SlotCount: scope.SlotCount, Paths: scope.Paths, Prior: &prior, Slots: []string{}}
+	next := GateRound{Round: number, Subject: reviewSubject(round), SlotCount: scope.SlotCount, Paths: scope.Paths, Prior: &prior, Slots: []string{}}
 	for i := 1; i <= next.SlotCount; i++ {
 		next.Slots = append(next.Slots, fmt.Sprintf("%s.r%d.R%d", t.Gate, next.Round, i))
 	}

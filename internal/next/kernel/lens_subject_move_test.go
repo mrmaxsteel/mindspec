@@ -3,6 +3,7 @@ package kernel_test
 import (
 	"fmt"
 	"reflect"
+	"strings"
 	"testing"
 
 	"github.com/mrmaxsteel/mindspec/internal/next/kernel"
@@ -236,6 +237,48 @@ func TestCompletionFixStuckLensRecovers(t *testing.T) {
 	m.f.Must(err)
 	if r.Status != "closed" || receipt.Kind != "superseded" {
 		t.Fatalf("reopened lens of round 5 was not superseded: %s %+v", r.Status, receipt)
+	}
+	m.panelRoundSix(t)
+}
+
+// panelRoundSix passes the lens of round 6 and registers its panel. Round 5
+// has no panel, so round 6 follows round 4 in the ledger.
+func (m *subjectMove) panelRoundSix(t *testing.T) {
+	t.Helper()
+	round := tallyRound(t, m.f, m.gate)
+	lease := leaseActor(t, m.f, round.Lens, kernel.LeaseDeps{})
+	out, err := submitLens(t, m.f, round.Lens, lease, lensRecordFor(t, m.f, m.gate, round.Lens, "Review"), nil)
+	m.f.Must(err)
+	out, err = kernel.NextAction(m.f.State(), true)
+	m.f.Must(err)
+	create := false
+	for _, run := range out.Run {
+		create = create || len(run.Argv) > 2 && run.Argv[1] == "panel" && run.Argv[2] == "create"
+	}
+	if !create {
+		t.Fatalf("next-action does not run panel create after the lens of round 6: %+v", out)
+	}
+	if n, err := kernel.NextRound(m.f.State(), m.gate); err != nil || n != 5 {
+		t.Fatalf("next round before round 6 registers is %d (%v), want 5", n, err)
+	}
+	reg := kernel.RegistrationRecord{Slug: "review", Round: 6, Subject: m.c6}
+	for i := 1; i <= round.SlotCount; i++ {
+		reg.Slots = append(reg.Slots, fmt.Sprintf("R%d", i))
+	}
+	kerneltest.Register(m.f, m.gate, reg)
+	if n, err := kernel.NextRound(m.f.State(), m.gate); err != nil || n != 7 {
+		t.Fatalf("next round after round 6 registers is %d (%v), want 7", n, err)
+	}
+	out, err = kernel.NextAction(m.f.State(), true)
+	m.f.Must(err)
+	listed := map[string]bool{}
+	for _, a := range out.Actions {
+		listed[a.Step] = true
+	}
+	for _, slot := range round.Slots {
+		if !listed[slot] || !strings.Contains(slot, ".r6.R") {
+			t.Fatalf("next-action does not list slot %s of round 6: %+v", slot, out.Actions)
+		}
 	}
 }
 

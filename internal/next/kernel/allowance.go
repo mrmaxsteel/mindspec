@@ -35,9 +35,30 @@ func Allowance(s State, gate string) int {
 // RoundsForGate includes abandoned and ledger-only registrations.
 // A damaged ledger refuses the whole count, including an unrelated ledger.
 func RoundsForGate(s State, gate string) (int, error) {
-	t, err := kernelid.Parse(gate)
+	count, _, err := GateRounds(s, gate)
+	return count, err
+}
+
+// NextRound returns the number for a new round of the gate. It is above both
+// the count of published rounds and every published round number, because a
+// completion-check fix can skip a round number.
+func NextRound(s State, gate string) (int, error) {
+	count, numbers, err := GateRounds(s, gate)
 	if err != nil {
 		return 0, err
+	}
+	highest := count
+	for n := range numbers {
+		highest = max(highest, n)
+	}
+	return highest + 1, nil
+}
+
+// GateRounds returns the RoundsForGate count and the published round numbers.
+func GateRounds(s State, gate string) (int, map[int]bool, error) {
+	t, err := kernelid.Parse(gate)
+	if err != nil {
+		return 0, nil, err
 	}
 	kind := "bead"
 	if t.WorkItem == "" {
@@ -53,7 +74,7 @@ func RoundsForGate(s State, gate string) (int, error) {
 			regs = append(regs, panel.Registration{Dir: dir})
 		}
 	}
-	return panel.RoundsForGate(regs, s.SpecID, kind, t.WorkItem)
+	return panel.GateRounds(regs, s.SpecID, kind, t.WorkItem)
 }
 
 func panelDirectories(root, specDir string) ([]panel.Registration, error) {
