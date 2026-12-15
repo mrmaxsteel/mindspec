@@ -107,7 +107,7 @@ func lensRecoveryRows() []refusalRecoveryRow {
 					f.Must(f.Store.WriteMetadata(round.Lens, kernel.Metadata(kernel.KeyRecord, validLensRecord)))
 					return runRefusalRecovery(t, f, strings.TrimPrefix(line, prefix))
 				case "open", "subject":
-					const suffix = "; complete the current lens step, then run panel create again"
+					const suffix = "; complete the lens step it lists, then run panel create again"
 					if !strings.HasSuffix(line, suffix) {
 						return runRefusalRecovery(t, f, line)
 					}

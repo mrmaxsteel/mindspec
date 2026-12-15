@@ -143,8 +143,8 @@ func readRecordBytes(step string, reader io.Reader) (string, error) {
 
 // hasRecord reports whether the step metadata holds mindspec_record.
 func hasRecord(r Record) bool {
-	_, has := r.Metadata[KeyRecord]
-	return has
+	value, has := r.Metadata[KeyRecord]
+	return has && value != nil
 }
 
 func recordBytes(r Record) ([]byte, error) {

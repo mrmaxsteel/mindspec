@@ -84,6 +84,12 @@ func UnreceiptedCloses(s State) []string {
 func retryAttempts(s State) (Changes, error) {
 	c := Changes{}
 	created := map[string]bool{}
+	for _, w := range staleRetries(s) {
+		c.Writes = append(c.Writes, w)
+		if err := overlay(&s, w); err != nil {
+			return c, err
+		}
+	}
 	for _, id := range UnreceiptedCloses(s) {
 		r := s.Records[id]
 		t, _, _ := r.Tuple()
@@ -345,4 +351,37 @@ func SlotLineageHead(s State, root string) (Record, error) {
 		}
 		r = candidate
 	}
+}
+
+// staleRetries closes an open retry of an implement or fix step whose
+// predecessor now holds a valid passed receipt. Such a retry can come from a
+// receipt check that failed for a moment. It cannot be submitted, and the
+// completion check of its predecessor decides the next round.
+func staleRetries(s State) []Write {
+	var writes []Write
+	for _, id := range s.Steps {
+		r := s.Records[id]
+		t, _, err := r.Tuple()
+		if err != nil || (t.Kind != "implement" && t.Kind != "fix") || r.Status == "closed" || hasOpenChild(s, id) || hasOpenBlocker(s, id) {
+			continue
+		}
+		from, ok, err := Decode[From](r.Metadata, KeyFrom)
+		if err != nil || !ok {
+			continue
+		}
+		if next, err := nextAttempt(string(from)); err != nil || next != id || !owned(s, string(from)) {
+			continue
+		}
+		prior := s.Records[string(from)]
+		if !passed(s, prior) {
+			continue
+		}
+		receipt, _, _ := Decode[Receipt](prior.Metadata, KeyClose)
+		closing := Receipt{Kind: "superseded", Subject: receipt.Commit}
+		if closing.Subject == "" {
+			closing.Retally = "predecessor holds a valid receipt"
+		}
+		writes = append(writes, Write{Kind: "close", ID: id, Receipt: &closing})
+	}
+	return writes
 }

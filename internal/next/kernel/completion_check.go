@@ -418,14 +418,16 @@ func completionHoldsGate(s State, item string, allowPending bool) bool {
 		}
 		seen[id] = true
 		r := s.Records[id]
-		if next, err := nextAttempt(id); err == nil && owned(s, next) {
-			from, ok, err := Decode[From](s.Records[next].Metadata, KeyFrom)
-			if err != nil || !ok || string(from) != id {
-				return false
-			}
-			return settled(next, seen)
-		}
 		if !passed(s, r) {
+			// A retry replaces only a submission without a valid receipt.
+			// A retry left behind a valid receipt does not hold the gate.
+			if next, err := nextAttempt(id); err == nil && owned(s, next) {
+				from, ok, err := Decode[From](s.Records[next].Metadata, KeyFrom)
+				if err != nil || !ok || string(from) != id {
+					return false
+				}
+				return settled(next, seen)
+			}
 			return false
 		}
 		if !needsCompletionCheck(s, r) {

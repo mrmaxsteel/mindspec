@@ -348,7 +348,8 @@ func TestS135RepairLens(t *testing.T) {
 				t.Fatalf("repair lost audit: %+v %+v", r, history)
 			}
 			for _, key := range []string{kernel.KeyRecord, kernel.KeyClose, kernel.KeyClosing, kernel.KeyPending} {
-				if _, has := r.Metadata[key]; has {
+				// The store merges updates, so a removed key is written as null.
+				if value, has := r.Metadata[key]; has && value != nil {
 					t.Fatalf("repair kept %s", key)
 				}
 			}

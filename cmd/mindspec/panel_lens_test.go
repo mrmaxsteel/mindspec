@@ -602,7 +602,7 @@ func TestS134PanelCreate_LensPassedThenSubjectMove(t *testing.T) {
 	if err == nil {
 		t.Fatalf("panel create accepted a lens drafted for the old subject: %s", raw)
 	}
-	if !strings.Contains(raw, "lens step "+c.id+" is closed passed, but the authorized subject moved after it") || strings.Contains(raw, "must be closed passed") || !strings.HasSuffix(strings.TrimSpace(raw), "\nrecovery: mindspec next-action --apply; complete the current lens step, then run panel create again") || strings.Count(raw, "recovery:") != 1 {
+	if !strings.Contains(raw, "lens step "+c.id+" is closed passed, but the authorized subject moved after it") || strings.Contains(raw, "must be closed passed") || !strings.HasSuffix(strings.TrimSpace(raw), "\nrecovery: mindspec next-action '"+c.f.SpecID+"' --apply; complete the lens step it lists, then run panel create again") || strings.Count(raw, "recovery:") != 1 {
 		t.Fatalf("untrue stale-lens refusal: %q", raw)
 	}
 	if len(c.f.State().Panels) != 0 {

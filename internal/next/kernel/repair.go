@@ -191,8 +191,9 @@ func RepairLens(s State, step, reason string) error {
 	audit := LensRepair{Reason: reason, PriorRecordSHA256: recordDigest([]byte(text)), At: Now().UTC()}
 	metadata := mergedMetadata(r.Metadata, Metadata(KeyLensRepairs, append(history, audit)))
 	// Revoke the old submission and remove all evidence that can close it again.
+	// The store merges a metadata update, so each removed key is written as null.
 	for _, key := range []string{KeyRecord, KeyClose, KeyClosing, KeyPending} {
-		delete(metadata, key)
+		metadata[key] = nil
 	}
 	lease, _, err := Decode[LeaseRecord](r.Metadata, KeyLease)
 	if err != nil {
