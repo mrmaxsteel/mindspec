@@ -372,7 +372,7 @@ func briefBase(s State, item, subject string) (string, error) {
 			if err != nil {
 				return "", termsafe.NewFailure("recorded fork commit "+err.Error(), briefForkRecovery(s, subject))
 			}
-			return checked, nil
+			return mergedBriefBase(s.Root, checked, subject), nil
 		}
 		ref, err := briefDefaultRef(s.Root)
 		if err != nil {
@@ -406,6 +406,34 @@ func briefBase(s State, item, subject string) (string, error) {
 		}
 	}
 	return "", termsafe.NewFailure("work item has no passed implementation claim base", claimRecovery)
+}
+
+// mergedBriefBase moves the recorded fork up to the merge base of the default
+// ref and the subject. A spec branch that merged the default branch after its
+// fork would otherwise count the merged changes as its own. The fork stays the
+// floor: the merge base is used only when the fork is its ancestor and it is a
+// strict ancestor of the subject. Without a default ref, or in a shallow
+// history, the fork is kept.
+func mergedBriefBase(root, fork, subject string) string {
+	ref, err := briefDefaultRef(root)
+	if err != nil {
+		return fork
+	}
+	if shallow, err := actorGit(root, "rev-parse", "--is-shallow-repository"); err != nil || shallow == "true" {
+		return fork
+	}
+	base, err := actorGit(root, "merge-base", ref, subject)
+	if err != nil {
+		return fork
+	}
+	checked, err := strictBriefBase(root, base, subject)
+	if err != nil || checked == fork {
+		return fork
+	}
+	if _, err := actorGit(root, "merge-base", "--is-ancestor", fork, checked); err != nil {
+		return fork
+	}
+	return checked
 }
 
 // strictBriefBase checks a final brief base and returns its full commit id.
